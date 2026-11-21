@@ -30900,6 +30900,46 @@ left out packlib.CycBThenA.UseA function int32(classtype packlib.CycA): delegate
 left out packlib.CycBThenA.UseB function int32(classtype packlib.CycB): delegate over byref-like type System.ReadOnlySpan`1
 [run]
 11
+# A Haxe class that extends or implements a .NET type with an abstract member left out can never provide it: an error.
+--- dotnet-left-out-abstract-refused @dotnet-flag @netlib=PackLib
+class R extends packlib.Reader {
+	public function new() super();
+	overload public function Count() return 1;
+}
+class P {
+	static function main() {
+		new R();
+	}
+}
+===
+[compile]
+P.hx:1: lines 1-4 : dotnet: R cannot be built: packlib.Reader.Read is abstract and was left out (byref-like type System.ReadOnlySpan`1)
+--- dotnet-left-out-static-abstract-refused @dotnet-flag @netlib=PackLib
+class S implements packlib.IShape {
+	public function new() {}
+	public function Sides() return 3;
+}
+class P {
+	static function main() {
+		new S();
+	}
+}
+===
+[compile]
+P.hx:1: lines 1-4 : dotnet: S cannot be built: packlib.IShape.Make is abstract and was left out (static abstract interface member)
+P.hx:1: lines 1-4 : dotnet: S cannot be built: packlib.IShape.Corners is abstract and was left out (static abstract interface member)
+P.hx:1: lines 1-4 : dotnet: S cannot be built: packlib.IShape.Changed is abstract and was left out (static abstract interface member)
+# An abstract Haxe class need not provide it, and the .NET type's own implementations still work.
+--- dotnet-left-out-abstract-subclass-allowed @dotnet-flag @netlib=PackLib
+abstract class R2 extends packlib.Reader {}
+class P {
+	static function main() {
+		Sys.println(new packlib.Square().Sides());
+	}
+}
+===
+[run]
+4
 # A library built for netstandard2.0 references netstandard.dll, which the reference pack has as a facade: its types
 # resolve through it, and the program runs as on the Mono references (netlib-modreq-free-siblings-work).
 --- dotnet-refpack-netstandard-lib @dotnet-flag @netlib=ModLib + -D unsafe

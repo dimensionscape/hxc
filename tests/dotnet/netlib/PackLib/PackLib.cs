@@ -97,4 +97,12 @@ namespace packlib
         public static int UseA(CycA a) { return 0; }
         public static int Ok() { return 11; }
     }
+
+    // A class whose abstract member takes a ref struct: a Haxe subclass cannot override it.
+    public abstract class Reader
+    {
+        public abstract int Read(System.ReadOnlySpan<byte> b);
+        public abstract int Count();
+        public int Twice() { return Count() * 2; }
+    }
 }

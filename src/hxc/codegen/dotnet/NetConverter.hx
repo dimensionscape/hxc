@@ -39,6 +39,8 @@ private typedef AllField = {f:IlAnyField, path:IlPath, name:String, isStatic:Boo
 // the reference's Exit: the member is not converted.
 enum NetExit {
 	Exit;
+	// the member is left out for a reason (leaveOut)
+	LeftOut(why:String);
 }
 
 class NetConverter {
@@ -227,7 +229,7 @@ class NetConverter {
 	// for -D dotnet-netlib-report, then the member's conversion exits.
 	public static function leaveOut(com:Context, what:String, why:String):Dynamic {
 		recordLeftOut(com, what, why);
-		throw Exit;
+		throw LeftOut(why);
 	}
 
 	// The record alone, for a member normalizeIlcls drops before conversion.
@@ -242,6 +244,14 @@ class NetConverter {
 	static function memberS(owner:IlPath, name:String, sig:IlSigT):String {
 		if (name.charAt(0) == "%") name = name.substr(1);
 		return ilpathS(owner) + "." + name + " " + IlMetaTools.ilsigS(sig.ssig);
+	}
+
+	// True when the member's accessor or method is one a subclass or implementer has to provide: an abstract
+	// method of a class or of an interface, or a static abstract or static virtual interface member.
+	static function mustImplement(flags:Null<hxc.codegen.dotnet.IlMeta.MethodFlags>, isInterface:Bool):Bool {
+		if (flags == null) return false;
+		if (flags.contract.indexOf(CMStatic) >= 0) return isInterface && isStaticAbstract(flags);
+		return flags.impl.indexOf(IAbstract) >= 0;
 	}
 
 	// A --dotnet build on the .NET SDK's reference pack (NetSetup): only there are the members Haxe cannot
@@ -853,18 +863,36 @@ class NetConverter {
 		}
 
 		var fields:Array<ClassField> = [];
-		function runFields<T>(fn:T->ClassField, l:Array<T>) {
-			for (f in l) try fields.unshift(fn(f)) catch (_:NetExit) {}
+		// A member left out that a subclass or implementer must provide: @:dotnetLeftOut(member, reason), which
+		// GenerateDotnet.checkLeftOutAbstracts turns into an error for a Haxe class that extends or implements this.
+		function runFields<T>(fn:T->ClassField, l:Array<T>, abstractName:T->Null<String>) {
+			for (f in l) try fields.unshift(fn(f)) catch (e:NetExit) switch (e) {
+				case LeftOut(why) if (refpackBuild):
+					var n = abstractName(f);
+					if (n != null) meta.push(mkMeta(":dotnetLeftOut", p, [
+						new Expr(EConst(CString(n.charAt(0) == "%" ? n.substr(1) : n, SDoubleQuotes)), p),
+						new Expr(EConst(CString(why, SDoubleQuotes)), p)
+					]));
+				case _:
+			}
 		}
 		var meths = isInterface ? [for (m in ilcls.cmethods) if (m.moverride == null) m] : ilcls.cmethods;
 		inline function explicitSuffix(name:String, other:String) return other.charAt(0) != "." && StringTools.endsWith(other, "." + name);
 		var owner = ilcls.cpath;
+		// a property's or event's accessor method is named by its property or event
+		var accessors = new Map<String, Bool>();
+		for (prop in ilcls.cprops) for (a in [prop.pget, prop.pset]) if (a != null) accessors.set(a.name, true);
+		for (ev in ilcls.cevents) for (a in [ev.eadd, ev.eremove, ev.eraise]) if (a != null) accessors.set(a.name, true);
+		inline function isAccessor(name:String) return accessors.exists(name);
 		runFields(m -> convertIlmethod(ctx, p, owner, isInterface, m, Lambda.exists(meths, m2 -> m != m2 && explicitSuffix(m.mname, m2.mname))),
-			meths);
-		runFields(f -> convertIlfield(ctx, p, owner, f), ilcls.cfields);
+			meths, m -> mustImplement(m.mflags, isInterface) && !isAccessor(m.mname) ? m.mname : null);
+		runFields(f -> convertIlfield(ctx, p, owner, f), ilcls.cfields, _ -> null);
 		runFields(prop -> convertIlprop(ctx, p, owner, isInterface, prop,
-			Lambda.exists(ilcls.cprops, p2 -> prop != p2 && explicitSuffix(prop.pname, p2.pname))), ilcls.cprops);
-		runFields(ev -> convertIlevent(ctx, p, owner, isInterface, ev), ilcls.cevents);
+			Lambda.exists(ilcls.cprops, p2 -> prop != p2 && explicitSuffix(prop.pname, p2.pname))), ilcls.cprops,
+			prop -> mustImplement(prop.pget == null ? null : prop.pget.flags, isInterface)
+				|| mustImplement(prop.pset == null ? null : prop.pset.flags, isInterface) ? prop.pname : null);
+		runFields(ev -> convertIlevent(ctx, p, owner, isInterface, ev), ilcls.cevents,
+			ev -> [for (a in [ev.eadd, ev.eremove, ev.eraise]) if (a != null && mustImplement(a.flags, isInterface)) a].length > 0 ? ev.ename : null);
 
 		var params = [for (t in ilcls.ctypes) typeParam("T" + t.tnumber)];
 

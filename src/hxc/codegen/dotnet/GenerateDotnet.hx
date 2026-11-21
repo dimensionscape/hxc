@@ -554,6 +554,7 @@ class GenerateDotnet {
 			}
 		}
 		for (c in candidates) addAbstractParams(c);
+		checkLeftOutAbstracts(g, candidates);
 		// Local functions become classes of their own, declared like any other.
 		for (c in ClosuresToClass.run(g, candidates)) candidates.push(c);
 
@@ -685,6 +686,32 @@ class GenerateDotnet {
 		sys.io.File.saveBytes(dir + "/" + name + ".dll", out.dll);
 		if (out.pdb != null) sys.io.File.saveBytes(dir + "/" + name + ".pdb", out.pdb);
 		if (!isDll) sys.io.File.saveContent(dir + "/" + name + ".runtimeconfig.json", runtimeConfig(version));
+	}
+
+	// A Haxe class that extends or implements a .NET type with an abstract member the converter left out
+	// (NetConverter, @:dotnetLeftOut on the extern class) can never provide it, and would fail to load.
+	// Abstract classes and interfaces are exempt: they need not provide it.
+	static function checkLeftOutAbstracts(g:DotnetCtx, classes:Array<TClass>):Void {
+		for (c in classes) {
+			if (TypeFunctions.hasClassFlag(c, CAbstract) || TypeFunctions.hasClassFlag(c, CInterface)) continue;
+			var seen = new Map<String, Bool>();
+			function walk(s:TClass):Void {
+				var key = Globals.sTypePath(s.path);
+				if (seen.exists(key)) return;
+				seen.set(key, true);
+				if (TypeFunctions.hasClassFlag(s, CExtern))
+					for (m in s.meta) if (m.name == ":dotnetLeftOut" && m.params.length == 2) switch [m.params[0].expr, m.params[1].expr] {
+						case [EConst(CString(member, _)), EConst(CString(why, _))]:
+							g.error(Globals.sTypePath(c.path) + " cannot be built: " + key + "." + member + " is abstract and was left out (" + why + ")",
+								c.pos);
+						case _:
+					}
+				if (s.superClass != null) walk(s.superClass.c);
+				for (i in s.interfaces) walk(i.c);
+			}
+			if (c.superClass != null) walk(c.superClass.c);
+			for (i in c.interfaces) walk(i.c);
+		}
 	}
 
 	// -D dotnet-netlib-report: the .NET library members the converter left out, sorted. A value other than
