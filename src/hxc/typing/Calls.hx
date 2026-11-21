@@ -586,9 +586,31 @@ class Calls {
 		return {el: out, tfunc: TFun({args: args, ret: r})};
 	}
 
+	// Why the method `cf` of `c` cannot be a function value, or null when it can. On the .NET reference pack
+	// (`dotnet_refpack`) a converted extern's (`:csNative`) method with an optional parameter (NetConverter) cannot:
+	// a call of the function value pads a left-out argument with a null that reaches the method as a null, where C#
+	// passes the default. Both the generator's closure of such a method (TexprCalls.fieldRead) and `.bind`, which
+	// calls the method from a closure of its own, are refused with it.
+	public static function dotnetClosureRefusal(defines:hxc.core.Define, c:TClass, cf:TClassField):Null<String> {
+		if (!defines.rawDefined("dotnet_refpack") || !TypeFunctions.hasMeta(":csNative", c.meta)) return null;
+		var optional = switch (TypeFunctions.follow(cf.type)) {
+			case TFun(s): Lambda.exists(s.args, a -> a.opt);
+			case _: false;
+		}
+		if (!optional) return null;
+		return "dotnet: " + hxc.core.Globals.sTypePath(c.path) + "." + cf.name + " has optional .NET parameters, so it cannot be used as a "
+			+ "function value: a closure cannot tell a left-out argument from null. Wrap the call in a function instead.";
+	}
+
 	// `f.bind(params)` builds `{ var f = <fn>; var g = given...; return function(missing) return f(all); }`.
 	// A param that is `_`, or an argument past the supplied params, stays a parameter of the bound function.
 	static function typeBind(ctx:TyperContext, fe:TExpr, sig:TSignature, params:Array<Expr>, p:Position):TExpr {
+		switch (fe.expr) {
+			case TField(_, FStatic(c, cf) | FInstance(c, _, cf) | FClosure({c: c}, cf)):
+				var why = dotnetClosureRefusal(ctx.com.defines, c, cf);
+				if (why != null) throw new TypingError(why, fe.pos);
+			case _:
+		}
 		var tvoid = ctx.com.basic.tvoid;
 		var decls:Array<TExpr> = [];
 		var callArgs:Array<TExpr> = [];

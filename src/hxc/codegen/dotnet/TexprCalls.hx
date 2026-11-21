@@ -278,6 +278,7 @@ class TexprCalls {
 				nativeLength(ret, obj);
 			case FStatic(c, cf) | FInstance(c, _, cf) | FClosure({c: c}, cf) if (isExtern(c) && cf.kind.match(Method(_))):
 				// A .NET method as a value, which Runtime.callField reaches by reflection.
+				refuseOptionalClosure(c, cf);
 				var isStatic = fa.match(FStatic(_, _));
 				pushClosure(isStatic ? null : obj, parentOf(c, instantiation(c, fa)), ExternMembers.memberName(cf));
 				tl.coerce(closureSig(), ret);
@@ -1353,6 +1354,14 @@ class TexprCalls {
 			if (d != null) pushDefault(d, slots[i]) else pushArgs([args[i]], [slots[i]]);
 		}
 		for (i in 0...omitted.length) pushDefault(omitted[i], slots[args.length + i]);
+	}
+
+	// A converted .NET method with an optional parameter on the reference pack cannot be a function value
+	// (Calls.dotnetClosureRefusal): the closure calls it by name with every argument (Runtime.callField), so a
+	// left-out one reaches it as null where C# passes the default.
+	function refuseOptionalClosure(c:TClass, cf:TClassField):Void {
+		var why = hxc.typing.Calls.dotnetClosureRefusal(g.ctx.defines, c, cf);
+		if (why != null) throw Unsupported.error(why.substr("dotnet: ".length));
 	}
 
 	// The arguments of a call of the extern class `c`'s method or constructor as ExternMembers.method takes

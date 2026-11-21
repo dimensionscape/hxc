@@ -31068,6 +31068,42 @@ class P {
 18
 1m9
 343
+# A method with optional .NET parameters cannot be a function value: the closure calls it by name with every argument,
+# and cannot tell a left-out one from null, so C#'s default would be lost. Refused, as is .bind, which makes one.
+--- dotnet-optional-closure-refused @dotnet-flag @netlib=PackLib
+class P {
+	static function main() {
+		var f = packlib.Opt.Num;
+		Sys.println(f(1));
+	}
+}
+===
+[compile]
+P.hx:3: characters 11-26 : dotnet: packlib.Opt.Num has optional .NET parameters, so it cannot be used as a function value: a closure cannot tell a left-out argument from null. Wrap the call in a function instead.
+--- dotnet-optional-closure-bind-refused @dotnet-flag @netlib=PackLib
+class P {
+	static function main() {
+		var g = packlib.Opt.Str.bind();
+		Sys.println(g());
+	}
+}
+===
+[compile]
+P.hx:3: characters 11-26 : dotnet: packlib.Opt.Str has optional .NET parameters, so it cannot be used as a function value: a closure cannot tell a left-out argument from null. Wrap the call in a function instead.
+# A .NET method without optional parameters is a function value as before, static or bound to its receiver.
+--- dotnet-optional-closure-of-plain-method-works @dotnet-flag @netlib=PackLib
+class P {
+	static function main() {
+		var f = packlib.Delegates.Ok;
+		Sys.println(f());
+		var g = new packlib.Store().Plain;
+		Sys.println(g());
+	}
+}
+===
+[run]
+7
+3
 # The Mono references (--cs -D dotnet) keep Haxe's behaviour: every parameter is required.
 --- netlib-optional-stays-required-on-mono @netlib=PackLib
 class P {
