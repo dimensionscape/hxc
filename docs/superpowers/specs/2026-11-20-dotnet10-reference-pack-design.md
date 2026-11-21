@@ -284,10 +284,10 @@ live, how byref-like types are detected (attribute lookup per type, cached), how
 default value, case names and fixtures, and any further left-out rule the std or the API checks turn up (each
 added to the report's reasons and to this document's list).
 
-
 ## Phase 1 measured
 
-On the finished branch (13 commits on `main` at be7fc5be, native hxc built from c4662e34), 2026-11-21:
+Measured 2026-11-21 with the branch's native hxc, built from 743d5793 (no compiler source changed after that
+commit), and the .NET host built from it:
 
 - The .NET suite: all 780 cases pass on the native hxc and on the .NET host built from this branch
   (`tools/dotnet-host/build.sh`). hxc's own conformance cases (all families, 317): 1 failure on each compiler,
@@ -328,7 +328,7 @@ What this changes in phase 2: the list is reordered by these counts. `Span<T>` a
 `ref struct` types) come first, as before, at 563 members. Static abstract interface members and generic math come
 second (193). `ref` returns drop to one member in the pack and `ref` fields, function pointers and the two
 function-pointer reasons to none, so they go last and need no design until something else asks for them. The 31
-unmanaged-pointer members are not left-out work: `-D unsafe` already makes them callable.
+unmanaged-pointer members are the "without `-D unsafe`" drop, so they need no new feature.
 
 ## Exit
 
