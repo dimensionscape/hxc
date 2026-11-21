@@ -314,10 +314,6 @@ class NetConverter {
 		return r;
 	}
 
-	// A ref struct itself (the attribute on its definition), not a delegate over one.
-	public static function isByRefLike(ctx:NetLibCtx, path:IlPath):Bool
-		return StringTools.startsWith(unconvertedReason(ctx, path), "byref-like type ");
-
 	static function isRefStruct(cls:IlClass):Bool return hasAttr("IsByRefLikeAttribute", ["System", "Runtime", "CompilerServices"], cls);
 
 	public static function isDelegateClass(cls:IlClass):Bool
@@ -350,12 +346,6 @@ class NetConverter {
 		}
 	}
 
-	// The first ref struct anywhere in s, or null.
-	public static function byRefLikeIn(ctx:NetLibCtx, s:IlSigNorm):Null<IlPath> {
-		var r = unconvertedIn(ctx, s);
-		return r != null && StringTools.startsWith(r.reason, "byref-like type ") ? r.path : null;
-	}
-
 	// A function pointer (delegate*<...>) is a method signature nested in a signature. A member's own
 	// signature is not one: callers pass its return and parameters, not the LMethod.
 	public static function hasFunctionPointer(s:IlSigNorm):Bool {
@@ -368,9 +358,9 @@ class NetConverter {
 	}
 
 	// Rules 3 and 4 over the parts of a member's signature (field type, property type, or return and parameters):
-	// a type that is not converted, with its reason, or a function pointer.
+	// a type that is not converted, with its reason, or a function pointer. Reference pack only: callers test
+	// refpack first, so a Mono build does not build `what`.
 	static function leaveOutUnexpressible(ctx:NetLibCtx, what:String, parts:Array<IlSigNorm>):Void {
-		if (!refpack(ctx.ncom)) return;
 		for (s in parts) {
 			var u = unconvertedIn(ctx, s);
 			if (u != null) leaveOut(ctx.ncom, what, u.reason);
@@ -467,7 +457,7 @@ class NetConverter {
 			leaveOut(com, memberS(owner, cffName, field.fsig), "unmanaged pointer without -D unsafe");
 		if (refpack(com) && field.fsig.snorm.match(LManagedPointer(_)))
 			leaveOut(com, memberS(owner, cffName, field.fsig), "ref field");
-		leaveOutUnexpressible(ctx, memberS(owner, cffName, field.fsig), [field.fsig.snorm]);
+		if (refpack(com)) leaveOutUnexpressible(ctx, memberS(owner, cffName, field.fsig), [field.fsig.snorm]);
 		var readonly = false;
 		var access = [cffAccess];
 		for (c in field.fflags.contract) switch (c) {
@@ -493,7 +483,7 @@ class NetConverter {
 			for (a in [ev.eadd, ev.eremove, ev.eraise])
 				if (a != null && isStaticAbstract(a.flags))
 					leaveOut(ctx.ncom, memberS(owner, ev.ename, ev.esig), "static abstract interface member");
-		leaveOutUnexpressible(ctx, memberS(owner, ev.ename, ev.esig), [ev.esig.snorm]);
+		if (refpack(ctx.ncom)) leaveOutUnexpressible(ctx, memberS(owner, ev.ename, ev.esig), [ev.esig.snorm]);
 		p = withFile(p, ev.ename);
 		var name = ev.ename;
 		var kind = FVar(hint(convertSignature(ctx, p, ev.esig.snorm)), null);
@@ -657,7 +647,7 @@ class NetConverter {
 		if (!unsafe(com) && hasUnmanaged(prop.psig.snorm))
 			leaveOut(com, memberS(owner, prop.pname, prop.psig), "unmanaged pointer without -D unsafe");
 		if (refpack(com) && ilsig.match(LManagedPointer(_))) leaveOut(com, memberS(owner, prop.pname, prop.psig), "ref return");
-		leaveOutUnexpressible(ctx, memberS(owner, prop.pname, prop.psig), [ilsig]);
+		if (refpack(com)) leaveOutUnexpressible(ctx, memberS(owner, prop.pname, prop.psig), [ilsig]);
 		var meta = isExplicitImpl ? [mkMeta(":noCompletion", p), mkMeta(":skipReflection", p)] : [];
 		var kind = FProp(placed(get), placed(set), hint(convertSignature(ctx, p, ilsig)), null);
 		return new ClassField(placed(prop.pname), null, p, meta, access, kind);
