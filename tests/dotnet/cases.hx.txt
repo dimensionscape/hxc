@@ -31133,6 +31133,109 @@ class P {
 P.hx:6: 3
 P.hx:8: 3
 P.hx:9: 5
+# .NET 10 APIs through --dotnet. System.Text.Json: Serialize, a generic Deserialize bound by the expected type, and
+# JsonDocument with its struct JsonElement.
+--- dotnet-api-json @dotnet-flag
+import cs.system.collections.generic.Dictionary_2;
+import cs.system.text.json.JsonSerializer;
+import cs.system.text.json.JsonDocument;
+class P {
+	static function main() {
+		var d = new Dictionary_2<String, Int>();
+		d.Add("a", 1);
+		d.Add("b", 2);
+		Sys.println(JsonSerializer.Serialize(d));
+		var back:Dictionary_2<String, Int> = JsonSerializer.Deserialize('{"a":3}');
+		Sys.println(back.get_Item("a"));
+		var doc = JsonDocument.Parse('{"x":[1,2,3],"y":"z"}');
+		Sys.println(doc.RootElement.GetProperty("y").GetString());
+		Sys.println(doc.RootElement.GetProperty("x").GetArrayLength());
+	}
+}
+===
+[run]
+{"a":1,"b":2}
+3
+z
+3
+# System.Threading.Channels: a generic static factory bound by the expected type, and TryRead's out argument.
+--- dotnet-api-channels @dotnet-flag
+import cs.system.threading.channels.Channel;
+import cs.system.threading.channels.Channel_1;
+class P {
+	static function main() {
+		var ch:Channel_1<Int> = Channel.CreateUnbounded();
+		ch.Writer.TryWrite(41);
+		var got = 0;
+		ch.Reader.TryRead(got);
+		Sys.println(got + 1);
+	}
+}
+===
+[run]
+42
+# Pack collections: PriorityQueue, HashSet enumerated through its struct enumerator and read through Dynamic, and
+# ConcurrentDictionary.
+--- dotnet-api-collections @dotnet-flag
+import cs.system.collections.generic.PriorityQueue_2;
+import cs.system.collections.generic.HashSet_1;
+import cs.system.collections.concurrent.ConcurrentDictionary_2;
+class P {
+	static function main() {
+		var pq = new PriorityQueue_2<String, Int>();
+		pq.Enqueue("low", 5);
+		pq.Enqueue("high", 1);
+		Sys.println(pq.Dequeue());
+		var hs = new HashSet_1<Int>();
+		hs.Add(3);
+		Sys.println(Std.string(hs.Contains(3)));
+		var e = hs.GetEnumerator();
+		while (e.MoveNext())
+			Sys.println(e.Current);
+		var o:Dynamic = hs;
+		Sys.println(o.Count);
+		var cd = new ConcurrentDictionary_2<String, Int>();
+		cd.TryAdd("k", 7);
+		Sys.println(cd.get_Item("k"));
+	}
+}
+===
+[run]
+high
+true
+3
+1
+7
+# HttpClient's Timeout, a TimeSpan property, set and read back. No request is made. FromSeconds(5) binds
+# FromSeconds(double): Int to Float and Int to Int64 rate the same and the first declared is kept. C# binds (long).
+--- dotnet-api-http-client @dotnet-flag
+import cs.system.net.http.HttpClient;
+import cs.system.TimeSpan;
+class P {
+	static function main() {
+		var c = new HttpClient();
+		c.Timeout = TimeSpan.FromSeconds(5);
+		Sys.println(c.Timeout.TotalSeconds);
+	}
+}
+===
+[run]
+5
+# Types that implement the generic-math interfaces keep their ordinary static members, though the interfaces' static
+# abstract members are left out.
+--- dotnet-api-generic-math-types @dotnet-flag
+class P {
+	static function main() {
+		Sys.println(cs.system.Int32.Parse("42"));
+		Sys.println(cs.system.Math.Clamp(15, 0, 10));
+		Sys.println(cs.system.Double.Parse("2.5", cs.system.globalization.CultureInfo.InvariantCulture));
+	}
+}
+===
+[run]
+42
+10
+2.5
 # -D dotnet-aot: Reflect and Type reach the Haxe assembly's members by name, and generic Haxe classes and methods
 # are made at run time, all of which the native build must keep.
 --- aot-reflection-and-generics @aot

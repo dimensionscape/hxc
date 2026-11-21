@@ -225,6 +225,18 @@ picks the `int` one); that difference is recorded, not changed. Nothing else of 
 checks `JsonSerializer.Serialize(value)` picks `(TValue, JsonSerializerOptions)` as C# does, and records in
 this document any call in the goal-4 checks where Haxe's pick differs from C#'s.
 
+Outcome (cases `dotnet-api-*`, picks read from each program's MemberRef table): one call differs.
+`TimeSpan.FromSeconds(5)` binds `FromSeconds(double)` (signature `00 01 11 65 0D`), where C# picks
+`FromSeconds(long)`. Of the pack's three overloads, `(long, long = 0, long = 0)` drops out under the
+fewer-optionals rule. `Int` to `Float` (`Int`'s `to Float`) and `Int` to `Int64` (`Int64`'s `from Int`) each
+count as one conversion in `Overloads.rateConv`, so the remaining two tie. The typer then keeps the first one
+declared, `(double)`, as it does for every tie (`Calls.hx`, following Haxe 4.3.7). The value is the same for
+any `Int`; recorded, not changed. Every other overloaded call in the checks binds what C# binds:
+`JsonSerializer.Serialize<TValue>(TValue, JsonSerializerOptions)`, `Deserialize<TValue>(string,
+JsonSerializerOptions)`, `JsonDocument.Parse(string, JsonDocumentOptions)`, `JsonElement.GetProperty(string)`,
+`Channel.CreateUnbounded<T>()`, `Int32.Parse(string)`, `Math.Clamp(int, int, int)`,
+`Double.Parse(string, IFormatProvider)`.
+
 ### The generic base bug (decided: fix in the generator)
 
 The MemberRef parent for an inherited member is built from the declaring class's own type parameters instead
