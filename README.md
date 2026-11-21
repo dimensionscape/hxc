@@ -175,14 +175,44 @@ launcher finds them as `dotnet <name>.dll` does, through a `<name>.deps.json` be
 console window; run from a console, what it prints still reaches that console's output. It changes nothing off Windows.
 
 `--dotnet` types the program against every assembly of the .NET SDK's reference pack for the `-D dotnet-version`
-(found as described below; a missing pack is a compile error that says to install the .NET SDK), so the output
-references `System.Runtime` and the other assemblies of that .NET. A member Haxe cannot express yet is left out
-of the externs, and calling it is an unknown-field error: a static abstract or static virtual interface member,
-a method or property that returns by `ref`, a `ref` field, and one using unmanaged pointers without `-D unsafe`.
+(found as described below; a missing pack is a compile error that says to install the .NET SDK or to pick an
+installed version with `-D dotnet-version`), so the output references `System.Runtime` and the other assemblies of
+that .NET. A member Haxe cannot express yet is left out of the externs, and calling it is an unknown-field error: a
+static abstract or static virtual interface member, a method or property that returns by `ref`, a `ref` field, and
+one using unmanaged pointers without `-D unsafe`. This holds for every assembly the build reads, `--net-lib` ones
+included. `--dotnet` with `--net-std` types against those directories instead, as `--cs` does, and converts their
+members as `--cs` does.
+
+A byref-like type (a `ref struct`: `Span<T>`, `ReadOnlySpan<T>`, `Utf8JsonReader` and the like) is left out whole:
+writing its name is a `Type not found` error, and a member whose signature mentions one anywhere, in a type
+argument or an array element too, is left out. An overload that takes an array or a string instead, where there
+is one, still works.
+
+A member whose signature holds a function pointer (`delegate*<...>`) is left out. So is a delegate whose `Invoke`
+takes or returns a byref-like type or a function pointer, directly or through another such delegate
+(`SpanAction<T, TArg>`): Haxe cannot type it as a function, so its name is not found and every member that
+mentions it is left out for the same reason.
+
+A Haxe class that extends a .NET class, or implements a .NET interface, whose abstract member was left out is a
+compile error that names the member, since the class could only fail to load. That includes a static abstract
+interface member, so implementing `INumber<T>` and the other generic-math interfaces is refused.
+
+On `--dotnet` only, a parameter C# lets a caller leave out (one with a default value, an `[Optional]` one, or a
+trailing `params` array) is optional on a static method, a constructor or a non-virtual instance method, and
+leaving it out passes what C# would pass: `JsonSerializer.Serialize(d)` works. Virtual, abstract and interface
+members keep every parameter required, so a Haxe override takes them all. A caller-info parameter
+(`[CallerMemberName]`, `[CallerArgumentExpression]` and the like) stays required too, since C# fills it from the
+call site and hxc does not yet: pass it yourself, as in `ArgumentNullException.ThrowIfNull(x, "x")`. `--cs` and
+`--cs -D dotnet` keep every parameter required, as Haxe does.
+
+A .NET method with an optional parameter cannot be used as a function value or with `.bind`:
+a closure cannot tell a left-out argument from `null`, so either is a compile error. Wrap the call in a function
+instead.
+
 `-D dotnet-netlib-report` prints each member left out, one sorted line `left out <Type>.<member> <signature>:
 <reason>` each, and `-D dotnet-netlib-report=<prefix>[,<prefix>...]` only those of the .NET types whose names
-start with one of the prefixes (`=System.Text.Json`). `--dotnet` with `--net-std` types against those
-directories instead, as `--cs` does.
+start with one of the prefixes (`=System.Text.Json`), since a whole program's report also lists every framework type it
+converts.
 
 With `--cs <dir> -D dotnet`, the assembly's references resolve against hxcs's `netlib` directory for `-D net-ver`
 (default 20), or the directories given with `--net-std`. When hxcs is installed, `--cs` adds `-lib hxcs` as
