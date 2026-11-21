@@ -1,7 +1,9 @@
 # hxc as a .NET program
 
-hxc is written in Haxe, and its `--dotnet` target can compile it. This folder builds the compiler that
-way: the same sources as the native executable, running on the .NET runtime instead of on hxcpp.
+hxc is written in Haxe, and its .NET target can compile it. This folder builds the compiler that way:
+the same sources as the native executable, running on the .NET runtime instead of on hxcpp. `build.sh`
+uses `--cs hxc -D dotnet`, not `--dotnet`, so the compiler is typed against the Mono reference assemblies
+rather than the .NET SDK's reference pack.
 
 It is an alternative way to run hxc on Windows, not a replacement for the native build. On the large
 projects it was measured on it compiles faster than the native executable and uses about 40% less memory;
