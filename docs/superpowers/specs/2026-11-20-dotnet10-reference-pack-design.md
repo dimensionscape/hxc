@@ -227,6 +227,16 @@ picks the `int` one); that difference is recorded, not changed. Nothing else of 
 checks `JsonSerializer.Serialize(value)` picks `(TValue, JsonSerializerOptions)` as C# does, and records in
 this document any call in the goal-4 checks where Haxe's pick differs from C#'s.
 
+A caller-info parameter (`[CallerMemberName]`, `[CallerFilePath]`, `[CallerLineNumber]`,
+`[CallerArgumentExpression]`) stays required: C# passes the caller's information there, not the declared default,
+and filling it from the call site is phase 2. A parameter before one stays optional, since Haxe can skip an
+optional argument in the middle. `ArgumentNullException.ThrowIfNull(x)` is therefore an argument-count error, and
+`ThrowIfNull(x, "x")` works (cases `dotnet-optional-caller-info-*`).
+
+The omitted-argument marker, `@:dotnetOmitted null`, is visible to macros (`Context.typeExpr` returns it), and
+`#if dotnet_refpack` holds in macros too. Both are known differences from Haxe; a `@:dotnetOmitted null` the user
+writes is treated as omitted.
+
 Outcome (cases `dotnet-api-*`, picks read from each program's MemberRef table): one call differs.
 `TimeSpan.FromSeconds(5)` binds `FromSeconds(double)` (signature `00 01 11 65 0D`), where C# picks
 `FromSeconds(long)`. Of the pack's three overloads, `(long, long = 0, long = 0)` drops out under the
@@ -286,7 +296,7 @@ added to the report's reasons and to this document's list).
 
 ## Phase 1 measured
 
-Measured 2026-11-21 with the branch's native hxc, built from 743d5793 (no compiler source changed after that
+Measured 2026-11-21 with the branch's native hxc, built from 4c6f8649 (no compiler source changed after that
 commit), and the .NET host built from it:
 
 - The .NET suite: all 780 cases pass on the native hxc and on the .NET host built from this branch
@@ -320,9 +330,9 @@ commit), and the .NET host built from it:
   | `byref-like type System.Runtime.CompilerServices.DefaultInterpolatedStringHandler` | 1 |
 
   Grouped: byref-like 563 (`Span`/`ReadOnlySpan` 539), static abstract 193, unmanaged pointer 31, `ref return` 1,
-  delegate over a byref-like type 1. Nothing outside rules 1-4 and the two existing drops. Zero hits for `ref field`,
-  `function pointer`, `delegate over function pointer`, `event named like a member` and `property already
-  declared`.
+  delegate over a byref-like type 1. Nothing outside rules 1-6 and the two existing drops (`event named like a
+  member`, `property already declared`). Zero hits for `ref field`, `function pointer`, `delegate over function
+  pointer` and both existing drops.
 
 What this changes in phase 2: the list is reordered by these counts. `Span<T>` and `ReadOnlySpan<T>` (and the other
 `ref struct` types) come first, as before, at 563 members. Static abstract interface members and generic math come
@@ -334,7 +344,8 @@ unmanaged-pointer members are the "without `-D unsafe`" drop, so they need no ne
 
 - Goals 1–7 hold, with the cases above passing on the native and the .NET host.
 - `stdall.sh` with `--dotnet`: exit 0, stubs equal to the `--cs -D dotnet` run.
-- `-D dotnet-netlib-report` on the API program lists only rules 1–4 and the existing drops named above.
+- `-D dotnet-netlib-report` on the API program lists only rules 1–6 and the two existing drops (`event named like a
+  member`, `property already declared`).
 - The .NET suite (all cases), hxc's own conformance cases and `cs-target` pass; the .NET host still builds
   itself to the same bytes.
 - hello-world with `--dotnet` builds within 0.3 s of `--cs -D dotnet` (pinned, best of 3).
