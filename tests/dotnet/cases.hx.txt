@@ -30846,6 +30846,32 @@ class P {
 ===
 [compile]
 P.hx:3: characters 9-23 : Type not found : packlib.SpanFn
+# Delegates that name each other, one over a ref struct: both are left out, whichever one a member reaches first
+# (this case reaches CycB first, the next one CycA).
+--- dotnet-byref-like-delegate-cycle-b-first @dotnet-flag @netlib=PackLib + -D dotnet-netlib-report=packlib.CycUses
+import packlib.CycUsesB;
+class P {
+	static function main() {
+		Sys.println(CycUsesB.Ok());
+	}
+}
+===
+[compile]
+left out packlib.CycUsesB.UseB function int32(classtype packlib.CycB): delegate over byref-like type System.ReadOnlySpan`1
+[run]
+8
+--- dotnet-byref-like-delegate-cycle-a-first @dotnet-flag @netlib=PackLib + -D dotnet-netlib-report=packlib.CycUses
+import packlib.CycUsesA;
+class P {
+	static function main() {
+		Sys.println(CycUsesA.Ok());
+	}
+}
+===
+[compile]
+left out packlib.CycUsesA.UseA function int32(classtype packlib.CycA): delegate over byref-like type System.ReadOnlySpan`1
+[run]
+9
 # A library built for netstandard2.0 references netstandard.dll, which the reference pack has as a facade: its types
 # resolve through it, and the program runs as on the Mono references (netlib-modreq-free-siblings-work).
 --- dotnet-refpack-netstandard-lib @dotnet-flag @netlib=ModLib + -D unsafe

@@ -64,4 +64,21 @@ namespace packlib
         public static unsafe int UseFp(FpFn f) { return 0; }
         public static int Ok() { return 7; }
     }
+
+    // Two delegates that name each other, one of which reaches a ref struct: both are unconverted whichever
+    // is looked up first. Each class has one user, so each case reaches one delegate first.
+    public delegate int CycA(CycB b, System.ReadOnlySpan<int> s);
+    public delegate int CycB(CycA a);
+
+    public static class CycUsesB
+    {
+        public static int UseB(CycB b) { return 0; }
+        public static int Ok() { return 8; }
+    }
+
+    public static class CycUsesA
+    {
+        public static int UseA(CycA a) { return 0; }
+        public static int Ok() { return 9; }
+    }
 }

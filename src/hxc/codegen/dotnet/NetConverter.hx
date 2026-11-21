@@ -260,15 +260,26 @@ class NetConverter {
 	// not converted: "byref-like type <path>". A delegate whose Invoke returns or takes such a type, or a
 	// function pointer, at any depth, cannot be typed as a Haxe function either, so it is not converted:
 	// "delegate over byref-like type <path>" or "delegate over function pointer", the inner cause carried
-	// through delegates of delegates. Cached by ilpathS under leftOutLock; the entry is seeded before it is
-	// computed, so a delegate that mentions itself ends. A type that cannot be looked up is converted.
-	public static function unconvertedReason(ctx:NetLibCtx, path:IlPath):String {
+	// through delegates of delegates. Cached by ilpathS under leftOutLock (see reasonOf: cycles end without a provisional entry). A type that cannot be looked up is converted.
+	public static function unconvertedReason(ctx:NetLibCtx, path:IlPath):String
+		return reasonOf(ctx, path, {inProgress: new Map(), cycles: 0});
+
+	// A non-empty answer comes from a real path to a ref struct or function pointer, so it is always cached.
+	// An empty one is cached only when sound: the type is the root of the computation, or the computation met
+	// no type still in progress (a cycle answers "" for the type it closes on, which may yet turn out
+	// unconverted). The in-progress set is per call, so no other thread sees a provisional answer.
+	static function reasonOf(ctx:NetLibCtx, path:IlPath, st:{inProgress:Map<String, Bool>, cycles:Int}):String {
 		var key = ilpathS(path);
 		leftOutLock.acquire();
 		var known = ctx.ncom.netUnconverted.get(key);
-		if (known == null) ctx.ncom.netUnconverted.set(key, "");
 		leftOutLock.release();
 		if (known != null) return known;
+		if (st.inProgress.exists(key)) {
+			st.cycles++;
+			return "";
+		}
+		var cyclesBefore = st.cycles;
+		st.inProgress.set(key, true);
 		var r = try {
 			var cls = lookupIlclass(ctx.nstd, ctx.ncom, path);
 			if (cls == null) "";
@@ -277,15 +288,19 @@ class NetConverter {
 				var invoke = Lambda.find(cls.cmethods, m -> m.mname == "Invoke");
 				var parts = invoke == null ? [] : [invoke.mret.snorm].concat([for (a in invoke.margs) a.sig.snorm]);
 				var inner:Null<{path:IlPath, reason:String}> = null;
-				for (p in parts) if ((inner = unconvertedIn(ctx, p)) != null) break;
+				for (p in parts) if ((inner = unconvertedInWith(ctx, p, st)) != null) break;
 				if (inner != null) StringTools.startsWith(inner.reason, "byref-like type ") ? "delegate over " + inner.reason : inner.reason;
 				else if (Lambda.exists(parts, hasFunctionPointer)) "delegate over function pointer";
 				else "";
 			} else "";
 		} catch (_:Dynamic) "";
-		leftOutLock.acquire();
-		ctx.ncom.netUnconverted.set(key, r);
-		leftOutLock.release();
+		st.inProgress.remove(key);
+		var isRoot = !st.inProgress.keys().hasNext();
+		if (r != "" || isRoot || st.cycles == cyclesBefore) {
+			leftOutLock.acquire();
+			ctx.ncom.netUnconverted.set(key, r);
+			leftOutLock.release();
+		}
 		return r;
 	}
 
@@ -304,19 +319,22 @@ class NetConverter {
 
 	// The first type in s that is not converted (see unconvertedReason), type arguments, array elements and
 	// pointees included, with its reason; null when there is none.
-	public static function unconvertedIn(ctx:NetLibCtx, s:IlSigNorm):Null<{path:IlPath, reason:String}> {
+	public static function unconvertedIn(ctx:NetLibCtx, s:IlSigNorm):Null<{path:IlPath, reason:String}>
+		return unconvertedInWith(ctx, s, {inProgress: new Map(), cycles: 0});
+
+	static function unconvertedInWith(ctx:NetLibCtx, s:IlSigNorm, st:{inProgress:Map<String, Bool>, cycles:Int}):Null<{path:IlPath, reason:String}> {
 		function first(l:Array<IlSigNorm>) {
 			var r = null;
-			for (a in l) if ((r = unconvertedIn(ctx, a)) != null) break;
+			for (a in l) if ((r = unconvertedInWith(ctx, a, st)) != null) break;
 			return r;
 		}
 		return switch (s) {
 			case LValueType(path, pl) | LClass(path, pl):
-				var r = unconvertedReason(ctx, path);
+				var r = reasonOf(ctx, path, st);
 				r != "" ? {path: path, reason: r} : first(pl);
 			// a ref struct with a signature element of its own
 			case LTypedReference: {path: ilp(["System"], "TypedReference"), reason: "byref-like type System.TypedReference"};
-			case LPointer(s) | LManagedPointer(s) | LVector(s) | LArray(s, _): unconvertedIn(ctx, s);
+			case LPointer(s) | LManagedPointer(s) | LVector(s) | LArray(s, _): unconvertedInWith(ctx, s, st);
 			case LMethod(_, r, args): first([r].concat(args));
 			case _: null;
 		}
