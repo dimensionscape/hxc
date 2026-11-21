@@ -23,7 +23,7 @@ class NetSetup {
 			defines.rawDefine("dotnet_refpack");
 			var pack = referencePack(ctx);
 			if (pack == null)
-				throw "--dotnet needs the .NET " + dotnetVersion(ctx) + " reference pack (Microsoft.NETCore.App.Ref): install the .NET SDK";
+				throw "--dotnet needs the .NET " + dotnetVersion(ctx) + " reference pack (Microsoft.NETCore.App.Ref): install the .NET SDK for it, or set -D dotnet-version to a version whose SDK is installed";
 			// sorted ignoring case, so the order does not depend on the file system's
 			var names = [for (f in FileSystem.readDirectory(pack)) if (StringTools.endsWith(f.toLowerCase(), ".dll")) f];
 			names.sort((a, b) -> {
