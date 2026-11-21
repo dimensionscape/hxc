@@ -85,8 +85,10 @@ rm -rf "$obj/std"; mkdir -p "$obj/std/haxe/ds"
 } > "$obj/std/haxe/ds/StringMap.hx"
 grep -q 'StableStringHash' "$obj/std/haxe/ds/StringMap.hx" || { echo "build.sh: the std's StringMap has no GetHashCode call to replace" >&2; exit 1; }
 
+# --cs -D dotnet, not --dotnet: the compiler is typed against the Mono reference assemblies it always has been,
+# not the .NET SDK's reference pack, so its bytes stay the same.
 rm -rf "$obj/hxc"
-(cd "$obj" && "$hxc" -cp "$(cygpath -w "$obj/std")" -cp "$(cygpath -w "$root/src")" -main hxc.Compiler --dotnet hxc -D dll-name=hxc -D dotnet-exe=launcher -D dotnet-r2r \
+(cd "$obj" && "$hxc" -cp "$(cygpath -w "$obj/std")" -cp "$(cygpath -w "$root/src")" -main hxc.Compiler --cs hxc -D dotnet -D dll-name=hxc -D dotnet-exe=launcher -D dotnet-r2r \
 	-D no_map_cache -D dotnet-no-exception-stack -D hxc_pcre2_netlib -D hxc_zlib_netlib --net-lib "$(cygpath -w "$obj/shim/HxcHostNative.dll")" "$@")
 
 cp "$obj/hxc/hxc.dll" "$obj/hxc/hxc.exe" "$obj/shim/HxcHostNative.dll" "$obj/pcre2-8.dll" "$obj/hxczlib.dll" "$out/"

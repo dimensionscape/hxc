@@ -124,6 +124,10 @@ class Context {
 	public var netDottedMap:Map<String, hxc.codegen.dotnet.IlData.IlPath> = new Map();
 	// The assemblies read to lower references outside netLibs, and what was found there (NetRefs.of).
 	public var netRefs:Null<hxc.codegen.dotnet.NetRefs> = null;
+	// The .NET library members the converter left out, as `left out <Type>.<member> <signature>: <reason>`
+	// (NetConverter.leaveOut); -D dotnet-netlib-report prints them. Written under NetConverter.leftOutLock:
+	// conversion runs on several threads.
+	public var netLeftOut:Map<String, Bool> = new Map();
 	// The fields DCE removed, by "<sTypePath>.<name>": the .NET backend names one in its error for inline C#
 	// that uses it, which DCE never reads.
 	public var dceRemovedFields:Map<String, Bool> = new Map();

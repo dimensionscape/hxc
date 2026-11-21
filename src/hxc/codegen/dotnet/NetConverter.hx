@@ -220,6 +220,36 @@ class NetConverter {
 
 	static inline function debug(com:Context):Bool return com.defines.rawDefined("net_loader_debug");
 
+	// Guards Context.netLeftOut: classes are converted on several threads.
+	public static final leftOutLock = new sys.thread.Mutex();
+
+	// A callable member Haxe cannot express is left out of the extern: recorded as `left out <what>: <why>`
+	// for -D dotnet-netlib-report, then the member's conversion exits.
+	public static function leaveOut(com:Context, what:String, why:String):Dynamic {
+		recordLeftOut(com, what, why);
+		throw Exit;
+	}
+
+	// The record alone, for a member normalizeIlcls drops before conversion.
+	static function recordLeftOut(com:Context, what:String, why:String):Void {
+		leftOutLock.acquire();
+		com.netLeftOut.set("left out " + what + ": " + why, true);
+		leftOutLock.release();
+	}
+
+	// `<Type>.<member> <signature>`, the `what` of leaveOut; a member normalizeIlcls renamed (%name) under
+	// its .NET name.
+	static function memberS(owner:IlPath, name:String, sig:IlSigT):String {
+		if (name.charAt(0) == "%") name = name.substr(1);
+		return ilpathS(owner) + "." + name + " " + IlMetaTools.ilsigS(sig.ssig);
+	}
+
+	// A --dotnet build on the .NET SDK's reference pack (NetSetup): only there are the members Haxe cannot
+	// express left out. A Mono-reference build converts them as it always has.
+	static inline function refpack(com:Context):Bool return com.defines.rawDefined("dotnet_refpack");
+
+	static inline function unsafe(com:Context):Bool return com.defines.rawDefined("unsafe");
+
 	public static function convertIlEnum(ctx:NetLibCtx, p:Position, ilcls:IlClass, isFlag:Bool):TypeDecl {
 		var meta = [nativeMeta(ilpathS(ilcls.cpath), p), mkMeta(":csNative", p)];
 		var data:Array<EnumValueOf> = [];
@@ -297,13 +327,18 @@ class NetConverter {
 
 	static function hxPrefixed(name:String):Bool return name.length > 5 && name.substr(0, 5) == "__hx_";
 
-	public static function convertIlfield(ctx:NetLibCtx, p:Position, field:IlField):ClassField {
+	public static function convertIlfield(ctx:NetLibCtx, p:Position, owner:IlPath, field:IlField):ClassField {
 		var com = ctx.ncom;
-		if (!com.defines.rawDefined("unsafe") && hasUnmanaged(field.fsig.snorm)) throw Exit;
 		p = withFile(p, field.fname);
 		var cffName = field.fname;
+		// Haxe's own generated members: silent, nothing a program calls
 		if (hxPrefixed(cffName)) throw Exit;
+		// a private or internal field exits silently here: nothing outside its assembly reaches it
 		var cffAccess = fieldAccess(field.fflags.access);
+		if (!unsafe(com) && hasUnmanaged(field.fsig.snorm))
+			leaveOut(com, memberS(owner, cffName, field.fsig), "unmanaged pointer without -D unsafe");
+		if (refpack(com) && field.fsig.snorm.match(LManagedPointer(_)))
+			leaveOut(com, memberS(owner, cffName, field.fsig), "ref field");
 		var readonly = false;
 		var access = [cffAccess];
 		for (c in field.fflags.contract) switch (c) {
@@ -354,17 +389,18 @@ class NetConverter {
 		}
 	}
 
-	public static function convertIlmethod(ctx:NetLibCtx, p:Position, isInterface:Bool, m:IlMethod, isExplicitImpl:Bool):ClassField {
+	public static function convertIlmethod(ctx:NetLibCtx, p:Position, owner:IlPath, isInterface:Bool, m:IlMethod,
+			isExplicitImpl:Bool):ClassField {
 		var com = ctx.ncom;
-		if (!com.defines.rawDefined("unsafe") && hasUnmanaged(m.msig.snorm)) throw Exit;
 		var forceCheck = com.defines.rawDefined("force_lib_check");
 		p = withFile(p, m.mname);
+		// these exits are silent: they drop nothing a program calls
 		var cffName = switch (m.mname) {
 			case ".ctor": "new";
-			case ".cctor": throw Exit; // __init__ field
-			case "Finalize": throw Exit; // destructor (~ClassName)
-			case "Equals" | "GetHashCode": throw Exit;
-			case name if (hxPrefixed(name)): throw Exit;
+			case ".cctor": throw Exit; // __init__ field: the runtime calls it
+			case "Finalize": throw Exit; // destructor (~ClassName): the runtime calls it
+			case "Equals" | "GetHashCode": throw Exit; // System.Object's, which every Haxe object has
+			case name if (hxPrefixed(name)): throw Exit; // Haxe's own generated members
 			case name: name;
 		}
 		var meta:Metadata = [];
@@ -375,9 +411,12 @@ class NetConverter {
 			case FAPublic:
 				[acc(APublic)];
 			case _:
+				// private or internal: silent, nothing outside its assembly reaches it
 				if (debug(com)) Sys.println("\tmethod " + cffName + " (skipped) : " + IlMetaTools.ilsigS(m.msig.ssig));
 				throw Exit;
 		}
+		if (!unsafe(com) && hasUnmanaged(m.msig.snorm))
+			leaveOut(com, memberS(owner, m.mname, m.msig), "unmanaged pointer without -D unsafe");
 		var isStatic = false;
 		var isFinal:Null<Bool> = null;
 		for (c in m.mflags.contract) switch (c) {
@@ -389,6 +428,14 @@ class NetConverter {
 			case CMFinal:
 				isFinal = true;
 			case _:
+		}
+		if (refpack(com)) {
+			// Static abstract and static virtual interface members (generic math, IParsable<TSelf>) are called
+			// through a constrained type parameter, which Haxe cannot write.
+			if (isInterface && isStatic && (m.mflags.impl.indexOf(IAbstract) >= 0 || m.mflags.contract.indexOf(CMVirtual) >= 0))
+				leaveOut(com, memberS(owner, m.mname, m.msig), "static abstract interface member");
+			// a ref return is a managed pointer, which no Haxe value can hold
+			if (m.mret.snorm.match(LManagedPointer(_))) leaveOut(com, memberS(owner, m.mname, m.msig), "ref return");
 		}
 		access.unshift(acc(AOverload, p));
 		if (debug(com)) Sys.println("\t" + (isStatic ? "static " : "") + "method " + cffName + " : " + IlMetaTools.ilsigS(m.msig.ssig));
@@ -432,19 +479,22 @@ class NetConverter {
 	static function typeParam(name:String):TypeParam
 		return {tpName: placed(name), tpParams: [], tpConstraints: null, tpDefault: null, tpMeta: []};
 
-	public static function convertIlprop(ctx:NetLibCtx, p:Position, prop:IlProp, isExplicitImpl:Bool):ClassField {
-		if (!ctx.ncom.defines.rawDefined("unsafe") && hasUnmanaged(prop.psig.snorm)) throw Exit;
+	public static function convertIlprop(ctx:NetLibCtx, p:Position, owner:IlPath, prop:IlProp, isExplicitImpl:Bool):ClassField {
+		var com = ctx.ncom;
 		p = withFile(p, prop.pname);
 		var pmflags = prop.pget != null ? prop.pget.flags : prop.pset != null ? prop.pset.flags : null;
+		// no accessor: silent, nothing to call
 		if (pmflags == null) throw Exit;
 		var cffAccess = switch (pmflags.access) {
 			case FAFamily | FAFamOrAssem: acc(APrivate);
 			case FAPublic: acc(APublic);
-			// non-public / protected fields don't interest us
+			// non-public / protected fields don't interest us: silent, nothing outside the assembly reaches them
 			case _: throw Exit;
 		}
 		var access = pmflags.contract.indexOf(CMStatic) >= 0 ? [acc(AStatic), cffAccess] : [cffAccess];
 		inline function accessorPrefixed(s:String, prefix:String) return s.length > 4 && s.substr(0, 4) == prefix;
+		// An accessor without the get_/set_ prefix exits silently: Haxe could not call it through the property,
+		// and it stays a method of its own.
 		var get = if (prop.pget == null) "never"
 			// special (?) getter; not used
 			else if (!accessorPrefixed(prop.pget.name, "get_")) throw Exit
@@ -456,11 +506,15 @@ class NetConverter {
 			else if (!accessorPrefixed(prop.pset.name, "set_")) throw Exit
 			else if (prop.pset.flags.access != FAPublic) "never"
 			else "set";
-		if (debug(ctx.ncom)) Sys.println("\tproperty " + prop.pname + " (" + get + "," + set + ") : " + IlMetaTools.ilsigS(prop.psig.ssig));
+		if (debug(com)) Sys.println("\tproperty " + prop.pname + " (" + get + "," + set + ") : " + IlMetaTools.ilsigS(prop.psig.ssig));
 		var ilsig = switch (prop.psig.snorm) {
 			case LMethod(_, ret, []): ret;
+			// an indexer: silent, its get_/set_ methods stay and give the ArrayAccess (convertIlClass)
 			case _: throw Exit;
 		}
+		if (!unsafe(com) && hasUnmanaged(prop.psig.snorm))
+			leaveOut(com, memberS(owner, prop.pname, prop.psig), "unmanaged pointer without -D unsafe");
+		if (refpack(com) && ilsig.match(LManagedPointer(_))) leaveOut(com, memberS(owner, prop.pname, prop.psig), "ref return");
 		var meta = isExplicitImpl ? [mkMeta(":noCompletion", p), mkMeta(":skipReflection", p)] : [];
 		var kind = FProp(placed(get), placed(set), hint(convertSignature(ctx, p, ilsig)), null);
 		return new ClassField(placed(prop.pname), null, p, meta, access, kind);
@@ -649,7 +703,10 @@ class NetConverter {
 			meta.unshift(mkMeta(":libType", p));
 
 		// ArrayAccess
+		var refpackBuild = refpack(com);
 		for (prop in ilcls.cprops) switch (prop.psig.snorm) {
+			// a ref-returning indexer (Span's) is left out with its get_Item: no ArrayAccess stands for it
+			case LMethod(_, LManagedPointer(_), [_]) if (refpackBuild):
 			case LMethod(_, ret, [_]):
 				var tp:PlacedTypePath = {path: rawTypePath([], "ArrayAccess", [tpType(convertSignature(ctx, p, ret))]), pos: Position.nullPos};
 				flags.unshift(isInterface ? HExtends(tp) : HImplements(tp));
@@ -663,10 +720,11 @@ class NetConverter {
 		}
 		var meths = isInterface ? [for (m in ilcls.cmethods) if (m.moverride == null) m] : ilcls.cmethods;
 		inline function explicitSuffix(name:String, other:String) return other.charAt(0) != "." && StringTools.endsWith(other, "." + name);
-		runFields(m -> convertIlmethod(ctx, p, isInterface, m, Lambda.exists(meths, m2 -> m != m2 && explicitSuffix(m.mname, m2.mname))),
+		var owner = ilcls.cpath;
+		runFields(m -> convertIlmethod(ctx, p, owner, isInterface, m, Lambda.exists(meths, m2 -> m != m2 && explicitSuffix(m.mname, m2.mname))),
 			meths);
-		runFields(f -> convertIlfield(ctx, p, f), ilcls.cfields);
-		runFields(prop -> convertIlprop(ctx, p, prop,
+		runFields(f -> convertIlfield(ctx, p, owner, f), ilcls.cfields);
+		runFields(prop -> convertIlprop(ctx, p, owner, prop,
 			Lambda.exists(ilcls.cprops, p2 -> prop != p2 && explicitSuffix(prop.pname, p2.pname))), ilcls.cprops);
 		runFields(ev -> convertIlevent(ctx, p, ev), ilcls.cevents);
 
@@ -842,6 +900,8 @@ class NetConverter {
 
 		var allFields:Array<AllField> = [];
 		var allEventsName = new Map<String, Bool>();
+		// a superclass's events: one redeclared here is dropped too, but loses nothing
+		var inheritedEvents = new Map<String, Bool>();
 		// avoid naming collision between events and functions
 		function addClsEventsCollision(cls:IlClass) {
 			for (m in cls.cmethods) if (!isMethodStatic(m)) allEventsName.set(m.mname, true);
@@ -876,7 +936,7 @@ class NetConverter {
 						];
 						allFields = getAllFields(sup).concat(allFields);
 						addClsEventsCollision(sup);
-						for (ev in sup.cevents) allEventsName.set(ev.ename, true);
+						for (ev in sup.cevents) inheritedEvents.set(ev.ename, true);
 						loop(sup);
 				}
 			} catch (_:IlNotFound) {}
@@ -947,7 +1007,10 @@ class NetConverter {
 			for (p in cls.cprops) {
 				var isStatic = isStaticField(AnyProp(p));
 				var name = p.pname;
-				if (Lambda.exists(allFields, a -> a.f.match(AnyProp(_)) && a.isStatic == isStatic && a.name == name)) continue;
+				if (Lambda.exists(allFields, a -> a.f.match(AnyProp(_)) && a.isStatic == isStatic && a.name == name)) {
+					recordLeftOut(ctx.ncom, memberS(cls.cpath, name, p.psig), "property already declared");
+					continue;
+				}
 				p;
 			}
 		] else cls.cprops;
@@ -998,7 +1061,16 @@ class NetConverter {
 		cls.cfields = fields;
 		cls.cprops = props;
 		cls.cmethods = methods;
-		cls.cevents = [for (ev in cls.cevents) if (!allEventsName.exists(ev.ename)) ev];
+		cls.cevents = [
+			for (ev in cls.cevents) {
+				if (allEventsName.exists(ev.ename)) {
+					recordLeftOut(ctx.ncom, memberS(cls.cpath, ev.ename, ev.esig), "event named like a member");
+					continue;
+				}
+				if (inheritedEvents.exists(ev.ename)) continue;
+				ev;
+			}
+		];
 		return cls;
 	}
 }

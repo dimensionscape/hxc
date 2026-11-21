@@ -806,8 +806,10 @@ class Compiler {
 					ctx.file = argValue(args, i++, a);
 				case "--dotnet":
 					// (no single-dash alias); like --jvm, the cs platform with the dotnet define, so the IL
-					// generator writes the output.
+					// generator writes the output. dotnet_flag marks the flag itself: NetSetup reads the .NET SDK's
+					// reference pack for it instead of the Mono references --cs and --cs -D dotnet use.
 					ctx.defines.rawDefine("dotnet");
+					ctx.defines.rawDefine("dotnet_flag");
 					setPlatform(Cs);
 					targetDir = "cs";
 					ownPackages = ["cs"];
@@ -4578,8 +4580,9 @@ class Compiler {
 				continue;
 			}
 			// A C# target likewise pulls in hxcs, as Haxe does, but only when it is installed: without it,
-			// hxc's own copy of hxcs's Mono reference assemblies serves (NetSetup, Netlib).
-			if ((a == "--cs" || a == "-cs" || a == "--dotnet") && hasValue) {
+			// hxc's own copy of hxcs's Mono reference assemblies serves (NetSetup, Netlib). --dotnet reads the
+			// .NET SDK's reference pack instead, so it never needs hxcs.
+			if ((a == "--cs" || a == "-cs") && hasValue) {
 				acc.push(a);
 				acc.push(l[i + 1]);
 				var rest = l.slice(i + 2);

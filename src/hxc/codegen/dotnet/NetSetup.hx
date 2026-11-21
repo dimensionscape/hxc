@@ -11,6 +11,30 @@ class NetSetup {
 		var defines = ctx.defines;
 		var netcoreVer:Null<String> = defines.rawDefined("netcore_ver") ? defines.rawDefinedValue("netcore_ver") : null;
 
+		// --dotnet without --net-std types against every assembly of the .NET SDK's reference pack, read as
+		// std. dotnet_refpack marks such a build: only then does the converter leave out the members Haxe
+		// cannot express (NetConverter.leaveOut). The std branches on net_ver < 35 only, so 50 takes the newest
+		// paths; netcore is the target the pack is for.
+		if (defines.rawDefined("dotnet_flag") && ctx.netStd.length == 0) {
+			defines.rawDefineValue("net_ver", "50");
+			for (v in [20, 21, 30, 35, 40, 45, 50]) defines.rawDefine("NET_" + v);
+			defines.rawDefineValue("net_target", "netcore");
+			defines.rawDefine("netcore");
+			defines.rawDefine("dotnet_refpack");
+			var pack = referencePack(ctx);
+			if (pack == null)
+				throw "--dotnet needs the .NET " + dotnetVersion(ctx) + " reference pack (Microsoft.NETCore.App.Ref): install the .NET SDK";
+			// sorted ignoring case, so the order does not depend on the file system's
+			var names = [for (f in FileSystem.readDirectory(pack)) if (StringTools.endsWith(f.toLowerCase(), ".dll")) f];
+			names.sort((a, b) -> {
+				var x = a.toLowerCase(), y = b.toLowerCase();
+				x < y ? -1 : x > y ? 1 : 0;
+			});
+			for (f in names) ctx.netStdFiles.push(pack + "/" + f);
+			for (f in ctx.netStdFiles) addNetLib(ctx, f, true, false).load();
+			return;
+		}
+
 		var netVer:Int;
 		if (defines.rawDefined("net_ver")) {
 			var s = defines.rawDefinedValue("net_ver");

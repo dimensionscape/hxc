@@ -97,6 +97,7 @@ class Usage {
 		{cat: ".NET (--dotnet, or --cs with -D dotnet)", name: "dotnet-no-exception-stack", doc: "Do not record the call stack when a Haxe exception is made: `stack` is empty, and throwing costs far less."},
 		{cat: ".NET (--dotnet, or --cs with -D dotnet)", name: "dotnet-pathmap=<from>=<to>[,...]", doc: "Rewrite source paths in the PDB."},
 		{cat: ".NET (--dotnet, or --cs with -D dotnet)", name: "dotnet-stub-report", doc: "Print the standard library methods that were stubbed."},
+		{cat: ".NET (--dotnet, or --cs with -D dotnet)", name: "dotnet-netlib-report", doc: "Print the .NET library members left out because Haxe cannot call them yet, with the reason."},
 		{cat: "HashLink (--hl)", name: "hl-no-opt", doc: "Skip the bytecode optimiser."},
 		{cat: "HashLink (--hl)", name: "hl-array-cast", doc: "Reading an array out of an array (`grid[y]`) compares its type before asking the runtime to convert it. Not Haxe's output: without it the generated code matches Haxe 4.3.7."},
 		{cat: "Any target", name: "comprehension-presize", doc: "Allocate the result of `[for (i in a...b) x]` and `[for (x in array) y]` once instead of growing it. Not Haxe's output: without it the generated code matches Haxe 4.3.7."},

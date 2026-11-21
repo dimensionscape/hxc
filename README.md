@@ -33,7 +33,7 @@ output.
 | Editor support | Hover, completion, signature help, go to definition, document symbols, diagnostics |
 | `--jvm` | Supported, with Java libraries through `--java-lib` (needs hxjava) |
 | `--cs` | Type-checks against .NET assemblies given with `--net-lib`/`--net-std` (hxcs optional: hxc carries its `net-20`, `net-40` and `net-45` reference assemblies); no output is written yet, unless `-D dotnet` is set (see `--dotnet`) |
-| `--dotnet <dir>` | Writes `<name>.dll` (plus `<name>.runtimeconfig.json` with `-main`) for .NET 10 or later, straight to IL with no C# step (hxcs optional, as for `--cs` above). Early: classes (with reflection), interfaces, structs, generics, statics, strings, arrays, `Dynamic`, anonymous objects, `Null<T>`, enums, closures, `dynamic` methods, `Int64`, `Std`/`Type`/`Reflect`, generic instantiations and the casts between them, the Serializer, exceptions and calls into `--net-lib` assemblies (overloads, generic methods, `Nullable<T>`, indexers, properties, delegates) and a subset of inline C# work; see [.NET output](#net-output) |
+| `--dotnet <dir>` | Writes `<name>.dll` (plus `<name>.runtimeconfig.json` with `-main`) for .NET 10 or later, straight to IL with no C# step, typed against the .NET SDK's reference pack, so it needs the .NET SDK (`--cs <dir> -D dotnet` writes the same kind of output typed against Mono's references, hxcs optional, as for `--cs` above). Early: classes (with reflection), interfaces, structs, generics, statics, strings, arrays, `Dynamic`, anonymous objects, `Null<T>`, enums, closures, `dynamic` methods, `Int64`, `Std`/`Type`/`Reflect`, generic instantiations and the casts between them, the Serializer, exceptions and calls into `--net-lib` assemblies (overloads, generic methods, `Nullable<T>`, indexers, properties, delegates) and a subset of inline C# work; see [.NET output](#net-output) |
 | `--hl x.hl` | Early: HashLink bytecode, debug info included, byte-identical to Haxe 4.3.7's on the programs in `tests/cases/hl-output` (with `-D hl_no_opt`) and `tests/cases/hl-opt` (with the bytecode optimiser, Haxe's default, on); Haxe's unit suite (`compile-hl.hxml`, built against utest a94f881 as Haxe's CI does) gives a `unit.hl` identical to Haxe's apart from the compile-date string, checked with haxe-conformance's `corpus unit-hl`, which also requires both runs on hl.exe to match (measured: 0 errors, 0 failures); other large programs are not yet checked. HL/C (`--hl x.c`) writes the same files as Haxe 4.3.7, byte for byte, on those cases, on the `tests/cases/hlc-output` cases and on JoeClash's Android build (2800 files); it needs `-D no-compilation` unless the `hashlink` haxelib is installed, since without it the C build step ends in "Build failed" (see [tests/hl/README.md](tests/hl/README.md)) |
 | `--lua`, `--python`, `--php`, `--neko`, `--swf` | Accepted on the command line; no output is written yet |
 
@@ -117,9 +117,10 @@ host:port` connects out to a client that is listening instead.
 
 ### .NET output
 
-`--dotnet <dir>` writes `<dir>/<name>.dll` straight as IL, with no C# step; `--cs <dir> -D dotnet` is the same build. Like `--cs`, it does
-not need hxcs: hxc carries hxcs's Mono reference assemblies (see below), and the standard
-library's runtime sources come from Haxe's std and hxc itself. With `-main` it also writes `<name>.runtimeconfig.json` for `net10.0`, so
+`--dotnet <dir>` writes `<dir>/<name>.dll` straight as IL, with no C# step; so does `--cs <dir> -D dotnet`. The two
+differ in the .NET assemblies the program is typed against (see below): `--dotnet` uses the .NET SDK's reference
+pack, so it needs the .NET SDK, and `--cs <dir> -D dotnet` uses Mono's reference assemblies, which hxc carries, so it
+needs neither hxcs nor the SDK to type. The standard library's runtime sources come from Haxe's std and hxc itself. With `-main` it also writes `<name>.runtimeconfig.json` for `net10.0`, so
 `dotnet <name>.dll` runs the program on .NET 10; `-D dotnet-version=<N>` builds it for a later .NET
 instead (a whole number, 10 or more, e.g. `-D dotnet-version=11` for `net11.0`). `-D dll-name=<name>`
 sets the name; the default is the output directory's last segment. `-D dotnet-nullable=<package>[,...]`
@@ -173,8 +174,18 @@ launcher finds them as `dotnet <name>.dll` does, through a `<name>.deps.json` be
 `-D dotnet-winexe` makes the `-D dotnet-exe` or `-D dotnet-aot` executable a Windows GUI program, so it opens no
 console window; run from a console, what it prints still reaches that console's output. It changes nothing off Windows.
 
-The assembly's references resolve against hxcs's `netlib` directory for `-D net-ver` (default 20), or
-the directories given with `--net-std`. When hxcs is installed, `--cs` and `--dotnet` add `-lib hxcs` as
+`--dotnet` types the program against every assembly of the .NET SDK's reference pack for the `-D dotnet-version`
+(found as described below; a missing pack is a compile error that says to install the .NET SDK), so the output
+references `System.Runtime` and the other assemblies of that .NET. A member Haxe cannot express yet is left out
+of the externs, and calling it is an unknown-field error: a static abstract or static virtual interface member,
+a method or property that returns by `ref`, a `ref` field, and one using unmanaged pointers without `-D unsafe`.
+`-D dotnet-netlib-report` prints each member left out, one sorted line `left out <Type>.<member> <signature>:
+<reason>` each, and `-D dotnet-netlib-report=<prefix>[,<prefix>...]` only those of the .NET types whose names
+start with one of the prefixes (`=System.Text.Json`). `--dotnet` with `--net-std` types against those
+directories instead, as `--cs` does.
+
+With `--cs <dir> -D dotnet`, the assembly's references resolve against hxcs's `netlib` directory for `-D net-ver`
+(default 20), or the directories given with `--net-std`. When hxcs is installed, `--cs` adds `-lib hxcs` as
 Haxe does. When it is not, hxc's own copy of hxcs's `netlib/net-20`, `net-40` and `net-45` (Mono's
 `mscorlib.dll`, `System.dll` and `System.Core.dll`, the same bytes; see `src/hxc/codegen/dotnet/netlib/`)
 serves those `-D net-ver` values; `net-50` and `netcore-*` need hxcs or `--net-std`. Either way, by default that means a reference to `mscorlib` 2.0.0.0,

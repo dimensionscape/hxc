@@ -30694,6 +30694,95 @@ class P {
 ===
 [compile]
 Error: Multiple targets
+# --dotnet types against the .NET SDK's reference pack, so the program references System.Runtime 10.0.0.0, not
+# Mono's mscorlib.
+--- dotnet-refpack-references @dotnet-flag @dump=refs
+class P {
+	static function main() {
+		Sys.println("hi");
+	}
+}
+===
+[run]
+hi
+[dump]
+assemblyref System.Runtime 10.0.0.0 b03f5f7f11d50a3a
+assemblyref System.Diagnostics.StackTrace 10.0.0.0 b03f5f7f11d50a3a
+assemblyref System.Threading 10.0.0.0 b03f5f7f11d50a3a
+assemblyref System.Console 10.0.0.0 b03f5f7f11d50a3a
+assemblyref System.Threading.Thread 10.0.0.0 b03f5f7f11d50a3a
+# Without the reference pack for the version asked for, --dotnet stops and says what to install.
+--- dotnet-flag-missing-pack @dotnet-flag + -D dotnet-version=99
+class P {
+	static function main() {}
+}
+===
+[compile]
+Error: --dotnet needs the .NET 99 reference pack (Microsoft.NETCore.App.Ref): install the .NET SDK
+# On the reference pack, a member Haxe cannot express is left out, and -D dotnet-netlib-report lists it with the reason:
+# a static abstract interface member, a ref-returning method and a ref-returning indexer's getter. Their siblings work.
+--- dotnet-refpack-left-out-report @dotnet-flag @netlib=PackLib + -D dotnet-netlib-report=packlib
+import packlib.Square;
+import packlib.Store;
+import packlib.RefIdx;
+class P {
+	static function main() {
+		Sys.println(new Square().Sides());
+		Sys.println(new Store().Plain());
+		Sys.println(new RefIdx().Get(1));
+	}
+}
+===
+[compile]
+left out packlib.IShape.Make function classtype packlib.IShape(): static abstract interface member
+left out packlib.RefIdx.get_Item function int32&(int32): ref return
+left out packlib.Store.Slot function int32&(): ref return
+[run]
+4
+3
+2
+# The rules stay off the Mono references (--cs -D dotnet): Store.Slot still converts, to a cs.Pointer (hence -D unsafe),
+# and the report lists nothing.
+--- netlib-report-rules-off-on-mono @netlib=PackLib + -D unsafe -D dotnet-netlib-report=packlib
+import packlib.Store;
+class P {
+	static function main() {
+		Sys.println(new Store().Plain());
+	}
+}
+===
+[run]
+3
+# A left-out member is not there: calling it is the ordinary unknown-field error.
+--- dotnet-refpack-left-out-is-unknown @dotnet-flag @netlib=PackLib
+import packlib.Store;
+class P {
+	static function main() {
+		new Store().Slot();
+	}
+}
+===
+[compile]
+P.hx:4: characters 15-19 : packlib.Store has no field Slot
+# A library built for netstandard2.0 references netstandard.dll, which the reference pack has as a facade: its types
+# resolve through it, and the program runs as on the Mono references (netlib-modreq-free-siblings-work).
+--- dotnet-refpack-netstandard-lib @dotnet-flag @netlib=ModLib + -D unsafe
+import modlib.Box;
+class P {
+	static function main() {
+		var b = new Box();
+		b.Plain = 3;
+		trace(b.Plain);
+		var i = 1;
+		trace(b.N(i));
+		trace(b.I);
+	}
+}
+===
+[run]
+P.hx:6: 3
+P.hx:8: 3
+P.hx:9: 5
 # -D dotnet-aot: Reflect and Type reach the Haxe assembly's members by name, and generic Haxe classes and methods
 # are made at run time, all of which the native build must keep.
 --- aot-reflection-and-generics @aot

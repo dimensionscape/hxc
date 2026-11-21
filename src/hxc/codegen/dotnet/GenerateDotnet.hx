@@ -678,12 +678,25 @@ class GenerateDotnet {
 			lines.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
 			for (l in lines) ctx.info(l, Position.nullPos);
 		}
+		if (ctx.defines.rawDefined("dotnet_netlib_report")) netlibReport(ctx);
 		if (g.diagnostics > 0) return;
 		if (!isDll && g.entryPoint == 0) throw "internal error: the program has no entry point";
 		var out = mb.finish(g.entryPoint, g.pdb, name + ".pdb");
 		sys.io.File.saveBytes(dir + "/" + name + ".dll", out.dll);
 		if (out.pdb != null) sys.io.File.saveBytes(dir + "/" + name + ".pdb", out.pdb);
 		if (!isDll) sys.io.File.saveContent(dir + "/" + name + ".runtimeconfig.json", runtimeConfig(version));
+	}
+
+	// -D dotnet-netlib-report: the .NET library members the converter left out, sorted. A value other than
+	// 1 is a comma-separated list of .NET type-name prefixes, and only those types' lines are printed.
+	static function netlibReport(ctx:Context):Void {
+		var value = ctx.defines.rawDefinedValueSafe("dotnet_netlib_report", "1");
+		var prefixes = value == "1" ? null : [for (s in value.split(",")) if (StringTools.trim(s) != "") "left out " + StringTools.trim(s)];
+		NetConverter.leftOutLock.acquire();
+		var lines = [for (l in ctx.netLeftOut.keys()) if (prefixes == null || Lambda.exists(prefixes, p -> StringTools.startsWith(l, p))) l];
+		NetConverter.leftOutLock.release();
+		lines.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
+		for (l in lines) ctx.info(l, Position.nullPos);
 	}
 
 	// gencs's C# enum for a @:nativeGen flat enum: `value__`, then a literal per constructor, numbered in

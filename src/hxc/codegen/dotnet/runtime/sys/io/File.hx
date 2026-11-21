@@ -73,27 +73,27 @@ class File {
 
 	public static function read(path:String, binary:Bool = true):FileInput {
 		#if std_buffer // standardize 4kb buffers
-		var stream = new cs.system.io.FileStream(path, Open, Read, ReadWrite, 4096);
+		var stream = new cs.system.io.FileStream(path, cs.system.io.FileMode.Open, cs.system.io.FileAccess.Read, cs.system.io.FileShare.ReadWrite, 4096);
 		#else
-		var stream = new cs.system.io.FileStream(path, Open, Read, ReadWrite);
+		var stream = new cs.system.io.FileStream(path, cs.system.io.FileMode.Open, cs.system.io.FileAccess.Read, cs.system.io.FileShare.ReadWrite);
 		#end
 		return @:privateAccess new FileInput(stream);
 	}
 
 	public static function write(path:String, binary:Bool = true):FileOutput {
 		#if std_buffer // standardize 4kb buffers
-		var stream = new cs.system.io.FileStream(path, Create, Write, ReadWrite, 4096);
+		var stream = new cs.system.io.FileStream(path, cs.system.io.FileMode.Create, cs.system.io.FileAccess.Write, cs.system.io.FileShare.ReadWrite, 4096);
 		#else
-		var stream = new cs.system.io.FileStream(path, Create, Write, ReadWrite);
+		var stream = new cs.system.io.FileStream(path, cs.system.io.FileMode.Create, cs.system.io.FileAccess.Write, cs.system.io.FileShare.ReadWrite);
 		#end
 		return @:privateAccess new FileOutput(stream);
 	}
 
 	public static function append(path:String, binary:Bool = true):FileOutput {
 		#if std_buffer // standardize 4kb buffers
-		var stream = new cs.system.io.FileStream(path, Append, Write, ReadWrite, 4096);
+		var stream = new cs.system.io.FileStream(path, cs.system.io.FileMode.Append, cs.system.io.FileAccess.Write, cs.system.io.FileShare.ReadWrite, 4096);
 		#else
-		var stream = new cs.system.io.FileStream(path, Append, Write, ReadWrite);
+		var stream = new cs.system.io.FileStream(path, cs.system.io.FileMode.Append, cs.system.io.FileAccess.Write, cs.system.io.FileShare.ReadWrite);
 		#end
 		return @:privateAccess new FileOutput(stream);
 	}
@@ -103,9 +103,9 @@ class File {
 			write(path).close();
 		}
 		#if std_buffer // standardize 4kb buffers
-		var stream = new cs.system.io.FileStream(path, OpenOrCreate, Write, ReadWrite, 4096);
+		var stream = new cs.system.io.FileStream(path, cs.system.io.FileMode.OpenOrCreate, cs.system.io.FileAccess.Write, cs.system.io.FileShare.ReadWrite, 4096);
 		#else
-		var stream = new cs.system.io.FileStream(path, OpenOrCreate, Write, ReadWrite);
+		var stream = new cs.system.io.FileStream(path, cs.system.io.FileMode.OpenOrCreate, cs.system.io.FileAccess.Write, cs.system.io.FileShare.ReadWrite);
 		#end
 		return @:privateAccess new FileOutput(stream);
 	}
