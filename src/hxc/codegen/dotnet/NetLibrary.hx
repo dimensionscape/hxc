@@ -245,17 +245,20 @@ class NetLibrary {
 				if (debug) Sys.println("looking up " + Globals.sTypePath(path));
 				var cls = lookup(path);
 				if (cls == null) return;
-				var isDelegate = cls.csuper != null && switch (cls.csuper.snorm) {
-					case LClass(p, _): p.ns.length == 1 && p.ns[0] == "System" && p.nested.length == 0
-						&& (p.name == "Delegate" || p.name == "MulticastDelegate");
-					case _: false;
-				}
-				if (isDelegate && cls.cflags.semantics.indexOf(SSealed) >= 0) {
-					var ctx = getCtx();
-					var hxcls = NetConverter.convertIlClass(ctx, p, cls, true);
-					var delegate = NetConverter.convertDelegate(ctx, p, cls);
-					cp.unshift(delegate);
-					cp.unshift(hxcls);
+				// a ref struct is not converted, its nested types still are
+				var byRefLike = com.defines.rawDefined("dotnet_refpack") && NetConverter.isByRefLike(getCtx(), cls.cpath);
+				var isDelegate = NetConverter.isDelegateClass(cls);
+				if (byRefLike) {
+					// nothing to add
+				} else if (isDelegate && cls.cflags.semantics.indexOf(SSealed) >= 0) {
+					// a delegate over a ref struct is left out too (its nested types still are)
+					if (!NetConverter.delegateLeftOut(getCtx(), cls)) {
+						var ctx = getCtx();
+						var hxcls = NetConverter.convertIlClass(ctx, p, cls, true);
+						var delegate = NetConverter.convertDelegate(ctx, p, cls);
+						cp.unshift(delegate);
+						cp.unshift(hxcls);
+					}
 				} else if (!NetConverter.isCompilerGenerated(cls)) {
 					cp.unshift(NetConverter.convertIlClass(getCtx(), p, cls, false));
 				} else

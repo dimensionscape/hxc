@@ -255,6 +255,84 @@ class NetConverter {
 	static function isStaticAbstract(flags:hxc.codegen.dotnet.IlMeta.MethodFlags):Bool
 		return flags.contract.indexOf(CMStatic) >= 0 && (flags.impl.indexOf(IAbstract) >= 0 || flags.contract.indexOf(CMVirtual) >= 0);
 
+	// A ref struct (Span<T>, ReadOnlySpan<T>...): marked IsByRefLikeAttribute on its definition. Haxe has no
+	// value that cannot live on the heap, so no member can take or give one. A delegate whose Invoke takes or
+	// returns one (SpanAction<T, TArg>) cannot be typed as a Haxe function, so it counts too. A type that
+	// cannot be looked up is not byref-like.
+	public static function isByRefLike(ctx:NetLibCtx, path:IlPath):Bool {
+		var key = ilpathS(path);
+		leftOutLock.acquire();
+		var known = ctx.ncom.netByRefLike.get(key);
+		leftOutLock.release();
+		if (known != null) return known;
+		var r = try {
+			var cls = lookupIlclass(ctx.nstd, ctx.ncom, path);
+			cls != null && (isRefStruct(cls) || isDelegateClass(cls) && {
+				var invoke = Lambda.find(cls.cmethods, m -> m.mname == "Invoke");
+				// one level: a delegate over a delegate over a ref struct is not followed
+				invoke != null && Lambda.exists([invoke.mret.snorm].concat([for (a in invoke.margs) a.sig.snorm]), s -> byRefLikeIn(ctx, s, false) != null);
+			});
+		} catch (_:Dynamic) false;
+		leftOutLock.acquire();
+		ctx.ncom.netByRefLike.set(key, r);
+		leftOutLock.release();
+		return r;
+	}
+
+	static function isRefStruct(cls:IlClass):Bool return hasAttr("IsByRefLikeAttribute", ["System", "Runtime", "CompilerServices"], cls);
+
+	public static function isDelegateClass(cls:IlClass):Bool
+		return cls.csuper != null && switch (cls.csuper.snorm) {
+			case LClass(p, _): p.ns.length == 1 && p.ns[0] == "System" && p.nested.length == 0
+				&& (p.name == "Delegate" || p.name == "MulticastDelegate");
+			case _: false;
+		}
+
+	// The first byref-like value type anywhere in s: type arguments, array elements and pointees included.
+	// delegates:false looks only for ref structs, not for delegates over them.
+	public static function byRefLikeIn(ctx:NetLibCtx, s:IlSigNorm, delegates = true):Null<IlPath> {
+		inline function first(l:Array<IlSigNorm>):Null<IlPath> {
+			var r = null;
+			for (a in l) if ((r = byRefLikeIn(ctx, a, delegates)) != null) break;
+			return r;
+		}
+		function hit(path:IlPath) {
+			if (delegates) return isByRefLike(ctx, path);
+			var cls = try lookupIlclass(ctx.nstd, ctx.ncom, path) catch (_:Dynamic) null;
+			return cls != null && isRefStruct(cls);
+		}
+		return switch (s) {
+			case LValueType(path, pl): hit(path) ? path : first(pl);
+			case LClass(path, pl): delegates && hit(path) ? path : first(pl);
+			// a ref struct with a signature element of its own
+			case LTypedReference: ilp(["System"], "TypedReference");
+			case LPointer(s) | LManagedPointer(s) | LVector(s) | LArray(s, _): byRefLikeIn(ctx, s, delegates);
+			case LMethod(_, r, args): first([r].concat(args));
+			case _: null;
+		}
+	}
+
+	// A function pointer (delegate*<...>) is a method signature nested in a signature. A member's own
+	// signature is not one: callers pass its return and parameters, not the LMethod.
+	public static function hasFunctionPointer(s:IlSigNorm):Bool {
+		return switch (s) {
+			case LMethod(_, _, _): true;
+			case LValueType(_, pl) | LClass(_, pl): Lambda.exists(pl, hasFunctionPointer);
+			case LPointer(s) | LManagedPointer(s) | LVector(s) | LArray(s, _): hasFunctionPointer(s);
+			case _: false;
+		}
+	}
+
+	// Rules 3 and 4 over the parts of a member's signature (field type, property type, or return and parameters).
+	static function leaveOutUnexpressible(ctx:NetLibCtx, what:String, parts:Array<IlSigNorm>):Void {
+		if (!refpack(ctx.ncom)) return;
+		for (s in parts) {
+			var b = byRefLikeIn(ctx, s);
+			if (b != null) leaveOut(ctx.ncom, what, "byref-like type " + ilpathS(b));
+		}
+		for (s in parts) if (hasFunctionPointer(s)) leaveOut(ctx.ncom, what, "function pointer");
+	}
+
 	public static function convertIlEnum(ctx:NetLibCtx, p:Position, ilcls:IlClass, isFlag:Bool):TypeDecl {
 		var meta = [nativeMeta(ilpathS(ilcls.cpath), p), mkMeta(":csNative", p)];
 		var data:Array<EnumValueOf> = [];
@@ -344,6 +422,7 @@ class NetConverter {
 			leaveOut(com, memberS(owner, cffName, field.fsig), "unmanaged pointer without -D unsafe");
 		if (refpack(com) && field.fsig.snorm.match(LManagedPointer(_)))
 			leaveOut(com, memberS(owner, cffName, field.fsig), "ref field");
+		leaveOutUnexpressible(ctx, memberS(owner, cffName, field.fsig), [field.fsig.snorm]);
 		var readonly = false;
 		var access = [cffAccess];
 		for (c in field.fflags.contract) switch (c) {
@@ -369,6 +448,7 @@ class NetConverter {
 			for (a in [ev.eadd, ev.eremove, ev.eraise])
 				if (a != null && isStaticAbstract(a.flags))
 					leaveOut(ctx.ncom, memberS(owner, ev.ename, ev.esig), "static abstract interface member");
+		leaveOutUnexpressible(ctx, memberS(owner, ev.ename, ev.esig), [ev.esig.snorm]);
 		p = withFile(p, ev.ename);
 		var name = ev.ename;
 		var kind = FVar(hint(convertSignature(ctx, p, ev.esig.snorm)), null);
@@ -443,6 +523,7 @@ class NetConverter {
 				leaveOut(com, memberS(owner, m.mname, m.msig), "static abstract interface member");
 			// a ref return is a managed pointer, which no Haxe value can hold
 			if (m.mret.snorm.match(LManagedPointer(_))) leaveOut(com, memberS(owner, m.mname, m.msig), "ref return");
+			leaveOutUnexpressible(ctx, memberS(owner, m.mname, m.msig), [m.mret.snorm].concat([for (a in m.margs) a.sig.snorm]));
 		}
 		access.unshift(acc(AOverload, p));
 		if (debug(com)) Sys.println("\t" + (isStatic ? "static " : "") + "method " + cffName + " : " + IlMetaTools.ilsigS(m.msig.ssig));
@@ -525,6 +606,7 @@ class NetConverter {
 		if (!unsafe(com) && hasUnmanaged(prop.psig.snorm))
 			leaveOut(com, memberS(owner, prop.pname, prop.psig), "unmanaged pointer without -D unsafe");
 		if (refpack(com) && ilsig.match(LManagedPointer(_))) leaveOut(com, memberS(owner, prop.pname, prop.psig), "ref return");
+		leaveOutUnexpressible(ctx, memberS(owner, prop.pname, prop.psig), [ilsig]);
 		var meta = isExplicitImpl ? [mkMeta(":noCompletion", p), mkMeta(":skipReflection", p)] : [];
 		var kind = FProp(placed(get), placed(set), hint(convertSignature(ctx, p, ilsig)), null);
 		return new ClassField(placed(prop.pname), null, p, meta, access, kind);
@@ -570,6 +652,17 @@ class NetConverter {
 
 	static function classParams(ctx:NetLibCtx, ilcls:IlClass):Array<TypeParamOrConst>
 		return [for (t in ilcls.ctypes) tpType(mkTypePath(ctx, ilp([], "T" + t.tnumber), []))];
+
+	// A delegate whose Invoke takes or returns a ref struct or function pointer (SpanAction<T, TArg>) cannot be
+	// typed as a Haxe function: the delegate is left out, recorded as its Invoke member.
+	public static function delegateLeftOut(ctx:NetLibCtx, ilcls:IlClass):Bool {
+		if (!refpack(ctx.ncom)) return false;
+		var invoke = Lambda.find(ilcls.cmethods, m -> m.mname == "Invoke");
+		if (invoke == null) return false;
+		try leaveOutUnexpressible(ctx, memberS(ilcls.cpath, "Invoke", invoke.msig), [invoke.mret.snorm].concat([for (a in invoke.margs) a.sig.snorm]))
+		catch (_:NetExit) return true;
+		return false;
+	}
 
 	public static function convertDelegate(ctx:NetLibCtx, p:Position, ilcls:IlClass):TypeDecl {
 		p = new Position(p.file + " (abstract delegate)", p.min, p.max);

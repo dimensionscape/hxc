@@ -35,4 +35,19 @@ namespace packlib
         public ref int this[int i] { get { return ref a[i]; } }
         public int Get(int i) { return a[i]; }
     }
+
+    // Span-taking and Span-returning members, beside an array overload that still converts.
+    public static class Spans
+    {
+        public static int Sum(System.ReadOnlySpan<int> s) { int t = 0; foreach (var x in s) t += x; return t; }
+        public static int Sum(int[] a) { return Sum(new System.ReadOnlySpan<int>(a)); }
+        public static System.Span<int> Make() { return new System.Span<int>(new int[2]); }
+    }
+
+    // A function pointer return beside a plain method.
+    public unsafe static class Fp
+    {
+        public static delegate*<int, int> Get() { return null; }
+        public static int One() { return 1; }
+    }
 }

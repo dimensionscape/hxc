@@ -30780,6 +30780,35 @@ class P {
 ===
 [compile]
 P.hx:3: characters 24-31 : Class<packlib.IShape> has no field Corners
+# A ref struct (Span<T>, ReadOnlySpan<T>) cannot be held by a Haxe value, so every member that takes or returns one is
+# left out, and so is a function pointer. Their siblings work: the array overload of Sum, and Fp.One.
+--- dotnet-byref-like-left-out @dotnet-flag @netlib=PackLib + -D dotnet-netlib-report=packlib
+import packlib.Spans;
+import packlib.Fp;
+class P {
+	static function main() {
+		Sys.println(Spans.Sum(cs.Lib.nativeArray([1, 2, 3], false)));
+		Sys.println(Fp.One());
+	}
+}
+===
+[compile]
+left out packlib.Fp.Get function function int32()(): function pointer
+left out packlib.Spans.Make function generic valuetype System.Span`1<int32>(): byref-like type System.Span`1
+left out packlib.Spans.Sum function int32(generic valuetype System.ReadOnlySpan`1<int32>): byref-like type System.ReadOnlySpan`1
+[run]
+6
+1
+# The ref struct itself is not converted either.
+--- dotnet-byref-like-type-not-found @dotnet-flag
+class P {
+	static function main() {
+		var s:cs.system.Span_1<Int> = null;
+	}
+}
+===
+[compile]
+P.hx:3: characters 9-30 : Type not found : cs.system.Span_1
 # A library built for netstandard2.0 references netstandard.dll, which the reference pack has as a facade: its types
 # resolve through it, and the program runs as on the Mono references (netlib-modreq-free-siblings-work).
 --- dotnet-refpack-netstandard-lib @dotnet-flag @netlib=ModLib + -D unsafe
