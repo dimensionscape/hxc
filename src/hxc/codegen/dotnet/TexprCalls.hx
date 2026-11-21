@@ -1164,7 +1164,10 @@ class TexprCalls {
 			}
 			own = [for (t in DotnetTypes.inferParams(cf.params, declared, calleeType, false)) g.types.nativeArg(t)];
 		}
+		var omit = omittedArgs(c, args);
+		args = omit.args;
 		var site = externCallSite(args, inst, own);
+		site.skipped = omit.skipped;
 		var recv = isStatic ? null : receiverType(obj, c, cf);
 		var start = recv == null ? null : receiverClass(recv, c);
 		if (!isSuper) switch (recv) {
@@ -1210,7 +1213,7 @@ class TexprCalls {
 		}
 		if (isSuper) code.ldarg(0) else if (!isStatic) receiver(obj, parent);
 		var slots = [for (a in ilArgs) DotnetTypes.substitute(a, parentArgs, margs)];
-		pushExternArgs(args, slots, m.omitted);
+		pushExternArgs(args, slots, m.omitted, defaultsFor(c, cf, m, site.skipped, args, slots));
 		var token = g.mb.memberRef(g.typeTokenOf(parent), m.name, g.sigs.methodSig(m.sig, m.genericCount));
 		if (margs.length > 0) token = g.mb.methodSpec(token, g.sigs.methodSpec(margs));
 		var retSlot = DotnetTypes.substitute(ilRet, parentArgs, margs);
@@ -1306,7 +1309,11 @@ class TexprCalls {
 		if (r == null) throw "internal error: no constructor of " + Globals.sTypePath(c.path) + " fits";
 		if (r.c != c) throw new Unsupported("inherited .NET constructors", true);
 		var classArgs = g.types.classArgs(c, params);
-		var m = g.externs.method(c, r.cf, false, externCallSite(args, classArgs, []));
+		var omit = omittedArgs(c, args);
+		args = omit.args;
+		var site = externCallSite(args, classArgs, []);
+		site.skipped = omit.skipped;
+		var m = g.externs.method(c, r.cf, false, site);
 		var parent = ExternMembers.subst(m.parent, classArgs);
 		var parentArgs = switch (parent) {
 			case LClass(_, l) | LValueType(_, l): l;
@@ -1316,7 +1323,8 @@ class TexprCalls {
 			case LMethod(_, _, l): l;
 			case _: throw "internal error: not a method signature";
 		}
-		pushExternArgs(args, [for (a in ilArgs) ExternMembers.subst(a, parentArgs)], m.omitted);
+		var slots = [for (a in ilArgs) ExternMembers.subst(a, parentArgs)];
+		pushExternArgs(args, slots, m.omitted, defaultsFor(c, r.cf, m, site.skipped, args, slots));
 		return {token: g.mb.memberRef(g.typeTokenOf(parent), ".ctor", g.sigs.methodSig(m.sig, 0)), parent: parent, argc: ilArgs.length};
 	}
 
@@ -1335,11 +1343,56 @@ class TexprCalls {
 	}
 
 	// Pushes the arguments of a call of a .NET method whose parameters are of the types `slots`: those
-	// given, then a default for each one the call leaves out, `omitted`.
-	function pushExternArgs(args:Array<TExpr>, slots:Array<IlSigNorm>, omitted:Array<IlMethodArg>):Void {
+	// given, then a default for each one the call leaves out, `omitted`. `defaults`: the positions among the
+	// given ones that take their parameter's default instead (`defaultsFor`).
+	function pushExternArgs(args:Array<TExpr>, slots:Array<IlSigNorm>, omitted:Array<IlMethodArg>, ?defaults:Map<Int, IlMethodArg>):Void {
 		if (args.length + omitted.length != slots.length) throw new Unsupported("calls that leave out arguments", true);
-		pushArgs(args, slots.slice(0, args.length));
+		if (defaults == null) pushArgs(args, slots.slice(0, args.length));
+		else for (i in 0...args.length) {
+			var d = defaults.get(i);
+			if (d != null) pushDefault(d, slots[i]) else pushArgs([args[i]], [slots[i]]);
+		}
 		for (i in 0...omitted.length) pushDefault(omitted[i], slots[args.length + i]);
+	}
+
+	// The arguments of a call of the extern class `c`'s method or constructor as ExternMembers.method takes
+	// them, and the positions among them of those it leaves out in the middle (ExternCall.skipped). On the
+	// reference pack the typer marks the null it pads a left-out optional argument with (Calls.padOmitted), and
+	// a converted extern's optional parameters are those C# lets a caller leave out (NetConverter): the marked
+	// arguments at the end are dropped, so the method lists their parameters as `omitted`, and the others are
+	// skipped; both get what C# passes. Anywhere else a marked argument is the null inside it.
+	static function omittedArgs(c:TClass, args:Array<TExpr>):{args:Array<TExpr>, skipped:Null<Array<Int>>} {
+		if (!TypeFunctions.hasMeta(":csNative", c.meta) || !Lambda.exists(args, isOmitted)) return {args: args, skipped: null};
+		var n = args.length;
+		while (n > 0 && isOmitted(args[n - 1])) n--;
+		return {args: args.slice(0, n), skipped: [for (i in 0...n) if (isOmitted(args[i])) i]};
+	}
+
+	static function isOmitted(e:TExpr):Bool {
+		return e.expr.match(TMeta({name: ":dotnetOmitted"}, _));
+	}
+
+	// The given arguments of a call of a converted extern's method `cf`, bound to `m`, that take their
+	// parameter's default (pushDefault): those left out in the middle, `skipped`, and a null literal given to an
+	// optional parameter of a value type other than Nullable<T>, which cannot be null in C#, so it counts as left
+	// out. Null when there is none.
+	static function defaultsFor(c:TClass, cf:TClassField, m:ExternMethod, skipped:Null<Array<Int>>, args:Array<TExpr>,
+			slots:Array<IlSigNorm>):Null<Map<Int, IlMethodArg>> {
+		if (m.margs == null || !TypeFunctions.hasMeta(":csNative", c.meta)) return null;
+		var declared = switch (TypeFunctions.follow(cf.type)) {
+			case TFun(sig): sig.args;
+			case _: return null;
+		}
+		var r:Null<Map<Int, IlMethodArg>> = null;
+		function add(i:Int) {
+			if (r == null) r = new Map();
+			r.set(i, m.margs[i]);
+		}
+		if (skipped != null) for (i in skipped) add(i);
+		for (i in 0...args.length)
+			if (i < declared.length && declared[i].opt && strip(args[i]).expr.match(TConst(TNull)) && DotnetTypes.isValueType(slots[i])
+				&& !DotnetTypes.isSystemNullable(slots[i])) add(i);
+		return r;
 	}
 
 	// Pushes what C# passes for the parameter `arg`, of the type `slot`, that a call leaves out, as Roslyn
@@ -1492,7 +1545,10 @@ class TexprCalls {
 			return;
 		}
 		if (isExtern(c)) {
-			var zero = args.length == 0 ? g.externs.structDefault(c, g.types.classArgs(c, params)) : null;
+			// `new S()` of a struct whose constructors all take arguments is its zeroed value in C#, even where one
+			// could leave them all out.
+			var noArgs = args.length == 0 || omittedArgs(c, args).args.length == 0;
+			var zero = noArgs ? g.externs.structDefault(c, g.types.classArgs(c, params)) : null;
 			if (zero != null) {
 				zeroed(zero);
 				tl.coerce(zero, ret);

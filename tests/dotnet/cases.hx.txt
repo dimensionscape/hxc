@@ -30966,6 +30966,118 @@ class P {
 ===
 [compile]
 P.hx:1: lines 1-3 : dotnet: L cannot be built: packlib.Lookup.get_Item is abstract and was left out (byref-like type System.ReadOnlySpan`1)
+# --dotnet: a parameter C# lets a caller leave out is optional on a static or non-virtual member, and leaving it out
+# passes what C# passes: the constant default, a Nullable's or a decimal's, an empty params array, Missing.Value for
+# [Optional] object. An explicit null to a reference type is null, as in C#; to a value type it counts as left out.
+# A middle parameter is skipped as Haxe skips optional arguments, and of Pick(int) and Pick(int, int b = 0) the one
+# with fewer optional parameters is taken, as C# takes it.
+--- dotnet-optional-defaults @dotnet-flag @netlib=PackLib
+import packlib.Opt;
+class P {
+	static function main() {
+		Sys.println(Opt.Str());
+		Sys.println(Opt.Str(null));
+		Sys.println(Opt.Num(1));
+		Sys.println(Opt.Num(1, null));
+		Sys.println(Opt.Mid(1, 9));
+		Sys.println(Opt.NulDef());
+		Sys.println(Opt.Dec());
+		Sys.println(Opt.Params(1));
+		Sys.println(Opt.Optl());
+		Sys.println(Opt.Pick(1));
+	}
+}
+===
+[run]
+dflt
+null
+8
+8
+1m9
+1.5
+1.25
+0
+Missing
+one
+# A virtual method keeps every parameter required, so an override never has to match optional flags.
+--- dotnet-optional-virtual-required @dotnet-flag @netlib=PackLib
+class P {
+	static function main() {
+		new packlib.Opt().V(1);
+	}
+}
+===
+[compile]
+P.hx:3: characters 3-25 : Not enough arguments, expected b:Int
+# A Haxe override of it takes both parameters, and is what .NET calls through the base type. The converter declares
+# every .NET method with overload, so the override is declared with overload as well as override.
+--- dotnet-optional-virtual-override @dotnet-flag @netlib=PackLib
+class Sub extends packlib.Opt {
+	public function new() super();
+	overload override public function V(a:Int, b:Int):Int return a * b;
+}
+class P {
+	static function main() {
+		Sys.println(new Sub().V(2, 3));
+		Sys.println((new Sub() : packlib.Opt).V(2, 3));
+	}
+}
+===
+[run]
+6
+6
+# JsonSerializer.Serialize(value) leaves out its options, and binds Serialize<TValue>(TValue, JsonSerializerOptions)
+# as C# does.
+--- dotnet-optional-json-serialize @dotnet-flag @netlib=PackLib
+import cs.system.collections.generic.Dictionary_2;
+class P {
+	static function main() {
+		var d = new Dictionary_2<String, Int>();
+		d.Add("a", 1);
+		d.Add("b", 2);
+		Sys.println(cs.system.text.json.JsonSerializer.Serialize(d));
+	}
+}
+===
+[run]
+{"a":1,"b":2}
+# The marked null a left-out argument is padded with reaches the generator through the analyzer's optimizations and
+# inlining, and an inlined Haxe function still takes its own default for it.
+--- dotnet-optional-through-passes @dotnet-flag @netlib=PackLib + -D analyzer-optimize
+import packlib.Opt;
+class P {
+	static inline function dflt(?x:Int = 5) return x;
+	static inline function num() return Opt.Num(1);
+	static var n = 0;
+	static function next() return ++n;
+	static function main() {
+		Sys.println(dflt());
+		Sys.println(num());
+		var a = 2;
+		Sys.println(Opt.Mid(a, a + 7));
+		Sys.println(Opt.Num(a) + Opt.Num(a));
+		Sys.println(Opt.Mid(next(), next() + 7));
+		Sys.println(Opt.Mid(next(), Std.string(next())));
+	}
+}
+===
+[run]
+5
+8
+2m9
+18
+1m9
+343
+# The Mono references (--cs -D dotnet) keep Haxe's behaviour: every parameter is required.
+--- netlib-optional-stays-required-on-mono @netlib=PackLib
+class P {
+	static function main() {
+		packlib.Opt.Num(1);
+	}
+}
+===
+[compile]
+P.hx:3: characters 3-21 : Not enough arguments, expected b:Int
 # A library built for netstandard2.0 references netstandard.dll, which the reference pack has as a facade: its types
 # resolve through it, and the program runs as on the Mono references (netlib-modreq-free-siblings-work).
 --- dotnet-refpack-netstandard-lib @dotnet-flag @netlib=ModLib + -D unsafe

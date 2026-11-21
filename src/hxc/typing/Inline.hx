@@ -77,6 +77,15 @@ class Inline {
 		}
 	}
 
+	// A --dotnet build on the reference pack marks the null a call pads a left-out argument with (Calls.padOmitted);
+	// an inlined function takes it as that null, which picks the argument's default.
+	static function unmarked(e:TExpr):TExpr {
+		return switch (e.expr) {
+			case TMeta({name: ":dotnetOmitted"}, e1): e1;
+			case _: e;
+		}
+	}
+
 	public static function tryInline(ctx:TyperContext, e:TExpr, params:Array<TExpr>, tret:T, p:Position, forceInline = false, useUnoptimized = true, extensionCall = false):Null<TExpr> {
 		if (depth > 32) return null;
 		var cf:TClassField = null;
@@ -128,7 +137,7 @@ class Inline {
 		// The arguments reduce before the inline runs, so a constant-foldable argument reaches the
 		// platform api substitutions as a constant (Std.int(1 + 2.0) folds to 3 instead of lowering to
 		// `3. | 0`).
-		params = [for (x in params) hxc.optimization.Optimizer.reduceExpression(ctx, x)];
+		params = [for (x in params) hxc.optimization.Optimizer.reduceExpression(ctx, unmarked(x))];
 		// The platform api substitutions run before the body inline, so a js Std.isOfType(o, String)
 		// folds to a typeof check instead of its body.
 		if (c != null) {
@@ -254,6 +263,7 @@ class Inline {
 	// (the call-site resolution is the caller's).
 	public static function typeInline(ctx:TyperContext, c:Null<TClass>, cf:TClassField, tf:TFunc, ethis:Null<TExpr>, params:Array<TExpr>, tret:T, p:Position, selfCallingClosure:Bool = false):Null<TExpr> {
 		if (depth > 32) return null;
+		if (Lambda.exists(params, x -> x != unmarked(x))) params = [for (x in params) unmarked(x)];
 		// The platform api substitutions run before the body inline, so a js Std.isOfType(o, String)
 		// folds to a typeof check instead of its body.
 		if (ethis != null) {

@@ -581,8 +581,12 @@ class NetConverter {
 			case [LVoid, [a]]: ret = a.sig.snorm;
 			case _:
 		}
+		// On the reference pack, a parameter C# lets a caller leave out is optional, on a static method, a constructor or
+		// a non-virtual one (an override is virtual too): an override or implementation in Haxe takes every parameter.
+		var optional = refpack(com) && (isStatic || cffName == "new" || m.mflags.contract.indexOf(CMVirtual) < 0);
 		var args:Array<FunctionArg> = [
-			for (a in m.margs) {
+			for (i in 0...m.margs.length) {
+				var a = m.margs[i];
 				var t = switch (a.sig.snorm) {
 					case LManagedPointer(s):
 						var isOut = a.flags.io.indexOf(POut) >= 0 && a.flags.io.indexOf(PIn) < 0;
@@ -590,7 +594,7 @@ class NetConverter {
 					case _:
 						convertSignature(ctx, p, change(a.sig.snorm));
 				}
-				{name: placed(a.name), opt: false, meta: [], type: hint(t), value: null};
+				{name: placed(a.name), opt: optional && ExternMembers.canOmit(m.margs, i), meta: [], type: hint(t), value: null};
 			}
 		];
 		var retCt = convertSignature(ctx, p, change(ret));

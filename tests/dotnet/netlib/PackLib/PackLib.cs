@@ -111,4 +111,21 @@ namespace packlib
     {
         public abstract int this[System.ReadOnlySpan<char> k] { get; }
     }
+
+    // Parameters C# lets a caller leave out: a default value of each kind, a params array and [Optional]. --dotnet
+    // makes them optional on static and non-virtual members only; V keeps every parameter required.
+    public class Opt
+    {
+        public Opt() { }
+        public static string Str(string s = "dflt") { return s ?? "null"; }
+        public static int Num(int a, int b = 7) { return a + b; }
+        public static string Mid(int a, string s = "m", int c = 3) { return a + s + c; }
+        public static string NulDef(double? x = 1.5) { return x.Value.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+        public static string Dec(decimal d = 1.25m) { return d.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+        public static int Params(int a, params int[] rest) { return rest.Length; }
+        public static string Optl([System.Runtime.InteropServices.Optional] object o) { return o == null ? "null" : o.GetType().Name; }
+        public static string Pick(int a) { return "one"; }
+        public static string Pick(int a, int b = 0) { return "two"; }
+        public virtual int V(int a, int b = 1) { return a + b; }
+    }
 }

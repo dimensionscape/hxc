@@ -22,7 +22,8 @@ enum ExternField {
 // parameters of the class the lookup walked from (an instance call's receiver class, else the extern's own).
 // `omitted`: the trailing parameters a call leaves out, which
 // C# fills from their defaults. `typeArgs`: the type arguments of a generic method that a non-generic
-// extern method binds to, as the declared argument types give them.
+// extern method binds to, as the declared argument types give them. `margs`: the method's parameters, which
+// a call site reads for one it leaves out in the middle (ExternCall.skipped).
 typedef ExternMethod = {
 	parent:IlSigNorm,
 	name:String,
@@ -31,7 +32,8 @@ typedef ExternMethod = {
 	genericCount:Int,
 	isVirtual:Bool,
 	omitted:Array<IlMethodArg>,
-	typeArgs:Null<Array<IlSigNorm>>
+	typeArgs:Null<Array<IlSigNorm>>,
+	?margs:Array<IlMethodArg>
 }
 
 // The indexer C# picks for one int32 argument (`indexer`). `parent`: the .NET class declaring it, with the
@@ -52,7 +54,10 @@ typedef ExternIndexer = {
 // the extern class and of the extern method there (ruling I; `methodArgs` is empty when the method has
 // none). `receiver`: for an instance call whose receiver's static type is an extern class below the one
 // declaring the method, that class, where C# starts looking (ruling M), with its type arguments
-// `receiverArgs`; the binding's `parent` is then in terms of its type parameters.
+// `receiverArgs`; the binding's `parent` is then in terms of its type parameters. `skipped`: for a converted
+// extern, the positions among `args` of optional parameters the call leaves out in the middle
+// (TexprCalls.omittedArgs); those it leaves out at the end are not among `args`, which are then fewer than the
+// parameters.
 typedef ExternCall = {
 	args:Array<TExpr>,
 	argTypes:Array<Null<IlSigNorm>>,
@@ -62,7 +67,8 @@ typedef ExternCall = {
 	?receiver:TClass,
 	?receiverArgs:Array<IlSigNorm>,
 	?receiverStatic:TClass,
-	?receiverOpaque:Bool
+	?receiverOpaque:Bool,
+	?skipped:Array<Int>
 };
 
 // An access to an extern variable, for ExternMembers.field (ruling Y): the class whose code makes it, the
@@ -346,6 +352,15 @@ class ExternMembers {
 			refuseConstrainedTypeParams(call.caller, [for (a in call.args) a.type], links, name, isStatic,
 				isCtor ? "constructor of " + typeS(c) : "overload of " + typeS(c) + "." + name);
 		if (exactOnly || !isHandWritten(c)) {
+			// An optional argument of a converted extern (one C# lets a caller leave out, on the reference pack only:
+			// NetConverter) is declared as Null<T>, for the .NET parameter's T.
+			if (!isHandWritten(c)) for (i in 0...want.length) switch (want[i]) {
+				case LValueType(_, [t]) if (declared.args[i].opt && types.isNullOf(want[i])): want[i] = t;
+				case _:
+			}
+			// The arguments the call gives; it leaves out the parameters past them, and those at `skipped`.
+			var given = call != null && call.args.length < want.length ? call.args.length : want.length;
+			var skipped = call == null || call.skipped == null ? [] : call.skipped;
 			for (link in links) {
 				var args = linkArgs(link);
 				for (m in link.cls.cmethods) {
@@ -353,7 +368,10 @@ class ExternMembers {
 					if ((m.mflags.contract.indexOf(CMStatic) >= 0) != isStatic) continue;
 					var got = [for (a in m.margs) open(a.sig.snorm, args, isStatic)];
 					if (!IlPaths.sigsEq(got, want)) continue;
-					var b = bound(c, cf, link, m, isStatic, want.length, null, false);
+					for (i in skipped.concat([for (i in given...want.length) i]))
+						if (!canOmit(m.margs, i))
+							throw Unsupported.bug("leaving out the parameter " + m.margs[i].name + " of " + typeS(c) + "." + name + ", which has no default");
+					var b = bound(c, cf, link, m, isStatic, given, null, false);
 					// The parent is in terms of `c`'s type parameters; a call through a receiver below `c` takes it in
 					// terms of the receiver's class, which may pass its own to `c` repeated or reordered.
 					if (call != null && call.receiver != null && call.receiver != c && !isCtor && !isStatic)
@@ -1048,7 +1066,7 @@ class ExternMembers {
 
 	// Whether a call may leave out the parameter `i` of `margs`: it has a default value, is [Optional], or
 	// is the last one and a params array. A ref or out parameter never is.
-	static function canOmit(margs:Array<IlMethodArg>, i:Int):Bool {
+	public static function canOmit(margs:Array<IlMethodArg>, i:Int):Bool {
 		var a = margs[i];
 		if (a.sig.snorm.match(LManagedPointer(_))) return false;
 		if (a.pdefault != null) return !a.pdefault.match(PParamArray) || i == margs.length - 1;
@@ -1390,7 +1408,8 @@ class ExternMembers {
 					genericCount: m.genericCount,
 					isVirtual: m.isVirtual,
 					omitted: m.omitted,
-					typeArgs: m.typeArgs
+					typeArgs: m.typeArgs,
+					margs: m.margs
 				};
 			}
 		}
@@ -1430,7 +1449,8 @@ class ExternMembers {
 			genericCount: m.mtypes.length,
 			isVirtual: contract.indexOf(CMVirtual) >= 0 && contract.indexOf(CMFinal) < 0,
 			omitted: m.margs.slice(given),
-			typeArgs: typeArgs
+			typeArgs: typeArgs,
+			margs: m.margs
 		};
 	}
 

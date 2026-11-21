@@ -330,6 +330,16 @@ class Calls {
 		}
 	}
 
+	// The null a call passes for an optional argument it leaves out, of the type `t`. A --dotnet build on the .NET
+	// reference pack (`dotnet_refpack`) marks it `@:dotnetOmitted`, so the generator can pass what C# passes for a
+	// .NET parameter left out (TexprCalls.omittedArgs) rather than a null the user wrote; everything else sees the
+	// null inside. No other build has the marker, so its typed AST is unchanged.
+	public static function padOmitted(ctx:TyperContext, t:T, p:Position):TExpr {
+		var e = TexprTools.makeNull(ctx.com.basic.tnull(t), p);
+		if (!ctx.com.defines.rawDefined("dotnet_refpack")) return e;
+		return TypeFunctions.mk(TMeta({name: ":dotnetOmitted", params: [], pos: p}, e), e.type, p);
+	}
+
 	static function unifyCallArgsInner(ctx:TyperContext, el:Array<Expr>, args:Array<TSignatureArg>, r:T, callp:Position):{el:Array<TExpr>, tfunc:T} {
 		function typeAgainst(name:String, t:T, e:Expr):TExpr {
 			var te = Typer.typeExpr(ctx, e, WithTypeTools.withArgument(t, name));
@@ -497,7 +507,7 @@ class Calls {
 					if (rest.length == 0 && !ctx.com.platformConfig.padNulls)
 						return pi != null ? [pi] : [];
 					// A PosInfos parameter's default value is filled in even when padding nulls
-					return [pi != null ? pi : TexprTools.makeNull(ctx.com.basic.tnull(a.t), callp)].concat(rest);
+					return [pi != null ? pi : padOmitted(ctx, a.t, callp)].concat(rest);
 				}
 				for (te in tailLoop(ai)) out.push(te);
 				ai = args.length;
@@ -564,7 +574,7 @@ class Calls {
 				}
 				if (skip) {
 					var pi = makePosInfosArg(ctx, a.t, callp);
-					out.push(pi != null ? pi : TexprTools.makeNull(ctx.com.basic.tnull(a.t), callp));
+					out.push(pi != null ? pi : padOmitted(ctx, a.t, callp));
 					ai++;
 				} else {
 					out.push(te);
