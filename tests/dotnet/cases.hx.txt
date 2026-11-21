@@ -31156,6 +31156,28 @@ class P {
 [run]
 x
 passed
+# A constructor's optional parameter left out gets its default, through new and through super() from a Haxe
+# subclass; a struct's `new` with nothing given is the zeroed value, as in C#.
+--- dotnet-optional-constructor @dotnet-flag @netlib=PackLib
+class Sub extends packlib.OptCtor {
+	public function new() super();
+}
+class P {
+	static function main() {
+		Sys.println(new packlib.OptCtor().N);
+		Sys.println(new packlib.OptCtor(2).N);
+		Sys.println(new Sub().N);
+		Sys.println(new packlib.OptStruct().N);
+		Sys.println(new packlib.OptStruct(3).N);
+	}
+}
+===
+[run]
+5
+2
+5
+0
+3
 # The Mono references (--cs -D dotnet) keep Haxe's behaviour: every parameter is required.
 --- netlib-optional-stays-required-on-mono @netlib=PackLib
 class P {

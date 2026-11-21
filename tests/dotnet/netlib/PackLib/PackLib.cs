@@ -130,4 +130,18 @@ namespace packlib
         // A caller-info parameter: C# passes the caller's name, so --dotnet keeps it required; n stays optional.
         public static string Caller(int n = 7, [System.Runtime.CompilerServices.CallerMemberName] string name = null) { return n + ":" + (name ?? "null"); }
     }
+
+    // A constructor with an optional parameter, and a struct's: `new OptStruct()` in C# is the zeroed value, not
+    // the constructor with its parameter left out.
+    public class OptCtor
+    {
+        public int N;
+        public OptCtor(int n = 5) { N = n; }
+    }
+
+    public struct OptStruct
+    {
+        public int N;
+        public OptStruct(int n = 5) { N = n; }
+    }
 }
