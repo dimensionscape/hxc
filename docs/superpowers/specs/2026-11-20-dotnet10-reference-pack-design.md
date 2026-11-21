@@ -29,7 +29,8 @@ time, what Haxe cannot express today.
   pack. They are split by the flag.
 - Two phases: phase 1 is this document; phase 2 brings the left-out features one by one, `Span<T>` and
   `ref struct` types first, then static abstract interface members, then `ref` returns and `scoped`
-  parameters. Each phase-2 feature gets its own design.
+  parameters (the order the report counts give, see "Phase 1 measured"). Each phase-2 feature gets its own
+  design.
 - What Haxe cannot express is **left out per member and listed under a define**, not given a weakened type
   and not failing the whole type.
 - hxc's own .NET host stays on the Mono references during phase 1.
@@ -58,8 +59,9 @@ time, what Haxe cannot express today.
 
 ## Non-goals
 
-- Phase-2 features: calling members that take or return `Span<T>`/`ReadOnlySpan<T>` or any other
-  `ref struct`, static abstract members and generic math, `ref` returns and fields, function pointers.
+- Phase-2 features, in the order the report counts them in the API checks (see "Phase 1 measured"): calling
+  members that take or return `Span<T>`/`ReadOnlySpan<T>` or any other `ref struct` (563 members, 71% of the lines);
+  static abstract members and generic math (193); `ref` returns (1) and `ref` fields (0); function pointers (0).
 - Moving hxc's own .NET host to the reference pack.
 - Optional parameters for `--cs`. The Mono path keeps Haxe's behaviour (every parameter required), so it
   stays comparable with gencs.
@@ -281,6 +283,52 @@ Internal names (the define, helper functions), the report's exact wording, where
 live, how byref-like types are detected (attribute lookup per type, cached), how call sites materialize each
 default value, case names and fixtures, and any further left-out rule the std or the API checks turn up (each
 added to the report's reasons and to this document's list).
+
+
+## Phase 1 measured
+
+On the finished branch (13 commits on `main` at be7fc5be, native hxc built from c4662e34), 2026-11-21:
+
+- The .NET suite: all 780 cases pass on the native hxc and on the .NET host built from this branch
+  (`tools/dotnet-host/build.sh`). hxc's own conformance cases (all families, 317): 1 failure on each compiler,
+  the standing `hl-setup/unresolved-extern`.
+- The host builds itself to the same bytes: the host built by the native exe and the host built by that host
+  (`out` and `out2`) have identical `hxc.dll`. The old build line (`--dotnet hxc`) under this branch's compiler now
+  reads the reference pack, so its `hxc.dll` differs, as intended; the new line (`--cs hxc -D dotnet`) keeps the
+  Mono references. A host built by a native exe from `main`'s checkout (built 2026-11-20, source commit not
+  recorded) with the new line gives an `hxc.dll` identical to this branch's.
+- `stdall.sh`, both ways: exit 0, 1 stub, 0 skipped, 0 errors, the same stub each time
+  (`cs._Pointer.Pointer_Impl_.add`: the `+` operator on these types).
+- hello-world, `Sys.println("hi")`, compile only, pinned (`ProcessorAffinity 0xFF`): `--dotnet` 1.364, 1.364,
+  1.364, 1.354 s; `--cs -D dotnet` 1.272, 1.267, 1.197, 1.210 s. Best of the first three, 1.364 against 1.197 s: 0.17 s
+  apart, within the 0.3 s allowed.
+- The five `dotnet-api-*` programs in one `main`, `--dotnet -D dotnet-netlib-report`: 789 `left out` lines, the
+  whole pack's converted types, not only the ones the program calls. By reason:
+
+  | reason | lines |
+  | --- | ---: |
+  | `byref-like type System.ReadOnlySpan`1` | 405 |
+  | `static abstract interface member` | 193 |
+  | `byref-like type System.Span`1` | 134 |
+  | `unmanaged pointer without -D unsafe` | 31 |
+  | `byref-like type System.Text.Json.Utf8JsonReader` | 10 |
+  | `byref-like type System.Text.RegularExpressions.Regex.ValueSplitEnumerator` | 6 |
+  | `byref-like type System.Text.RegularExpressions.Regex.ValueMatchEnumerator` | 5 |
+  | `byref-like type System.TypedReference` | 2 |
+  | `ref return` | 1 |
+  | `delegate over byref-like type System.Span`1` | 1 |
+  | `byref-like type System.Runtime.CompilerServices.DefaultInterpolatedStringHandler` | 1 |
+
+  Grouped: byref-like 563 (`Span`/`ReadOnlySpan` 539), static abstract 193, unmanaged pointer 31, `ref return` 1,
+  delegate over a byref-like type 1. Nothing outside rules 1-4 and the two existing drops. Zero hits for `ref field`,
+  `function pointer`, `delegate over function pointer`, `event named like a member` and `property already
+  declared`.
+
+What this changes in phase 2: the list is reordered by these counts. `Span<T>` and `ReadOnlySpan<T>` (and the other
+`ref struct` types) come first, as before, at 563 members. Static abstract interface members and generic math come
+second (193). `ref` returns drop to one member in the pack and `ref` fields, function pointers and the two
+function-pointer reasons to none, so they go last and need no design until something else asks for them. The 31
+unmanaged-pointer members are not left-out work: `-D unsafe` already makes them callable.
 
 ## Exit
 
