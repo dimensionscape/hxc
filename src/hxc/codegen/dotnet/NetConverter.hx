@@ -250,6 +250,11 @@ class NetConverter {
 
 	static inline function unsafe(com:Context):Bool return com.defines.rawDefined("unsafe");
 
+	// A static abstract or static virtual interface member's method, or accessor (generic math, IParsable<TSelf>):
+	// it is called through a constrained type parameter, which Haxe cannot write.
+	static function isStaticAbstract(flags:hxc.codegen.dotnet.IlMeta.MethodFlags):Bool
+		return flags.contract.indexOf(CMStatic) >= 0 && (flags.impl.indexOf(IAbstract) >= 0 || flags.contract.indexOf(CMVirtual) >= 0);
+
 	public static function convertIlEnum(ctx:NetLibCtx, p:Position, ilcls:IlClass, isFlag:Bool):TypeDecl {
 		var meta = [nativeMeta(ilpathS(ilcls.cpath), p), mkMeta(":csNative", p)];
 		var data:Array<EnumValueOf> = [];
@@ -359,7 +364,11 @@ class NetConverter {
 		return new ClassField(placed(n.name), null, p, n.meta, access, kind);
 	}
 
-	public static function convertIlevent(ctx:NetLibCtx, p:Position, ev:IlEvent):ClassField {
+	public static function convertIlevent(ctx:NetLibCtx, p:Position, owner:IlPath, isInterface:Bool, ev:IlEvent):ClassField {
+		if (isInterface && refpack(ctx.ncom))
+			for (a in [ev.eadd, ev.eremove, ev.eraise])
+				if (a != null && isStaticAbstract(a.flags))
+					leaveOut(ctx.ncom, memberS(owner, ev.ename, ev.esig), "static abstract interface member");
 		p = withFile(p, ev.ename);
 		var name = ev.ename;
 		var kind = FVar(hint(convertSignature(ctx, p, ev.esig.snorm)), null);
@@ -430,9 +439,7 @@ class NetConverter {
 			case _:
 		}
 		if (refpack(com)) {
-			// Static abstract and static virtual interface members (generic math, IParsable<TSelf>) are called
-			// through a constrained type parameter, which Haxe cannot write.
-			if (isInterface && isStatic && (m.mflags.impl.indexOf(IAbstract) >= 0 || m.mflags.contract.indexOf(CMVirtual) >= 0))
+			if (isInterface && isStatic && isStaticAbstract(m.mflags))
 				leaveOut(com, memberS(owner, m.mname, m.msig), "static abstract interface member");
 			// a ref return is a managed pointer, which no Haxe value can hold
 			if (m.mret.snorm.match(LManagedPointer(_))) leaveOut(com, memberS(owner, m.mname, m.msig), "ref return");
@@ -479,7 +486,8 @@ class NetConverter {
 	static function typeParam(name:String):TypeParam
 		return {tpName: placed(name), tpParams: [], tpConstraints: null, tpDefault: null, tpMeta: []};
 
-	public static function convertIlprop(ctx:NetLibCtx, p:Position, owner:IlPath, prop:IlProp, isExplicitImpl:Bool):ClassField {
+	public static function convertIlprop(ctx:NetLibCtx, p:Position, owner:IlPath, isInterface:Bool, prop:IlProp,
+			isExplicitImpl:Bool):ClassField {
 		var com = ctx.ncom;
 		p = withFile(p, prop.pname);
 		var pmflags = prop.pget != null ? prop.pget.flags : prop.pset != null ? prop.pset.flags : null;
@@ -491,6 +499,8 @@ class NetConverter {
 			// non-public / protected fields don't interest us: silent, nothing outside the assembly reaches them
 			case _: throw Exit;
 		}
+		if (isInterface && refpack(com) && isStaticAbstract(pmflags))
+			leaveOut(com, memberS(owner, prop.pname, prop.psig), "static abstract interface member");
 		var access = pmflags.contract.indexOf(CMStatic) >= 0 ? [acc(AStatic), cffAccess] : [cffAccess];
 		inline function accessorPrefixed(s:String, prefix:String) return s.length > 4 && s.substr(0, 4) == prefix;
 		// An accessor without the get_/set_ prefix exits silently: Haxe could not call it through the property,
@@ -724,9 +734,9 @@ class NetConverter {
 		runFields(m -> convertIlmethod(ctx, p, owner, isInterface, m, Lambda.exists(meths, m2 -> m != m2 && explicitSuffix(m.mname, m2.mname))),
 			meths);
 		runFields(f -> convertIlfield(ctx, p, owner, f), ilcls.cfields);
-		runFields(prop -> convertIlprop(ctx, p, owner, prop,
+		runFields(prop -> convertIlprop(ctx, p, owner, isInterface, prop,
 			Lambda.exists(ilcls.cprops, p2 -> prop != p2 && explicitSuffix(prop.pname, p2.pname))), ilcls.cprops);
-		runFields(ev -> convertIlevent(ctx, p, ev), ilcls.cevents);
+		runFields(ev -> convertIlevent(ctx, p, owner, isInterface, ev), ilcls.cevents);
 
 		var params = [for (t in ilcls.ctypes) typeParam("T" + t.tnumber)];
 

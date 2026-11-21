@@ -30720,7 +30720,8 @@ class P {
 [compile]
 Error: --dotnet needs the .NET 99 reference pack (Microsoft.NETCore.App.Ref): install the .NET SDK
 # On the reference pack, a member Haxe cannot express is left out, and -D dotnet-netlib-report lists it with the reason:
-# a static abstract interface member, a ref-returning method and a ref-returning indexer's getter. Their siblings work.
+# static abstract interface members (a method, a property and an event, with their accessors), a ref-returning method
+# and a ref-returning indexer's getter. Their siblings work.
 --- dotnet-refpack-left-out-report @dotnet-flag @netlib=PackLib + -D dotnet-netlib-report=packlib
 import packlib.Square;
 import packlib.Store;
@@ -30734,7 +30735,12 @@ class P {
 }
 ===
 [compile]
+left out packlib.IShape.Changed classtype System.Action: static abstract interface member
+left out packlib.IShape.Corners function int32(): static abstract interface member
 left out packlib.IShape.Make function classtype packlib.IShape(): static abstract interface member
+left out packlib.IShape.add_Changed function void(classtype System.Action): static abstract interface member
+left out packlib.IShape.get_Corners function int32(): static abstract interface member
+left out packlib.IShape.remove_Changed function void(classtype System.Action): static abstract interface member
 left out packlib.RefIdx.get_Item function int32&(int32): ref return
 left out packlib.Store.Slot function int32&(): ref return
 [run]
@@ -30764,6 +30770,16 @@ class P {
 ===
 [compile]
 P.hx:4: characters 15-19 : packlib.Store has no field Slot
+# So is a static abstract interface property, which Haxe could only read through a constrained type parameter.
+--- dotnet-refpack-left-out-property-is-unknown @dotnet-flag @netlib=PackLib
+class P {
+	static function main() {
+		trace(packlib.IShape.Corners);
+	}
+}
+===
+[compile]
+P.hx:3: characters 24-31 : Class<packlib.IShape> has no field Corners
 # A library built for netstandard2.0 references netstandard.dll, which the reference pack has as a facade: its types
 # resolve through it, and the program runs as on the Mono references (netlib-modreq-free-siblings-work).
 --- dotnet-refpack-netstandard-lib @dotnet-flag @netlib=ModLib + -D unsafe
