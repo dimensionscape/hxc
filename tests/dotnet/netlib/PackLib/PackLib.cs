@@ -81,4 +81,20 @@ namespace packlib
         public static int UseA(CycA a) { return 0; }
         public static int Ok() { return 9; }
     }
+
+    // Both delegates asked about in one build, in each order: a wrong answer cached for the second while the
+    // first was computed would let its user survive.
+    public static class CycAThenB
+    {
+        public static int UseA(CycA a) { return 0; }
+        public static int UseB(CycB b) { return 0; }
+        public static int Ok() { return 10; }
+    }
+
+    public static class CycBThenA
+    {
+        public static int UseB(CycB b) { return 0; }
+        public static int UseA(CycA a) { return 0; }
+        public static int Ok() { return 11; }
+    }
 }

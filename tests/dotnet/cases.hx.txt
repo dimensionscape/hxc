@@ -30872,6 +30872,34 @@ class P {
 left out packlib.CycUsesA.UseA function int32(classtype packlib.CycA): delegate over byref-like type System.ReadOnlySpan`1
 [run]
 9
+# One build asks about both delegates of a cycle, in each order (the members of a class are asked in turn): both users
+# are left out, so what was computed for the first leaves nothing wrong for the second.
+--- dotnet-byref-like-delegate-cycle-both-a-then-b @dotnet-flag @netlib=PackLib + -D dotnet-netlib-report=packlib.CycAThenB
+import packlib.CycAThenB;
+class P {
+	static function main() {
+		Sys.println(CycAThenB.Ok());
+	}
+}
+===
+[compile]
+left out packlib.CycAThenB.UseA function int32(classtype packlib.CycA): delegate over byref-like type System.ReadOnlySpan`1
+left out packlib.CycAThenB.UseB function int32(classtype packlib.CycB): delegate over byref-like type System.ReadOnlySpan`1
+[run]
+10
+--- dotnet-byref-like-delegate-cycle-both-b-then-a @dotnet-flag @netlib=PackLib + -D dotnet-netlib-report=packlib.CycBThenA
+import packlib.CycBThenA;
+class P {
+	static function main() {
+		Sys.println(CycBThenA.Ok());
+	}
+}
+===
+[compile]
+left out packlib.CycBThenA.UseA function int32(classtype packlib.CycA): delegate over byref-like type System.ReadOnlySpan`1
+left out packlib.CycBThenA.UseB function int32(classtype packlib.CycB): delegate over byref-like type System.ReadOnlySpan`1
+[run]
+11
 # A library built for netstandard2.0 references netstandard.dll, which the reference pack has as a facade: its types
 # resolve through it, and the program runs as on the Mono references (netlib-modreq-free-siblings-work).
 --- dotnet-refpack-netstandard-lib @dotnet-flag @netlib=ModLib + -D unsafe
