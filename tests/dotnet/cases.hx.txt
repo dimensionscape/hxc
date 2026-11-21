@@ -31098,3 +31098,25 @@ class P {
 ===
 [run]
 true null
+
+--- netlib-generic-base-repeated-and-swapped-args @gencs @netlib=GenLib
+class P {
+	static function main() {
+		var s = new genlib.Same_1<Int>();
+		s.First = 1;
+		s.Second = 2;
+		Sys.println(s.Show());
+		Sys.println(s.GetFirst());
+		var w = new genlib.Swap_2<Int, String>();
+		w.First = "x";
+		w.Second = 5;
+		Sys.println(w.Show());
+		Sys.println(w.GetFirst());
+	}
+}
+===
+[run]
+1/2
+1
+x/5
+x

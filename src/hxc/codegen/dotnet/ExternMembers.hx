@@ -18,7 +18,9 @@ enum ExternField {
 	XProperty(sig:IlSigNorm, getter:Null<String>, setter:Null<String>);
 }
 
-// A .NET method an extern method binds to. `omitted`: the trailing parameters a call leaves out, which
+// A .NET method an extern method binds to. `parent`: the .NET class declaring it, in terms of the type
+// parameters of the class the lookup walked from (an instance call's receiver class, else the extern's own).
+// `omitted`: the trailing parameters a call leaves out, which
 // C# fills from their defaults. `typeArgs`: the type arguments of a generic method that a non-generic
 // extern method binds to, as the declared argument types give them.
 typedef ExternMethod = {
@@ -224,6 +226,13 @@ class ExternMembers {
 		return chainFrom(path, [for (i in 0...rawClass(path).ctypes.length) LTypeParam(i)]);
 	}
 
+	// The type arguments `sub`'s .NET class gives its supertype `sup`'s, in terms of `sub`'s type parameters.
+	function argsOfIn(sub:TClass, sup:TClass):Array<IlSigNorm> {
+		var path = types.externPath(sup);
+		for (link in chain(sub)) if (IlPaths.equals(link.cls.cpath, path)) return linkArgs(link);
+		throw Unsupported.bug("the .NET class of " + typeS(sup) + " is not above that of " + typeS(sub));
+	}
+
 	// IntPtr, UIntPtr and TypedReference are written as native int, native unsigned int and typedref in
 	// signatures, so a member's receiver and a constructor's result are those, not the System struct.
 	static function nativeParent(path:IlPath, parent:IlSigNorm):IlSigNorm {
@@ -343,7 +352,13 @@ class ExternMembers {
 					if (m.mname != name || m.margs.length != want.length || m.mtypes.length != cf.params.length) continue;
 					if ((m.mflags.contract.indexOf(CMStatic) >= 0) != isStatic) continue;
 					var got = [for (a in m.margs) open(a.sig.snorm, args, isStatic)];
-					if (IlPaths.sigsEq(got, want)) return bound(c, cf, link, m, isStatic, want.length, null, false);
+					if (!IlPaths.sigsEq(got, want)) continue;
+					var b = bound(c, cf, link, m, isStatic, want.length, null, false);
+					// The parent is in terms of `c`'s type parameters; a call through a receiver below `c` takes it in
+					// terms of the receiver's class, which may pass its own to `c` repeated or reordered.
+					if (call != null && call.receiver != null && call.receiver != c && !isCtor && !isStatic)
+						b.parent = subst(b.parent, argsOfIn(call.receiver, c));
+					return b;
 				}
 			}
 			throw new Unsupported("the .NET method " + Globals.sTypePath(c.path) + "." + cf.name + " with these argument types", false);
