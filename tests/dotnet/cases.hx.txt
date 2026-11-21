@@ -30940,6 +30940,32 @@ class P {
 ===
 [run]
 4
+# A concrete .NET class implements every abstract member of what it extends, so a Haxe subclass of it is fine.
+--- dotnet-left-out-concrete-subclass-allowed @dotnet-flag @netlib=PackLib
+class Sq2 extends packlib.Square {
+	public function new() super();
+}
+class P {
+	static function main() {
+		Sys.println(new Sq2().Sides());
+	}
+}
+===
+[run]
+4
+# An abstract indexer has no Haxe property; its accessor is what was left out.
+--- dotnet-left-out-abstract-indexer-refused @dotnet-flag @netlib=PackLib
+class L extends packlib.Lookup {
+	public function new() super();
+}
+class P {
+	static function main() {
+		new L();
+	}
+}
+===
+[compile]
+P.hx:1: lines 1-3 : dotnet: L cannot be built: packlib.Lookup.get_Item is abstract and was left out (byref-like type System.ReadOnlySpan`1)
 # A library built for netstandard2.0 references netstandard.dll, which the reference pack has as a facade: its types
 # resolve through it, and the program runs as on the Mono references (netlib-modreq-free-siblings-work).
 --- dotnet-refpack-netstandard-lib @dotnet-flag @netlib=ModLib + -D unsafe

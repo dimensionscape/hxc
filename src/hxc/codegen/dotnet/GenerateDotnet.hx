@@ -699,6 +699,9 @@ class GenerateDotnet {
 				var key = Globals.sTypePath(s.path);
 				if (seen.exists(key)) return;
 				seen.set(key, true);
+				// A concrete .NET class has implemented every abstract member of what it extends and implements.
+				if (TypeFunctions.hasClassFlag(s, CExtern) && !TypeFunctions.hasClassFlag(s, CAbstract) && !TypeFunctions.hasClassFlag(s, CInterface))
+					return;
 				if (TypeFunctions.hasClassFlag(s, CExtern))
 					for (m in s.meta) if (m.name == ":dotnetLeftOut" && m.params.length == 2) switch [m.params[0].expr, m.params[1].expr] {
 						case [EConst(CString(member, _)), EConst(CString(why, _))]:

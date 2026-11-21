@@ -105,4 +105,10 @@ namespace packlib
         public abstract int Count();
         public int Twice() { return Count() * 2; }
     }
+
+    // An abstract indexer over a ref struct: it has no property of its own in Haxe, so its accessor is the entry.
+    public abstract class Lookup
+    {
+        public abstract int this[System.ReadOnlySpan<char> k] { get; }
+    }
 }

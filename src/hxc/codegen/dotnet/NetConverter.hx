@@ -879,13 +879,8 @@ class NetConverter {
 		var meths = isInterface ? [for (m in ilcls.cmethods) if (m.moverride == null) m] : ilcls.cmethods;
 		inline function explicitSuffix(name:String, other:String) return other.charAt(0) != "." && StringTools.endsWith(other, "." + name);
 		var owner = ilcls.cpath;
-		// a property's or event's accessor method is named by its property or event
-		var accessors = new Map<String, Bool>();
-		for (prop in ilcls.cprops) for (a in [prop.pget, prop.pset]) if (a != null) accessors.set(a.name, true);
-		for (ev in ilcls.cevents) for (a in [ev.eadd, ev.eremove, ev.eraise]) if (a != null) accessors.set(a.name, true);
-		inline function isAccessor(name:String) return accessors.exists(name);
 		runFields(m -> convertIlmethod(ctx, p, owner, isInterface, m, Lambda.exists(meths, m2 -> m != m2 && explicitSuffix(m.mname, m2.mname))),
-			meths, m -> mustImplement(m.mflags, isInterface) && !isAccessor(m.mname) ? m.mname : null);
+			meths, m -> mustImplement(m.mflags, isInterface) ? m.mname : null);
 		runFields(f -> convertIlfield(ctx, p, owner, f), ilcls.cfields, _ -> null);
 		runFields(prop -> convertIlprop(ctx, p, owner, isInterface, prop,
 			Lambda.exists(ilcls.cprops, p2 -> prop != p2 && explicitSuffix(prop.pname, p2.pname))), ilcls.cprops,
@@ -893,6 +888,16 @@ class NetConverter {
 				|| mustImplement(prop.pset == null ? null : prop.pset.flags, isInterface) ? prop.pname : null);
 		runFields(ev -> convertIlevent(ctx, p, owner, isInterface, ev), ilcls.cevents,
 			ev -> [for (a in [ev.eadd, ev.eremove, ev.eraise]) if (a != null && mustImplement(a.flags, isInterface)) a].length > 0 ? ev.ename : null);
+
+		// An accessor is named by its property or event when that has an entry of its own; otherwise (an indexer,
+		// whose property is dropped silently) the accessor's entry stays.
+		if (refpackBuild) {
+			var named = [for (m in meta) if (m.name == ":dotnetLeftOut") switch (m.params[0].expr) {case EConst(CString(n, _)): n; case _: "";}];
+			var drop = new Map<String, Bool>();
+			for (prop in ilcls.cprops) if (named.indexOf(prop.pname) >= 0) for (a in [prop.pget, prop.pset]) if (a != null) drop.set(a.name, true);
+			for (ev in ilcls.cevents) if (named.indexOf(ev.ename) >= 0) for (a in [ev.eadd, ev.eremove, ev.eraise]) if (a != null) drop.set(a.name, true);
+			meta = [for (m in meta) if (m.name != ":dotnetLeftOut" || !switch (m.params[0].expr) {case EConst(CString(n, _)): drop.exists(n); case _: false;}) m];
+		}
 
 		var params = [for (t in ilcls.ctypes) typeParam("T" + t.tnumber)];
 
