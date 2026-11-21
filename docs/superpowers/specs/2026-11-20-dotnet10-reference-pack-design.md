@@ -123,6 +123,18 @@ What the spike changed, which phase 1 does properly:
 - `runtime/sys/io/File.hx` passed bare `Open, Read, ReadWrite` to `FileStream`; with .NET 10's larger
   overload set they no longer resolved. The spike qualified them.
 
+Phase 1 on the bare enum values (case `netlib-bare-enum-values-many-overloads`, fixture OvlLib): the pack's
+`FileStream` constructor list is not larger. `-D net-loader-debug` shows that Mono's net-20 list has five the pack
+lacks (two taking `FileSystemRights`, three the loader skips) and that the pack adds one,
+`FileStream(string, FileStreamOptions)`. Typing `Open` against `FileStreamOptions` is an unknown identifier, and an
+unknown identifier in a candidate's arguments ends overload resolution with that error, in Haxe 4.3.7 as in hxc.
+With OvlLib's `Fs` mirroring the pack's 14 constructors, Haxe 4.3.7 (`--cs -D no-compilation`) and hxc (`--cs -D
+dotnet` and `--dotnet`) refuse `new Fs("p", Open, Read, ReadWrite)` with the same two lines, `Unknown identifier :
+Open` and `... For function argument 'v'`. With `Fs(string, Opts)` taken out, all three accept it and pick
+`Fs(string, Mode, Acc, Share)`. hxc does not differ, so the typer is unchanged and the runtime's `sys.io.File`
+keeps its qualified values. On the pack, any `FileStream` constructor call with a bare enum value as its second
+argument fails this way; qualifying the value is the fix, as it would be in Haxe.
+
 ## How it gets made
 
 ### Selecting the reference set (decided)
@@ -228,6 +240,7 @@ Covered by a `--net-lib` fixture class `Pair<A, B>` with a member, a subclass `S
 whether hxc's overload resolution here differs from Haxe 4.3.7's (reproduce with an `--net-lib` fixture that
 adds same-arity overloads to a Mono-era signature, and compare with Haxe). If hxc differs, fix the typer to
 match Haxe; if Haxe behaves the same, qualify the values in hxc's runtime copy (and keep Haxe's std untouched).
+Outcome: Haxe 4.3.7 refuses the same calls (see "Spike evidence"); the runtime copy stays qualified.
 
 ### hxc's own .NET host (decided)
 

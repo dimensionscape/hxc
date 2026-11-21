@@ -31559,3 +31559,19 @@ class P {
 1
 x/5
 x
+
+# Bare enum values against .NET 10's FileStream constructors, mirrored by OvlLib's Fs. The pack adds Fs(string, Opts)
+# (FileStream(string, FileStreamOptions)), and typing `Open` against Opts is an unknown identifier, which ends overload
+# resolution in Haxe 4.3.7 as in hxc. Haxe 4.3.7 refuses this program with the same two lines; without that
+# constructor both accept it and pick Fs(string, Mode, Acc, Share). The runtime's sys.io.File qualifies its values.
+--- netlib-bare-enum-values-many-overloads @netlib=OvlLib
+import ovllib.Fs;
+class P {
+	static function main() {
+		Sys.println(new Fs("p", Open, Read, ReadWrite).Which);
+	}
+}
+===
+[compile]
+P.hx:4: characters 27-31 : Unknown identifier : Open
+P.hx:4: characters 27-31 : ... For function argument 'v'
