@@ -200,22 +200,23 @@ class IlMetaTools {
 				if (paramList.length != args.length) {
 					var i = 0;
 					margs = [
-						for (s in args) {name: "arg" + (++i), flags: ParamFlags.nullFlags, sig: ilsigT(s), constant: null, pdefault: null}
+						for (s in args) {name: "arg" + (++i), flags: ParamFlags.nullFlags, sig: ilsigT(s), constant: null, pdefault: null, callerInfo: false}
 					];
 				} else
 					margs = [
 						for (i in 0...args.length) {
 							var p = paramList[i];
-							var constant:Null<IlConstant> = null, pdefault:Null<IlParamDefault> = null;
+							var constant:Null<IlConstant> = null, pdefault:Null<IlParamDefault> = null, callerInfo = false;
 							for (r in ctx.findAll(T.IParam, p.id)) switch (r) {
 								case Constant(c):
 									constant = c.value;
 								case CustomAttribute(a):
 									var d = paramDefault(a);
 									if (d != null) pdefault = d;
+									else if (isCallerInfo(a)) callerInfo = true;
 								case _:
 							}
-							{name: p.name, flags: p.flags, sig: ilsigT(args[i]), constant: constant, pdefault: pdefault};
+							{name: p.name, flags: p.flags, sig: ilsigT(args[i]), constant: constant, pdefault: pdefault, callerInfo: callerInfo};
 						}
 					];
 			case _:
@@ -289,6 +290,18 @@ class IlMetaTools {
 			case _:
 		}
 		return null;
+	}
+
+	// [CallerMemberName], [CallerFilePath], [CallerLineNumber] or [CallerArgumentExpression]: C# fills the parameter
+	// from the call site when the call leaves it out.
+	static function isCallerInfo(a:MetaCustomAttribute):Bool {
+		var t = attrType(a);
+		if (t == null || !IlPaths.strsEq(t.ns, ["System", "Runtime", "CompilerServices"])) return false;
+		return switch (t.name) {
+			case "CallerMemberNameAttribute" | "CallerFilePathAttribute" | "CallerLineNumberAttribute"
+				| "CallerArgumentExpressionAttribute": true;
+			case _: false;
+		}
 	}
 
 	static function accessor(ms:MetaMethodSemantics):IlAccessor return {name: ms.method.name, flags: ms.method.flags};

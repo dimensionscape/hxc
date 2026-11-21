@@ -31104,6 +31104,58 @@ class P {
 [run]
 7
 3
+# A caller-info parameter ([CallerMemberName] and the like) stays required: C# passes the caller's information there,
+# not the declared default, and hxc does not fill it in yet. Leaving it out is an argument-count error.
+--- dotnet-optional-caller-info-required @dotnet-flag @netlib=PackLib
+class P {
+	static function main() {
+		packlib.Opt.Caller(3);
+	}
+}
+===
+[compile]
+P.hx:3: characters 3-24 : Not enough arguments, expected name:String
+# Given explicitly it is passed as written, and the optional parameter before it can still be left out.
+--- dotnet-optional-caller-info-explicit @dotnet-flag @netlib=PackLib
+class P {
+	static function main() {
+		Sys.println(packlib.Opt.Caller(3, "x"));
+		Sys.println(packlib.Opt.Caller("y"));
+	}
+}
+===
+[run]
+3:x
+7:y
+# ArgumentNullException.ThrowIfNull's paramName is [CallerArgumentExpression]: required, so the name is never a
+# silent null.
+--- dotnet-optional-caller-info-pack-required @dotnet-flag
+class P {
+	static function main() {
+		var x:Dynamic = null;
+		cs.system.ArgumentNullException.ThrowIfNull(x);
+	}
+}
+===
+[compile]
+P.hx:4: characters 3-49 : Not enough arguments, expected paramName:String
+--- dotnet-optional-caller-info-pack-explicit @dotnet-flag
+class P {
+	static function main() {
+		var x:Dynamic = null;
+		try {
+			cs.system.ArgumentNullException.ThrowIfNull(x, "x");
+		} catch (e:cs.system.ArgumentNullException) {
+			Sys.println(e.ParamName);
+		}
+		cs.system.ArgumentNullException.ThrowIfNull("ok", "y");
+		Sys.println("passed");
+	}
+}
+===
+[run]
+x
+passed
 # The Mono references (--cs -D dotnet) keep Haxe's behaviour: every parameter is required.
 --- netlib-optional-stays-required-on-mono @netlib=PackLib
 class P {

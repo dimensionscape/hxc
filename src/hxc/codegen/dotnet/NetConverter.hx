@@ -583,6 +583,8 @@ class NetConverter {
 		}
 		// On the reference pack, a parameter C# lets a caller leave out is optional, on a static method, a constructor or
 		// a non-virtual one (an override is virtual too): an override or implementation in Haxe takes every parameter.
+		// A caller-info parameter stays required: C# passes the caller's information there, not the default. One
+		// before it stays optional, as Haxe can skip an optional argument in the middle (ExternCall.skipped).
 		var optional = refpack(com) && (isStatic || cffName == "new" || m.mflags.contract.indexOf(CMVirtual) < 0);
 		var args:Array<FunctionArg> = [
 			for (i in 0...m.margs.length) {
@@ -594,7 +596,7 @@ class NetConverter {
 					case _:
 						convertSignature(ctx, p, change(a.sig.snorm));
 				}
-				{name: placed(a.name), opt: optional && ExternMembers.canOmit(m.margs, i), meta: [], type: hint(t), value: null};
+				{name: placed(a.name), opt: optional && !a.callerInfo && ExternMembers.canOmit(m.margs, i), meta: [], type: hint(t), value: null};
 			}
 		];
 		var retCt = convertSignature(ctx, p, change(ret));
@@ -999,7 +1001,8 @@ class NetConverter {
 			for (m in cls.cmethods) {
 				var n = m.copy();
 				n.msig = ap(m.msig);
-				n.margs = [for (a in m.margs) {name: a.name, flags: a.flags, sig: ap(a.sig), constant: a.constant, pdefault: a.pdefault}];
+				n.margs = [for (a in m.margs) {name: a.name, flags: a.flags, sig: ap(a.sig), constant: a.constant, pdefault: a.pdefault,
+					callerInfo: a.callerInfo}];
 				n.mret = ap(m.mret);
 				n;
 			}

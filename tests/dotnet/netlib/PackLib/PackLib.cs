@@ -127,5 +127,7 @@ namespace packlib
         public static string Pick(int a) { return "one"; }
         public static string Pick(int a, int b = 0) { return "two"; }
         public virtual int V(int a, int b = 1) { return a + b; }
+        // A caller-info parameter: C# passes the caller's name, so --dotnet keeps it required; n stays optional.
+        public static string Caller(int n = 7, [System.Runtime.CompilerServices.CallerMemberName] string name = null) { return n + ":" + (name ?? "null"); }
     }
 }

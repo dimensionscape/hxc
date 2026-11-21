@@ -150,8 +150,11 @@ enum IlParamDefault {
 	PParamArray;
 }
 
-// `constant` is the parameter's Constant row (its C# default value), if any.
-typedef IlMethodArg = {name:String, flags:ParamFlags, sig:IlSigT, constant:Null<IlConstant>, pdefault:Null<IlParamDefault>};
+// `constant` is the parameter's Constant row (its C# default value), if any. `callerInfo`: the parameter carries
+// [CallerMemberName], [CallerFilePath], [CallerLineNumber] or [CallerArgumentExpression], so C# passes the caller's
+// information there, not the default.
+typedef IlMethodArg = {name:String, flags:ParamFlags, sig:IlSigT, constant:Null<IlConstant>, pdefault:Null<IlParamDefault>,
+	callerInfo:Bool};
 
 @:structInit
 class IlMethod {
