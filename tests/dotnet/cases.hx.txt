@@ -31084,3 +31084,17 @@ class P {
 ===
 [run]
 windowed
+
+# A static method's ref/out argument of the class's type parameter: Haxe 4.3.7 (and hxc) left `T0` unbound.
+--- netlib-static-out-of-class-param @netlib=GenLib
+import genlib.Holder_1;
+class P {
+	static function main() {
+		var v:Dynamic = 5;
+		var ok = Holder_1.TryMake(v);
+		Sys.println(ok + " " + v);
+	}
+}
+===
+[run]
+true null

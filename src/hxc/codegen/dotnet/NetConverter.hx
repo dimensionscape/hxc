@@ -406,7 +406,7 @@ class NetConverter {
 				var t = switch (a.sig.snorm) {
 					case LManagedPointer(s):
 						var isOut = a.flags.io.indexOf(POut) >= 0 && a.flags.io.indexOf(PIn) < 0;
-						mkTypePath(ctx, ilp(["cs"], isOut ? "Out" : "Ref"), [tpType(convertSignature(ctx, p, s))]);
+						mkTypePath(ctx, ilp(["cs"], isOut ? "Out" : "Ref"), [tpType(convertSignature(ctx, p, change(s)))]);
 					case _:
 						convertSignature(ctx, p, change(a.sig.snorm));
 				}
