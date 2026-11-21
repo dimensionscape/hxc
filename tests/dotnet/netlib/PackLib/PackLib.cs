@@ -50,4 +50,18 @@ namespace packlib
         public static delegate*<int, int> Get() { return null; }
         public static int One() { return 1; }
     }
+
+    // Delegates over a ref struct, over such a delegate, and over a function pointer: none can be a Haxe function,
+    // so none is converted, and the members that take one are left out beside a surviving one.
+    public delegate int SpanFn(System.ReadOnlySpan<int> s);
+    public delegate int SpanFnUser(SpanFn f);
+    public unsafe delegate int FpFn(delegate*<int, int> p);
+
+    public static class Delegates
+    {
+        public static int UseSpan(SpanFn f) { return 0; }
+        public static int UseUser(SpanFnUser f) { return 0; }
+        public static unsafe int UseFp(FpFn f) { return 0; }
+        public static int Ok() { return 7; }
+    }
 }

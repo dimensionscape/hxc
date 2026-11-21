@@ -128,8 +128,9 @@ class Context {
 	// (NetConverter.leaveOut); -D dotnet-netlib-report prints them. Written under NetConverter.leftOutLock:
 	// conversion runs on several threads.
 	public var netLeftOut:Map<String, Bool> = new Map();
-	// ilpathS -> IsByRefLikeAttribute on the type's definition; guarded by NetConverter.leftOutLock
-	public var netByRefLike:Map<String, Bool> = new Map();
+	// ilpathS -> why the reference-pack build does not convert the type, "" if it does
+	// (NetConverter.unconvertedReason); guarded by NetConverter.leftOutLock
+	public var netUnconverted:Map<String, String> = new Map();
 	// The fields DCE removed, by "<sTypePath>.<name>": the .NET backend names one in its error for inline C#
 	// that uses it, which DCE never reads.
 	public var dceRemovedFields:Map<String, Bool> = new Map();

@@ -30809,6 +30809,43 @@ class P {
 ===
 [compile]
 P.hx:3: characters 9-30 : Type not found : cs.system.Span_1
+# A delegate over a ref struct (or over such a delegate, or a function pointer) is not converted: it gets one report
+# line, each member that takes it reports the delegate's cause, and Ok() beside them works.
+--- dotnet-byref-like-delegates-left-out @dotnet-flag @netlib=PackLib + -D dotnet-netlib-report=packlib. --macro M.look()
+import packlib.Delegates;
+class P {
+	static function main() {
+		Sys.println(Delegates.Ok());
+	}
+}
+//// M.hx
+class M {
+	// asking for the delegates is what visits them (and records their lines); each is Type not found
+	public static function look() {
+		for (n in ["packlib.SpanFn", "packlib.SpanFnUser", "packlib.FpFn"])
+			try haxe.macro.Context.getType(n) catch (_:Dynamic) {}
+	}
+}
+===
+[compile]
+left out packlib.Delegates.UseFp function int32(classtype packlib.FpFn): delegate over function pointer
+left out packlib.Delegates.UseSpan function int32(classtype packlib.SpanFn): delegate over byref-like type System.ReadOnlySpan`1
+left out packlib.Delegates.UseUser function int32(classtype packlib.SpanFnUser): delegate over byref-like type System.ReadOnlySpan`1
+left out packlib.FpFn.Invoke function int32(function int32()): delegate over function pointer
+left out packlib.SpanFn.Invoke function int32(generic valuetype System.ReadOnlySpan`1<int32>): delegate over byref-like type System.ReadOnlySpan`1
+left out packlib.SpanFnUser.Invoke function int32(classtype packlib.SpanFn): delegate over byref-like type System.ReadOnlySpan`1
+[run]
+7
+# Writing such a delegate's name is Type not found.
+--- dotnet-byref-like-delegate-type-not-found @dotnet-flag @netlib=PackLib
+class P {
+	static function main() {
+		var f:packlib.SpanFn = null;
+	}
+}
+===
+[compile]
+P.hx:3: characters 9-23 : Type not found : packlib.SpanFn
 # A library built for netstandard2.0 references netstandard.dll, which the reference pack has as a facade: its types
 # resolve through it, and the program runs as on the Mono references (netlib-modreq-free-siblings-work).
 --- dotnet-refpack-netstandard-lib @dotnet-flag @netlib=ModLib + -D unsafe

@@ -255,29 +255,43 @@ class NetConverter {
 	static function isStaticAbstract(flags:hxc.codegen.dotnet.IlMeta.MethodFlags):Bool
 		return flags.contract.indexOf(CMStatic) >= 0 && (flags.impl.indexOf(IAbstract) >= 0 || flags.contract.indexOf(CMVirtual) >= 0);
 
-	// A ref struct (Span<T>, ReadOnlySpan<T>...): marked IsByRefLikeAttribute on its definition. Haxe has no
-	// value that cannot live on the heap, so no member can take or give one. A delegate whose Invoke takes or
-	// returns one (SpanAction<T, TArg>) cannot be typed as a Haxe function, so it counts too. A type that
-	// cannot be looked up is not byref-like.
-	public static function isByRefLike(ctx:NetLibCtx, path:IlPath):Bool {
+	// Why the reference-pack build does not convert a type, or "" when it does. Haxe has no value that cannot
+	// live on the heap, so a ref struct (IsByRefLikeAttribute: Span<T>, ReadOnlySpan<T>, TypedReference...) is
+	// not converted: "byref-like type <path>". A delegate whose Invoke returns or takes such a type, or a
+	// function pointer, at any depth, cannot be typed as a Haxe function either, so it is not converted:
+	// "delegate over byref-like type <path>" or "delegate over function pointer", the inner cause carried
+	// through delegates of delegates. Cached by ilpathS under leftOutLock; the entry is seeded before it is
+	// computed, so a delegate that mentions itself ends. A type that cannot be looked up is converted.
+	public static function unconvertedReason(ctx:NetLibCtx, path:IlPath):String {
 		var key = ilpathS(path);
 		leftOutLock.acquire();
-		var known = ctx.ncom.netByRefLike.get(key);
+		var known = ctx.ncom.netUnconverted.get(key);
+		if (known == null) ctx.ncom.netUnconverted.set(key, "");
 		leftOutLock.release();
 		if (known != null) return known;
 		var r = try {
 			var cls = lookupIlclass(ctx.nstd, ctx.ncom, path);
-			cls != null && (isRefStruct(cls) || isDelegateClass(cls) && {
+			if (cls == null) "";
+			else if (isRefStruct(cls)) "byref-like type " + key;
+			else if (isDelegateClass(cls)) {
 				var invoke = Lambda.find(cls.cmethods, m -> m.mname == "Invoke");
-				// one level: a delegate over a delegate over a ref struct is not followed
-				invoke != null && Lambda.exists([invoke.mret.snorm].concat([for (a in invoke.margs) a.sig.snorm]), s -> byRefLikeIn(ctx, s, false) != null);
-			});
-		} catch (_:Dynamic) false;
+				var parts = invoke == null ? [] : [invoke.mret.snorm].concat([for (a in invoke.margs) a.sig.snorm]);
+				var inner:Null<{path:IlPath, reason:String}> = null;
+				for (p in parts) if ((inner = unconvertedIn(ctx, p)) != null) break;
+				if (inner != null) StringTools.startsWith(inner.reason, "byref-like type ") ? "delegate over " + inner.reason : inner.reason;
+				else if (Lambda.exists(parts, hasFunctionPointer)) "delegate over function pointer";
+				else "";
+			} else "";
+		} catch (_:Dynamic) "";
 		leftOutLock.acquire();
-		ctx.ncom.netByRefLike.set(key, r);
+		ctx.ncom.netUnconverted.set(key, r);
 		leftOutLock.release();
 		return r;
 	}
+
+	// A ref struct itself (the attribute on its definition), not a delegate over one.
+	public static function isByRefLike(ctx:NetLibCtx, path:IlPath):Bool
+		return StringTools.startsWith(unconvertedReason(ctx, path), "byref-like type ");
 
 	static function isRefStruct(cls:IlClass):Bool return hasAttr("IsByRefLikeAttribute", ["System", "Runtime", "CompilerServices"], cls);
 
@@ -288,28 +302,30 @@ class NetConverter {
 			case _: false;
 		}
 
-	// The first byref-like value type anywhere in s: type arguments, array elements and pointees included.
-	// delegates:false looks only for ref structs, not for delegates over them.
-	public static function byRefLikeIn(ctx:NetLibCtx, s:IlSigNorm, delegates = true):Null<IlPath> {
-		inline function first(l:Array<IlSigNorm>):Null<IlPath> {
+	// The first type in s that is not converted (see unconvertedReason), type arguments, array elements and
+	// pointees included, with its reason; null when there is none.
+	public static function unconvertedIn(ctx:NetLibCtx, s:IlSigNorm):Null<{path:IlPath, reason:String}> {
+		function first(l:Array<IlSigNorm>) {
 			var r = null;
-			for (a in l) if ((r = byRefLikeIn(ctx, a, delegates)) != null) break;
+			for (a in l) if ((r = unconvertedIn(ctx, a)) != null) break;
 			return r;
 		}
-		function hit(path:IlPath) {
-			if (delegates) return isByRefLike(ctx, path);
-			var cls = try lookupIlclass(ctx.nstd, ctx.ncom, path) catch (_:Dynamic) null;
-			return cls != null && isRefStruct(cls);
-		}
 		return switch (s) {
-			case LValueType(path, pl): hit(path) ? path : first(pl);
-			case LClass(path, pl): delegates && hit(path) ? path : first(pl);
+			case LValueType(path, pl) | LClass(path, pl):
+				var r = unconvertedReason(ctx, path);
+				r != "" ? {path: path, reason: r} : first(pl);
 			// a ref struct with a signature element of its own
-			case LTypedReference: ilp(["System"], "TypedReference");
-			case LPointer(s) | LManagedPointer(s) | LVector(s) | LArray(s, _): byRefLikeIn(ctx, s, delegates);
+			case LTypedReference: {path: ilp(["System"], "TypedReference"), reason: "byref-like type System.TypedReference"};
+			case LPointer(s) | LManagedPointer(s) | LVector(s) | LArray(s, _): unconvertedIn(ctx, s);
 			case LMethod(_, r, args): first([r].concat(args));
 			case _: null;
 		}
+	}
+
+	// The first ref struct anywhere in s, or null.
+	public static function byRefLikeIn(ctx:NetLibCtx, s:IlSigNorm):Null<IlPath> {
+		var r = unconvertedIn(ctx, s);
+		return r != null && StringTools.startsWith(r.reason, "byref-like type ") ? r.path : null;
 	}
 
 	// A function pointer (delegate*<...>) is a method signature nested in a signature. A member's own
@@ -323,12 +339,13 @@ class NetConverter {
 		}
 	}
 
-	// Rules 3 and 4 over the parts of a member's signature (field type, property type, or return and parameters).
+	// Rules 3 and 4 over the parts of a member's signature (field type, property type, or return and parameters):
+	// a type that is not converted, with its reason, or a function pointer.
 	static function leaveOutUnexpressible(ctx:NetLibCtx, what:String, parts:Array<IlSigNorm>):Void {
 		if (!refpack(ctx.ncom)) return;
 		for (s in parts) {
-			var b = byRefLikeIn(ctx, s);
-			if (b != null) leaveOut(ctx.ncom, what, "byref-like type " + ilpathS(b));
+			var u = unconvertedIn(ctx, s);
+			if (u != null) leaveOut(ctx.ncom, what, u.reason);
 		}
 		for (s in parts) if (hasFunctionPointer(s)) leaveOut(ctx.ncom, what, "function pointer");
 	}
@@ -653,15 +670,15 @@ class NetConverter {
 	static function classParams(ctx:NetLibCtx, ilcls:IlClass):Array<TypeParamOrConst>
 		return [for (t in ilcls.ctypes) tpType(mkTypePath(ctx, ilp([], "T" + t.tnumber), []))];
 
-	// A delegate whose Invoke takes or returns a ref struct or function pointer (SpanAction<T, TArg>) cannot be
-	// typed as a Haxe function: the delegate is left out, recorded as its Invoke member.
-	public static function delegateLeftOut(ctx:NetLibCtx, ilcls:IlClass):Bool {
+	// True when the reference-pack build does not convert this class (unconvertedReason). A delegate that is
+	// left out is recorded here, once, as its Invoke member; a ref struct is not: its members report.
+	public static function typeLeftOut(ctx:NetLibCtx, ilcls:IlClass):Bool {
 		if (!refpack(ctx.ncom)) return false;
-		var invoke = Lambda.find(ilcls.cmethods, m -> m.mname == "Invoke");
-		if (invoke == null) return false;
-		try leaveOutUnexpressible(ctx, memberS(ilcls.cpath, "Invoke", invoke.msig), [invoke.mret.snorm].concat([for (a in invoke.margs) a.sig.snorm]))
-		catch (_:NetExit) return true;
-		return false;
+		var why = unconvertedReason(ctx, ilcls.cpath);
+		if (why == "") return false;
+		var invoke = isDelegateClass(ilcls) ? Lambda.find(ilcls.cmethods, m -> m.mname == "Invoke") : null;
+		if (invoke != null) recordLeftOut(ctx.ncom, memberS(ilcls.cpath, "Invoke", invoke.msig), why);
+		return true;
 	}
 
 	public static function convertDelegate(ctx:NetLibCtx, p:Position, ilcls:IlClass):TypeDecl {

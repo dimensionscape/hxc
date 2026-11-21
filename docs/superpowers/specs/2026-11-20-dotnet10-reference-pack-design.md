@@ -153,7 +153,9 @@ A member is left out, with its reason, when:
 3. its signature mentions a byref-like type (a type carrying `IsByRefLikeAttribute`: `Span<T>`,
    `ReadOnlySpan<T>`, `Utf8JsonReader`, …), in a parameter, return, field or property type, at any depth;
 4. its signature contains a function pointer;
-5. (existing) it uses unmanaged pointers without `-D unsafe`.
+5. its signature mentions a delegate that is not converted (see "At type level"), and the reason names
+   the delegate's own cause: `delegate over byref-like type <ilpathS>` or `delegate over function pointer`;
+6. (existing) it uses unmanaged pointers without `-D unsafe`.
 
 At type level:
 
@@ -161,6 +163,12 @@ At type level:
   keep a value of one within the runtime's rules (no closures, no `Dynamic`, no fields of ordinary classes,
   no type arguments), so it gets no constructor, member or name until phase 2 designs them. Rule 3 finds
   these types by the attribute on their definition, without needing a Haxe type for them.
+- A delegate whose `Invoke` returns or takes a byref-like type (`SpanAction<T, TArg>`) or a function pointer,
+  at any depth (type arguments, and through other delegates), is **not converted** either: Haxe cannot type it
+  as a function, and a member naming it would otherwise fail with `Type not found` away from the user's code.
+  It is reported once, as `left out <Delegate>.Invoke <signature>: delegate over byref-like type <ilpathS>` or
+  `...: delegate over function pointer`, and every member that mentions it is left out for the same reason
+  (rule 5). A byref-like type itself has no report line: its members report.
 - A ref-returning indexer adds no `ArrayAccess`.
 - A Haxe class that extends a .NET class, or implements a .NET interface, with an abstract member that was
   left out is a compile error naming that member (it could only fail to load). The same for a static
@@ -168,7 +176,7 @@ At type level:
 
 `-D dotnet-netlib-report` prints one line per member the converter drops, after the compile, sorted and
 deduplicated, as `-D dotnet-stub-report` does: `left out <Type>.<member> <signature>: <reason>`. It covers
-rules 1–5 and the converter's existing drops that lose a callable member (a method sharing its name with a
+rules 1–6 and the converter's existing drops that lose a callable member (a method sharing its name with a
 field, a property already declared). Exact-duplicate overloads are not listed: nothing is lost. Members refused
 at a call site are not listed either: they are compile errors already, not silent. Only members of classes
 that were converted are listed (the light reader means unconverted classes are never examined). In a
