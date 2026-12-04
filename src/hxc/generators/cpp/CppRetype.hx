@@ -51,6 +51,9 @@ private class RetypeSession {
 	final neutral:Bool;
 	// -D cppia-call-types: note each call through a function value's result type (CppExpr.callType)
 	final callTypes:Bool;
+	// -D cpp-typed-calls, for C++ built with libhxcpp at an API level below 500: calls through
+	// function values with primitive types use libhxcpp's typed helpers
+	final typedCalls:Bool;
 	final fileId:{v:Int};
 	var declarations:Map<String, Bool>;
 	var undeclared:Map<String, TVar>;
@@ -72,6 +75,7 @@ private class RetypeSession {
 		this.forCppia = com.defines.rawDefined("cppia");
 		this.neutral = com.defines.rawDefined("hxia");
 		this.callTypes = forCppia && com.defines.rawDefined("cppia_call_types");
+		this.typedCalls = !forCppia && com.defines.rawDefined("cpp_typed_calls") && hasTypedCallHelpers(com);
 		this.declarations = new Map();
 		this.undeclared = new Map();
 		this.undeclaredOrder = [];
@@ -123,6 +127,69 @@ private class RetypeSession {
 				case _:
 			}
 		return result;
+	}
+
+	// libhxcpp has the ::hx::callScript_ helpers at API levels below 500. Its version is not
+	// checked: a git checkout of libhxcpp defines libhxcpp as 6.0.0 whatever its version, and
+	// one without the helpers fails to compile the calls rather than running them wrongly
+	static function hasTypedCallHelpers(com:Context):Bool {
+		if (!com.defines.rawDefined("libhxcpp")) return false;
+		var api = Std.parseInt(com.defines.rawDefinedValueSafe("hxcpp_api_level", "430"));
+		return api != null && api < 500;
+	}
+
+	// The letter a typed call's helper names a value of type t by, or null for anything but exactly
+	// Int, Float or Bool: Null<T>, Dynamic and abstracts over them keep the call through Dynamic
+	static function typedCallKind(t:T):Null<String> {
+		return switch (TypeFunctions.follow(t)) {
+			case TAbstract(a, []) if (a.path.pack.length == 0):
+				switch (a.path.name) {
+					case "Int": "i";
+					case "Float": "f";
+					case "Bool": "b";
+					case _: null;
+				}
+			case _: null;
+		}
+	}
+
+	static function typedCallScalar(kind:String):CppType {
+		return TCppScalar(switch (kind) {
+			case "i": "int";
+			case "f": "Float";
+			case _: "bool";
+		});
+	}
+
+	// -D cpp-typed-calls with libhxcpp: a call through a function value whose arguments are each
+	// exactly Int, Float or Bool, and whose result is wanted as one of those or not at all, calls
+	// libhxcpp's ::hx::callScript_<arguments><result> (i, f, b, and v for no result), which passes
+	// the values as they are and gives the result as its type. The function value stays a Dynamic.
+	// Null for any other call, which keeps Haxe 4.3.7's call through Dynamic::operator().
+	function typedFunctionCall(returnType:CppType, funcType:T, retypedFunc:CppExpr, args:Array<TExpr>, expr:TExpr):Null<{def:CppExprDef, t:CppType}> {
+		if (!typedCalls || args.length > 4) return null;
+		var sig = switch (TypeFunctions.follow(funcType)) {
+			case TFun(sig) if (sig.args.length == args.length): sig;
+			case _: return null;
+		}
+		var result = switch (returnType) {
+			case TCppVoid: "v";
+			case TCppUnchanged | TCppScalar("int") | TCppScalar("Float") | TCppScalar("bool"): typedCallKind(expr.type);
+			case _: null;
+		}
+		if (result == null) return null;
+		var name = "";
+		for (a in sig.args) {
+			var kind = a.opt ? null : typedCallKind(a.t);
+			if (kind == null) return null;
+			name += kind;
+		}
+		var typedArgs = [retypedFunc];
+		for (i in 0...args.length) typedArgs.push(retype(typedCallScalar(name.charAt(i)), args[i]));
+		return {
+			def: CppCall(FuncExtern("hx::callScript_" + name + result, true), typedArgs),
+			t: result == "v" ? TCppVoid : typedCallScalar(result)
+		};
 	}
 
 	function dispatch(returnType:CppType, expr:TExpr):{def:CppExprDef, t:CppType} {
@@ -541,7 +608,9 @@ private class RetypeSession {
 									case _: {def: CppCall(FuncExpression(retypedFunc), retypedArgs), t: TCppDynamic};
 								}
 							case _:
-								{def: CppCall(FuncExpression(retypedFunc), [for (a in args) retype(TCppDynamic, a)]), t: TCppDynamic};
+								var typed = typedFunctionCall(returnType, func.type, retypedFunc, args, expr);
+								if (typed != null) typed;
+								else {def: CppCall(FuncExpression(retypedFunc), [for (a in args) retype(TCppDynamic, a)]), t: TCppDynamic};
 						}
 				}
 			case _: throw new hxc.core.TypingError("retype: TExpr arm not ported yet: " + expr.expr.getName(), expr.pos);
