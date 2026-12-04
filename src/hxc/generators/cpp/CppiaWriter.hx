@@ -118,6 +118,9 @@ class CppiaWriter {
 	final typeTable:Map<String, Int> = new Map();
 	var typeCount:Int = 0;
 	final typeBuffer:StringBuf = new StringBuf();
+	// -D cppia-call-types: the cppia type name of each CALL's result, in the order the CALLs are
+	// written; null without it
+	final callTypes:Null<Array<String>>;
 
 	public function new(com:Context, filename:String, asciiOut:Bool) {
 		this.com = com;
@@ -128,6 +131,35 @@ class CppiaWriter {
 		this.indentStr = asciiOut ? "\t" : "";
 		this.cppiaAst = !com.defines.rawDefined("no_cppia_ast");
 		this.returnType = TypeFunctions.mkMono();
+		this.callTypes = com.defines.rawDefined("cppia_call_types") ? [] : null;
+	}
+
+	// The name a CALL's result type is written as. Only these, which every cppia runtime's type
+	// table resolves, so a module that gains one in its table still loads anywhere; a call whose
+	// result is anything else is Dynamic, as the CALL itself has it.
+	static function callTypeName(t:Null<CppType>):String {
+		return switch (t) {
+			case TCppScalar("int"): "int";
+			case TCppScalar("Float"): "Float";
+			case TCppScalar("bool"): "bool";
+			case TCppString: "String";
+			case TCppVoid: "Void";
+			case _: "Dynamic";
+		}
+	}
+
+	function noteCall(t:Null<CppType>):Void {
+		if (callTypes != null) callTypes.push(callTypeName(t));
+	}
+
+	// The __cppia_call_types resource, or null without -D cppia-call-types: "1 <count> <type id>...",
+	// a format version, the number of CALLs and each one's result type id, in the order the CALLs
+	// were written. A type not in the table yet is added at its end, so no id written before changes.
+	public function callTypesResource():Null<String> {
+		if (callTypes == null) return null;
+		var parts = ["1", Std.string(callTypes.length)];
+		for (name in callTypes) parts.push(Std.string(typeId(name)));
+		return parts.join(" ");
 	}
 
 	public static function opInfo(op:CppiaOp):{name:String, index:Int} {
@@ -869,6 +901,7 @@ class CppiaWriter {
 					write(op(IaCreateEnum) + enumText(en) + " " + stringText(field.name) + argN + commentOf(field.name) + "\n");
 				case _:
 					write(op(IaCall) + argN + "\n");
+					noteCall(CppTypeOf.cppTypeOf(expression.type));
 					genExpression(func);
 			}
 			var matchedArgs = switch (func.type) {
@@ -1027,6 +1060,7 @@ class CppiaWriter {
 						genTreeExpr(obj);
 					case FuncExpression(e):
 						write(op(IaCall) + argN + "\n");
+						noteCall(expression.callType);
 						genTreeExpr(e);
 				}
 				for (a in args) genTreeExpr(a);

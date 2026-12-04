@@ -16,6 +16,10 @@ typedef CppExpr = {
 	expr:CppExprDef,
 	ctype:CppType,
 	pos:Position,
+	// A call through a function value: the C++ type of the Haxe type of its result. Only set
+	// for cppia under -D cppia-call-types, which writes it to the module beside the call
+	// (the call itself, and ctype, stay as they are).
+	?callType:CppType,
 }
 
 typedef CppClosure = {

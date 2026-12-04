@@ -16,6 +16,8 @@ import hxc.generators.cpp.CppiaWriter.CppiaOp;
 // naming helpers, the per-class/per-enum script emitters and the driver; the
 // opcode stream itself is written by CppiaWriter.
 class CppiaGen {
+	public static inline var CALL_TYPES_RESOURCE = "__cppia_call_types";
+
 	public static function cppEnumPathOf(en:TEnum):String {
 		var globalNamespace = Ast.getMetaString(en.meta, ":native") != "" ? "" : "::";
 		return globalNamespace + CppTypeText.joinClassPathRemap(en.path, "::");
@@ -567,12 +569,20 @@ class CppiaGen {
 			script.genExpression(com.main);
 		}
 		var resourceNames = [for (k in com.resources.keys()) k];
-		script.write(script.op(IaResources) + resourceNames.length + "\n");
+		// -D cppia-call-types: one more resource, after the others, giving each CALL's result type.
+		// A runtime that reads it types the calls; any other carries it as data. The project's own
+		// resource of that name, if it has one, gives way to it.
+		var callTypes = script.callTypesResource();
+		if (callTypes != null) resourceNames.remove(CALL_TYPES_RESOURCE);
+		script.write(script.op(IaResources) + (resourceNames.length + (callTypes != null ? 1 : 0)) + "\n");
 		for (name in resourceNames) {
 			var data = com.resources.get(name);
 			script.write(script.op(IaReso) + script.stringText(name) + data.length + "\n");
 		}
+		if (callTypes != null)
+			script.write(script.op(IaReso) + script.stringText(CALL_TYPES_RESOURCE) + haxe.io.Bytes.ofString(callTypes).length + "\n");
 		for (name in resourceNames) script.writeData(com.resources.get(name).toString());
+		if (callTypes != null) script.writeData(callTypes);
 		script.close();
 	}
 
