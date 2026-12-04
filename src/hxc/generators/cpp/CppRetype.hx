@@ -49,6 +49,8 @@ private class RetypeSession {
 	// internals baked in, so the artifact links against any Haxe host's std by name instead of
 	// against hxcpp's shape. Only the map specialization differs here (see the map call sites).
 	final neutral:Bool;
+	// -D cppia-call-types: note each call through a function value's result type (CppExpr.callType)
+	final callTypes:Bool;
 	final fileId:{v:Int};
 	var declarations:Map<String, Bool>;
 	var undeclared:Map<String, TVar>;
@@ -69,6 +71,7 @@ private class RetypeSession {
 		this.fileId = fileId;
 		this.forCppia = com.defines.rawDefined("cppia");
 		this.neutral = com.defines.rawDefined("hxia");
+		this.callTypes = forCppia && com.defines.rawDefined("cppia_call_types");
 		this.declarations = new Map();
 		this.undeclared = new Map();
 		this.undeclaredOrder = [];
@@ -106,7 +109,20 @@ private class RetypeSession {
 	public function retype(returnType:CppType, expr:TExpr):CppExpr {
 		var pair = dispatch(returnType, expr);
 		var cppExpr = mk(pair.def, pair.t, expr.pos);
-		return autocast(returnType, cppExpr, pair.def, expr.pos);
+		if (!callTypes)
+			return autocast(returnType, cppExpr, pair.def, expr.pos);
+		switch (pair.def) {
+			case CppCall(FuncExpression(_), _): cppExpr.callType = CppTypeOf.cppTypeOf(expr.type);
+			case _:
+		}
+		var result = autocast(returnType, cppExpr, pair.def, expr.pos);
+		// A call in a statement comes back as a new node for the same call
+		if (cppExpr.callType != null && result.callType == null)
+			switch (result.expr) {
+				case CppCall(FuncExpression(_), _): result.callType = cppExpr.callType;
+				case _:
+			}
+		return result;
 	}
 
 	function dispatch(returnType:CppType, expr:TExpr):{def:CppExprDef, t:CppType} {
