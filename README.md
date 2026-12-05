@@ -19,7 +19,8 @@ hxc build.hxml          # wherever you would have typed `haxe build.hxml`
 ## Status
 
 hxc tracks Haxe **4.3.7**. Where a target is supported, the goal is identical output, not similar
-output.
+output. The one exception is on by default and can be turned off: [typed closure calls](#typed-closure-calls)
+for cppia.
 
 | Area | State |
 | --- | --- |
@@ -88,6 +89,23 @@ hxc build.hxml
 
 `hxc --help` prints the full option list. `hxc --version` reports `4.3.7`, the language version hxc
 implements, so build tools that check the compiler version keep working.
+
+### Typed closure calls
+
+Haxe 4.3.7 writes a call through a function value, `callback(i)` or `fib(n - 1)`, as a call through
+`Dynamic`, whatever the function's type, so its result is a Dynamic: boxed, and every operator around it
+works on Dynamics. hxc gives such calls the types the compiler already knows.
+
+- **cppia** (on by default, `-D no-cppia-call-types` turns it off): the module gets one more resource,
+  `__cppia_call_types`, the result type of each such call. Every call is written as before. libhxcpp
+  reads it and types the calls, so `f(i) % 1000` or `fib(n - 1) + fib(n - 2)` is Int arithmetic; a
+  runtime that does not know it, stock hxcpp or an older libhxcpp, carries it as data and runs the module
+  as before. `-D cppia-call-types`, which turned it on before it was the default, is still accepted.
+
+With it on, a function value whose real result is not its declared type, which only an unsafe cast
+allows, gives a result that follows the declared type, as generated C++ converts a Dynamic it assigns:
+`f() + 1` is 2, not 2.5, when `f` is typed as returning an Int but returns 1.5. The opt-out gives Haxe
+4.3.7's output byte for byte.
 
 ### Compilation server
 

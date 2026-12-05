@@ -49,7 +49,9 @@ private class RetypeSession {
 	// internals baked in, so the artifact links against any Haxe host's std by name instead of
 	// against hxcpp's shape. Only the map specialization differs here (see the map call sites).
 	final neutral:Bool;
-	// -D cppia-call-types: note each call through a function value's result type (CppExpr.callType)
+	// cppia: note each call through a function value's result type (CppExpr.callType), unless
+	// -D no-cppia-call-types. -D cppia-call-types, which turned it on before it was the default, is still
+	// accepted and changes nothing
 	final callTypes:Bool;
 	// -D cpp-typed-calls, for C++ built with libhxcpp at an API level below 500: calls through
 	// function values with primitive types use libhxcpp's typed helpers
@@ -74,7 +76,7 @@ private class RetypeSession {
 		this.fileId = fileId;
 		this.forCppia = com.defines.rawDefined("cppia");
 		this.neutral = com.defines.rawDefined("hxia");
-		this.callTypes = forCppia && com.defines.rawDefined("cppia_call_types");
+		this.callTypes = forCppia && !com.defines.rawDefined("no_cppia_call_types");
 		this.typedCalls = !forCppia && com.defines.rawDefined("cpp_typed_calls") && hasTypedCallHelpers(com);
 		this.declarations = new Map();
 		this.undeclared = new Map();
