@@ -19,8 +19,8 @@ hxc build.hxml          # wherever you would have typed `haxe build.hxml`
 ## Status
 
 hxc tracks Haxe **4.3.7**. Where a target is supported, the goal is identical output, not similar
-output. The one exception is on by default and can be turned off: [typed closure calls](#typed-closure-calls)
-for cppia.
+output. The exceptions are on by default and can be turned off: [typed closure calls](#typed-closure-calls)
+in cppia, and in C++ built with libhxcpp.
 
 | Area | State |
 | --- | --- |
@@ -101,11 +101,18 @@ works on Dynamics. hxc gives such calls the types the compiler already knows.
   reads it and types the calls, so `f(i) % 1000` or `fib(n - 1) + fib(n - 2)` is Int arithmetic; a
   runtime that does not know it, stock hxcpp or an older libhxcpp, carries it as data and runs the module
   as before. `-D cppia-call-types`, which turned it on before it was the default, is still accepted.
+- **C++ with libhxcpp** (on when the hxcpp in use defines `libhxcpp_typed_calls`, which libhxcpp's
+  `-lib hxcpp` does, at an API level below 500; `-D no-cpp-typed-calls` turns it off): a call whose
+  arguments are each exactly Int, Float or Bool, at most four, and whose result is wanted as one of those
+  or not at all, is written as a call of libhxcpp's typed helper, `sum + ::hx::callScript_ii(callback, i)`,
+  which passes the values without boxing them and gives the result as its type. Function values stay
+  `Dynamic`, so externs and hand-written C++ see what they always saw. Stock hxcpp, and a build without
+  `-lib hxcpp`, never get the define and keep Haxe 4.3.7's output. `-D cpp-typed-calls` is still accepted.
 
-With it on, a function value whose real result is not its declared type, which only an unsafe cast
+With either on, a function value whose real result is not its declared type, which only an unsafe cast
 allows, gives a result that follows the declared type, as generated C++ converts a Dynamic it assigns:
-`f() + 1` is 2, not 2.5, when `f` is typed as returning an Int but returns 1.5. The opt-out gives Haxe
-4.3.7's output byte for byte.
+`f() + 1` is 2, not 2.5, when `f` is typed as returning an Int but returns 1.5. Each opt-out gives Haxe
+4.3.7's output byte for byte, as does a C++ build with stock hxcpp.
 
 ### Compilation server
 
