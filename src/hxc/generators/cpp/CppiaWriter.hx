@@ -118,8 +118,8 @@ class CppiaWriter {
 	final typeTable:Map<String, Int> = new Map();
 	var typeCount:Int = 0;
 	final typeBuffer:StringBuf = new StringBuf();
-	// -D cppia-call-types: the cppia type name of each CALL's result, in the order the CALLs are
-	// written; null without it
+	// The cppia type name of each CALL's result, in the order the CALLs are written; null with
+	// -D no-cppia-call-types
 	final callTypes:Null<Array<String>>;
 
 	public function new(com:Context, filename:String, asciiOut:Bool) {
@@ -131,7 +131,7 @@ class CppiaWriter {
 		this.indentStr = asciiOut ? "\t" : "";
 		this.cppiaAst = !com.defines.rawDefined("no_cppia_ast");
 		this.returnType = TypeFunctions.mkMono();
-		this.callTypes = com.defines.rawDefined("cppia_call_types") ? [] : null;
+		this.callTypes = com.defines.rawDefined("no_cppia_call_types") ? null : [];
 	}
 
 	// The name a CALL's result type is written as. Only these, which every cppia runtime's type
@@ -152,7 +152,7 @@ class CppiaWriter {
 		if (callTypes != null) callTypes.push(callTypeName(t));
 	}
 
-	// The __cppia_call_types resource, or null without -D cppia-call-types: "1 <count> <type id>...",
+	// The __cppia_call_types resource, or null with -D no-cppia-call-types: "1 <count> <type id>...",
 	// a format version, the number of CALLs and each one's result type id, in the order the CALLs
 	// were written. A type not in the table yet is added at its end, so no id written before changes.
 	public function callTypesResource():Null<String> {

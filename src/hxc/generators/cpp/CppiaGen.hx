@@ -569,7 +569,8 @@ class CppiaGen {
 			script.genExpression(com.main);
 		}
 		var resourceNames = [for (k in com.resources.keys()) k];
-		// -D cppia-call-types: one more resource, after the others, giving each CALL's result type.
+		// One more resource, after the others, giving each CALL's result type (none with
+		// -D no-cppia-call-types).
 		// A runtime that reads it types the calls; any other carries it as data. The project's own
 		// resource of that name, if it has one, gives way to it.
 		var callTypes = script.callTypesResource();
