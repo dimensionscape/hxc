@@ -53,8 +53,9 @@ private class RetypeSession {
 	// -D no-cppia-call-types. -D cppia-call-types, which turned it on before it was the default, is still
 	// accepted and changes nothing
 	final callTypes:Bool;
-	// -D cpp-typed-calls, for C++ built with libhxcpp at an API level below 500: calls through
-	// function values with primitive types use libhxcpp's typed helpers
+	// C++ with libhxcpp's typed-call helpers, at an API level below 500: calls through function values
+	// with primitive types use them, unless -D no-cpp-typed-calls. -D cpp-typed-calls, which turned it on
+	// before it was the default, is still accepted and changes nothing
 	final typedCalls:Bool;
 	final fileId:{v:Int};
 	var declarations:Map<String, Bool>;
@@ -77,7 +78,7 @@ private class RetypeSession {
 		this.forCppia = com.defines.rawDefined("cppia");
 		this.neutral = com.defines.rawDefined("hxia");
 		this.callTypes = forCppia && !com.defines.rawDefined("no_cppia_call_types");
-		this.typedCalls = !forCppia && com.defines.rawDefined("cpp_typed_calls") && hasTypedCallHelpers(com);
+		this.typedCalls = !forCppia && !com.defines.rawDefined("no_cpp_typed_calls") && hasTypedCallHelpers(com);
 		this.declarations = new Map();
 		this.undeclared = new Map();
 		this.undeclaredOrder = [];
@@ -131,11 +132,12 @@ private class RetypeSession {
 		return result;
 	}
 
-	// libhxcpp has the ::hx::callScript_ helpers at API levels below 500. Its version is not
-	// checked: a git checkout of libhxcpp defines libhxcpp as 6.0.0 whatever its version, and
-	// one without the helpers fails to compile the calls rather than running them wrongly
+	// The ::hx::callScript_ helpers are there when the hxcpp in use says so: libhxcpp's
+	// extraParams.hxml defines libhxcpp_typed_calls for every build that uses it. Stock hxcpp, and a
+	// build that does not use the library, never get it and keep Haxe 4.3.7's calls. The helpers
+	// exist at API levels below 500 only
 	static function hasTypedCallHelpers(com:Context):Bool {
-		if (!com.defines.rawDefined("libhxcpp")) return false;
+		if (!com.defines.rawDefined("libhxcpp_typed_calls")) return false;
 		var api = Std.parseInt(com.defines.rawDefinedValueSafe("hxcpp_api_level", "430"));
 		return api != null && api < 500;
 	}
@@ -163,7 +165,7 @@ private class RetypeSession {
 		});
 	}
 
-	// -D cpp-typed-calls with libhxcpp: a call through a function value whose arguments are each
+	// With libhxcpp's typed-call helpers: a call through a function value whose arguments are each
 	// exactly Int, Float or Bool, and whose result is wanted as one of those or not at all, calls
 	// libhxcpp's ::hx::callScript_<arguments><result> (i, f, b, and v for no result), which passes
 	// the values as they are and gives the result as its type. The function value stays a Dynamic.
