@@ -34,5 +34,8 @@
 	"inline-nullable-arg-branch-type": "== out.hl 57499 860195963a979bbe7853f9e0ba45e53f",
 	"float-separators": "== out.hl 57863 69b01615bb6a22753eab12cb35065401",
 	"inline-ctor-multitype-receiver": "== out.hl 56008 3840dd987a6cb04fde94f6b9d8170b50",
-	"multitype-maps-many-ways": "== out.hl 63935 5b71ef566480a0bc6d61c90ce7aa445a"
+	"multitype-maps-many-ways": "== out.hl 63935 5b71ef566480a0bc6d61c90ce7aa445a",
+	"interface-slot-added-while-interface-is-built": "== out.hl 57160 473ec5ab1760edc3ef9c066dfa11df86",
+	"interface-slot-added-while-smaller-interface-is-built": "== out.hl 57264 47aed47df1993ce296eeed7c3d8bce05",
+	"interface-slots-of-five-interfaces-one-being-built": "== out.hl 58476 3b8de6eb1164d8d0c239219835d7eb2d"
 }

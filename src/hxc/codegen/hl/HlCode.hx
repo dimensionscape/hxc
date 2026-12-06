@@ -24,6 +24,9 @@ typedef HlClassProto = {
 	pfunctions:Map<String, Int>,
 	// in the order of genhl's PMap.add calls; one that replaces an equal key keeps the first one's place
 	pinterfaces:Array<{t:HlType, index:Int}>,
+	// The same adds as the tree genhl's PMap is, which is what a cast to an interface is looked up in
+	// (HlTypes.findInterface). Null is PMap.empty, and what a proto made elsewhere has.
+	?pinterfaceMap:Null<HlInterfaceNode>,
 	pbindings:Array<{fid:Int, fidx:Int}>,
 	// genhl's PMap.add calls on pindex and pfunctions, in order, for hl2c's type digest (HlcOcaml models the
 	// maps from them). HlTypes.classType keeps them for HL/C output (HlContext.recordPMapAdds); a proto made
@@ -31,6 +34,10 @@ typedef HlClassProto = {
 	?pindexAdds:Array<HlPMapAdd>,
 	?pfunctionsAdds:Array<HlPMapAdd>
 }
+
+// A node of the PMap (ExtLib's AVL tree) a class proto's pinterfaces is: Node (l, k, v, r, h), null for Empty.
+// Nodes are never changed once made; an add builds new ones along its path, as PMap.add does.
+typedef HlInterfaceNode = {l:Null<HlInterfaceNode>, k:HlType, v:Int, r:Null<HlInterfaceNode>, h:Int}
 
 // One PMap.add on a class proto's pindex (value (index, t)) or pfunctions (value index; t unused). The key is
 // `name`, the OCaml string nameOrigin stands for (see HlField).

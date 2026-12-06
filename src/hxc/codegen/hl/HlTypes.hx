@@ -195,6 +195,165 @@ class HlTypes {
 		return a == b || typeKey(a) == typeKey(b);
 	}
 
+	// ---- a class proto's pinterfaces as the PMap it is
+
+	// OCaml's polymorphic `compare` on two ttype values AS THEY ARE NOW, by sign: what PMap's add and find
+	// call on the keys of pinterfaces. Unlike typeKey it orders, and it reads the types in the state they are
+	// in when it is called. That matters because a type can be a key before it is complete: an interface's
+	// virtual is cached with no fields while its fields' types are made, and a class made meanwhile adds it
+	// to its pinterfaces as it is. Once the fields are in, the key no longer orders against its neighbours
+	// as it did when the tree was built, and a find can walk past it (see findInterface).
+	// The layout is hlcode.ml's (HlcOcaml has it for hl2c's digests): a constant constructor is an immediate,
+	// below every block; blocks order by tag, then size, then field by field, depth first; a string by its
+	// bytes, then its length; a list ends in an immediate, so the shorter of two with a common start is
+	// first; an option is None (immediate) or a block of one. Physically equal values are equal unread.
+	public static function tcompare(a:HlType, b:HlType):Int
+		return tcmp(a, b, 0);
+
+	static inline function icmp(a:Int, b:Int):Int
+		return a < b ? -1 : (a > b ? 1 : 0);
+
+	static inline function ocmp(a:Null<Int>, b:Null<Int>):Int
+		return a == null ? (b == null ? 0 : -1) : (b == null ? 1 : icmp(a, b));
+
+	static function tcmp(a:HlType, b:HlType, depth:Int):Int {
+		if (a == b) return 0;
+		// OCaml would not end either (two cyclic types that never differ)
+		if (depth > 10000) throw new HlcOcaml.Unmodelled("pinterfaces", "a compare of two types that does not end");
+		var ca = HlcOcaml.constIndex(a), cb = HlcOcaml.constIndex(b);
+		if (ca >= 0 || cb >= 0) return ca < 0 ? 1 : (cb < 0 ? -1 : icmp(ca, cb));
+		var ta = HlcOcaml.blockTag(a), tb = HlcOcaml.blockTag(b);
+		if (ta != tb) return ta < tb ? -1 : 1;
+		switch [a, b] {
+			case [HFun(args1, ret1), HFun(args2, ret2)] | [HMethod(args1, ret1), HMethod(args2, ret2)]:
+				var n = args1.length < args2.length ? args1.length : args2.length;
+				for (i in 0...n) {
+					var c = tcmp(args1[i], args2[i], depth + 1);
+					if (c != 0) return c;
+				}
+				if (args1.length != args2.length) return args1.length < args2.length ? -1 : 1;
+				return tcmp(ret1, ret2, depth + 1);
+			case [HObj(p1), HObj(p2)] | [HStruct(p1), HStruct(p2)]:
+				return pcmp(p1, p2, depth + 1);
+			case [HRef(t1), HRef(t2)] | [HNull(t1), HNull(t2)] | [HPacked(t1), HPacked(t2)]:
+				return tcmp(t1, t2, depth + 1);
+			case [HVirtual(v1), HVirtual(v2)]:
+				if (v1 == v2) return 0;
+				var c = fcmp(v1.vfields, v2.vfields, depth + 1);
+				// vindex is the fields' names added in index order: two that got here are the same tree
+				return c;
+			case [HAbstract(n1, i1), HAbstract(n2, i2)]:
+				var c = hxc.core.StringSort.compareBytes(n1, n2);
+				return c != 0 ? c : icmp(i1, i2);
+			case [HEnum(e1), HEnum(e2)]:
+				if (e1 == e2) return 0;
+				var c = hxc.core.StringSort.compareBytes(e1.ename, e2.ename);
+				if (c != 0) return c;
+				if ((c = icmp(e1.eid, e2.eid)) != 0) return c;
+				if ((c = ocmp(e1.eglobal, e2.eglobal)) != 0) return c;
+				if (e1.efields.length != e2.efields.length) return e1.efields.length < e2.efields.length ? -1 : 1;
+				for (i in 0...e1.efields.length) {
+					var f1 = e1.efields[i], f2 = e2.efields[i];
+					if (f1 == f2) continue;
+					if ((c = hxc.core.StringSort.compareBytes(f1.name, f2.name)) != 0) return c;
+					if ((c = icmp(f1.nameIndex, f2.nameIndex)) != 0) return c;
+					if (f1.t.length != f2.t.length) return f1.t.length < f2.t.length ? -1 : 1;
+					for (j in 0...f1.t.length) if ((c = tcmp(f1.t[j], f2.t[j], depth + 1)) != 0) return c;
+				}
+				return 0;
+			case _:
+				return HlContext.die();
+		}
+	}
+
+	// (string * string index * ttype) array
+	static function fcmp(a:Array<HlField>, b:Array<HlField>, depth:Int):Int {
+		if (a == b) return 0;
+		if (a.length != b.length) return a.length < b.length ? -1 : 1;
+		for (i in 0...a.length) {
+			var f1 = a[i], f2 = b[i];
+			if (f1 == f2) continue;
+			var c = hxc.core.StringSort.compareBytes(f1.name, f2.name);
+			if (c != 0) return c;
+			if ((c = icmp(f1.nameIndex, f2.nameIndex)) != 0) return c;
+			if ((c = tcmp(f1.t, f2.t, depth)) != 0) return c;
+		}
+		return 0;
+	}
+
+	// class_proto, in its field order. Two protos differ by pname (one proto per class path), so the walk
+	// ends there; the fields up to pfields are compared all the same, and past them are the maps, which two
+	// protos of one compile never reach.
+	static function pcmp(p1:HlClassProto, p2:HlClassProto, depth:Int):Int {
+		if (p1 == p2) return 0;
+		var c = hxc.core.StringSort.compareBytes(p1.pname, p2.pname);
+		if (c != 0) return c;
+		if ((c = icmp(p1.pid, p2.pid)) != 0) return c;
+		if ((c = ocmp(p1.pclassglobal, p2.pclassglobal)) != 0) return c;
+		if (p1.psuper == null || p2.psuper == null) {
+			if (p1.psuper != p2.psuper) return p1.psuper == null ? -1 : 1;
+		} else if ((c = pcmp(p1.psuper, p2.psuper, depth + 1)) != 0) return c;
+		if (p1.pvirtuals.length != p2.pvirtuals.length) return p1.pvirtuals.length < p2.pvirtuals.length ? -1 : 1;
+		for (i in 0...p1.pvirtuals.length) if ((c = icmp(p1.pvirtuals[i], p2.pvirtuals[i])) != 0) return c;
+		if (p1.pproto.length != p2.pproto.length) return p1.pproto.length < p2.pproto.length ? -1 : 1;
+		for (i in 0...p1.pproto.length) {
+			var f1 = p1.pproto[i], f2 = p2.pproto[i];
+			if (f1 == f2) continue;
+			if ((c = hxc.core.StringSort.compareBytes(f1.fname, f2.fname)) != 0) return c;
+			if ((c = icmp(f1.fid, f2.fid)) != 0) return c;
+			if ((c = icmp(f1.fmethod, f2.fmethod)) != 0) return c;
+			if ((c = ocmp(f1.fvirtual, f2.fvirtual)) != 0) return c;
+		}
+		if ((c = icmp(p1.pnfields, p2.pnfields)) != 0) return c;
+		if ((c = fcmp(p1.pfields, p2.pfields, depth + 1)) != 0) return c;
+		throw new HlcOcaml.Unmodelled("pinterfaces", "a compare of two class protos named " + p1.pname + " that reaches their maps");
+	}
+
+	static inline function iheight(n:Null<HlInterfaceNode>):Int
+		return n == null ? 0 : n.h;
+
+	static function imake(l:Null<HlInterfaceNode>, k:HlType, v:Int, r:Null<HlInterfaceNode>):HlInterfaceNode {
+		var hl = iheight(l), hr = iheight(r);
+		return {l: l, k: k, v: v, r: r, h: (hl >= hr ? hl : hr) + 1};
+	}
+
+	// PMap's bal: an AVL that lets two subtrees differ in height by two
+	static function ibal(l:Null<HlInterfaceNode>, k:HlType, v:Int, r:Null<HlInterfaceNode>):HlInterfaceNode {
+		var hl = iheight(l), hr = iheight(r);
+		if (hl > hr + 2) {
+			if (iheight(l.l) >= iheight(l.r)) return imake(l.l, l.k, l.v, imake(l.r, k, v, r));
+			var lr = l.r;
+			return imake(imake(l.l, l.k, l.v, lr.l), lr.k, lr.v, imake(lr.r, k, v, r));
+		}
+		if (hr > hl + 2) {
+			if (iheight(r.r) >= iheight(r.l)) return imake(imake(l, k, v, r.l), r.k, r.v, r.r);
+			var rl = r.l;
+			return imake(imake(l, k, v, rl.l), rl.k, rl.v, imake(rl.r, r.k, r.v, r.r));
+		}
+		return {l: l, k: k, v: v, r: r, h: (hl >= hr ? hl : hr) + 1};
+	}
+
+	// PMap.add: an equal key met on the way down is replaced where it is
+	static function iadd(x:HlType, d:Int, m:Null<HlInterfaceNode>):HlInterfaceNode {
+		if (m == null) return {l: null, k: x, v: d, r: null, h: 1};
+		var c = tcompare(x, m.k);
+		if (c == 0) return {l: m.l, k: x, v: d, r: m.r, h: m.h};
+		return c < 0 ? ibal(iadd(x, d, m.l), m.k, m.v, m.r) : ibal(m.l, m.k, m.v, iadd(x, d, m.r));
+	}
+
+	// PMap.find on p's pinterfaces: the field that caches a value of class p as the interface t, or null for
+	// Not_found. The walk compares t with the keys as they are now and takes the branches the tree was given
+	// when its keys were added, so a key that has changed since can be there and not be found.
+	public static function findInterface(p:HlClassProto, t:HlType):Null<Int> {
+		var m = p.pinterfaceMap;
+		while (m != null) {
+			var c = tcompare(t, m.k);
+			if (c == 0) return m.v;
+			m = c < 0 ? m.l : m.r;
+		}
+		return null;
+	}
+
 	// ---- genhl.ml helpers (lines 139-311)
 
 	// genhl.ml: is_to_string
@@ -852,6 +1011,7 @@ class HlTypes {
 
 	// PMap.add on pinterfaces: replaces an equal key
 	static function addInterface(p:HlClassProto, t:HlType, index:Int):Void {
+		p.pinterfaceMap = iadd(t, index, p.pinterfaceMap);
 		for (e in p.pinterfaces) if (teq(e.t, t)) {
 			e.index = index;
 			return;

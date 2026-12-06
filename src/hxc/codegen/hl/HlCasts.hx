@@ -89,10 +89,7 @@ class HlCasts {
 				var fid:Null<Int> = null;
 				var o2 = o;
 				while (o2 != null && fid == null) {
-					for (e in o2.pinterfaces) if (HlTypes.teq(e.t, t)) {
-						fid = e.index;
-						break;
-					}
+					fid = HlTypes.findInterface(o2, t);
 					o2 = o2.psuper;
 				}
 				if (fid == null) {

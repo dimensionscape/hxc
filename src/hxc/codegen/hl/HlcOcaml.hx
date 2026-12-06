@@ -596,7 +596,7 @@ class HlcOcaml {
 		return v;
 	}
 
-	static function constIndex(t:HlType):Int {
+	public static function constIndex(t:HlType):Int {
 		return switch t {
 			case HVoid: 0;
 			case HUI8: 1;
@@ -615,7 +615,7 @@ class HlcOcaml {
 		}
 	}
 
-	static function blockTag(t:HlType):Int {
+	public static function blockTag(t:HlType):Int {
 		return switch t {
 			case HFun(_, _): 0;
 			case HObj(_): 1;

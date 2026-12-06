@@ -1522,3 +1522,172 @@ class P {
 	}
 }
 ===
+
+--- interface-slot-added-while-interface-is-built
+class First {
+	public static function f(x:IA):Void {}
+}
+
+interface IA {
+	var nav:Nav;
+	function a():Void;
+	function b():Void;
+}
+
+interface IB {
+	function z():Void;
+}
+
+class Nav {
+	public var root:IA;
+	public var win:W;
+	public function new() {}
+}
+
+class W implements IB implements IA {
+	public var nav:Nav;
+	public function new() {}
+	public function a():Void {}
+	public function b():Void {}
+	public function z():Void { trace("z"); }
+}
+
+class P {
+	static function useA(x:IA):Void { x.a(); }
+	static function useB(x:IB):Void { x.z(); }
+	static function main() {
+		var w = new W();
+		First.f(w);
+		useA(w);
+		useB(w);
+	}
+}
+===
+
+--- interface-slot-added-while-smaller-interface-is-built
+class First {
+	public static function f(x:IA):Void {}
+}
+
+interface IA {
+	var nav:Nav;
+}
+
+interface IB {
+	function y():Void;
+	function z():Void;
+}
+
+class Nav {
+	public var root:IA;
+	public var win:W;
+	public function new() {}
+}
+
+class W implements IB implements IA {
+	public var nav:Nav;
+	public function new() {}
+	public function y():Void {}
+	public function z():Void { trace("z"); }
+}
+
+class P {
+	static function useA(x:IA):Void { trace(x.nav == null); }
+	static function useB(x:IB):Void { x.z(); }
+	static function main() {
+		var w = new W();
+		First.f(w);
+		useA(w);
+		useB(w);
+	}
+}
+===
+
+--- interface-slots-of-five-interfaces-one-being-built
+class First {
+	public static function f(x:IC):Void {}
+}
+
+interface IA {
+	function a1():Void;
+}
+
+interface IB {
+	function b1():Void;
+	function b2():Void;
+}
+
+interface IC {
+	var nav:Nav;
+	function c1():Void;
+	function c2():Void;
+}
+
+interface ID {
+	function d1():Void;
+	function d2():Void;
+	function d3():Void;
+	function d4():Void;
+}
+
+interface IE {
+	function e1():Void;
+	function e2():Void;
+	function e3():Void;
+	function e4():Void;
+	function e5():Void;
+}
+
+class Nav {
+	public var root:IC;
+	public var win:W;
+	public var sub:Sub;
+	public function new() {}
+}
+
+class W implements IA implements IB implements IC implements ID implements IE {
+	public var nav:Nav;
+	public function new() {}
+	public function a1():Void {}
+	public function b1():Void {}
+	public function b2():Void {}
+	public function c1():Void {}
+	public function c2():Void {}
+	public function d1():Void {}
+	public function d2():Void {}
+	public function d3():Void {}
+	public function d4():Void {}
+	public function e1():Void {}
+	public function e2():Void {}
+	public function e3():Void {}
+	public function e4():Void {}
+	public function e5():Void { trace("e5"); }
+}
+
+class Sub extends W {
+	public function new() { super(); }
+}
+
+class P {
+	static function useA(x:IA):Void { x.a1(); }
+	static function useB(x:IB):Void { x.b1(); }
+	static function useC(x:IC):Void { x.c1(); }
+	static function useD(x:ID):Void { x.d1(); }
+	static function useE(x:IE):Void { x.e5(); }
+	static function main() {
+		var w = new W();
+		First.f(w);
+		useA(w);
+		useB(w);
+		useC(w);
+		useD(w);
+		useE(w);
+		var s = new Sub();
+		useA(s);
+		useB(s);
+		useC(s);
+		useD(s);
+		useE(s);
+	}
+}
+===

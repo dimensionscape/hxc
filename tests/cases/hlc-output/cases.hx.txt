@@ -985,3 +985,44 @@ class P {
 	#end
 }
 ===
+
+--- interface-slot-added-while-interface-is-built
+class First {
+	public static function f(x:IA):Void {}
+}
+
+interface IA {
+	var nav:Nav;
+	function a():Void;
+	function b():Void;
+}
+
+interface IB {
+	function z():Void;
+}
+
+class Nav {
+	public var root:IA;
+	public var win:W;
+	public function new() {}
+}
+
+class W implements IB implements IA {
+	public var nav:Nav;
+	public function new() {}
+	public function a():Void {}
+	public function b():Void {}
+	public function z():Void { trace("z"); }
+}
+
+class P {
+	static function useA(x:IA):Void { x.a(); }
+	static function useB(x:IB):Void { x.z(); }
+	static function main() {
+		var w = new W();
+		First.f(w);
+		useA(w);
+		useB(w);
+	}
+}
+===
