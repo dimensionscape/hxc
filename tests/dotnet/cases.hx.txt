@@ -7465,6 +7465,40 @@ str
 1 2
 Opt [3] throws System.InvalidCastException
 Opt [] throws String
+--- std-isoftype-generic @gencs
+interface GI<T> {}
+class G<T> implements GI<T> {
+	public var v:T;
+	public function new(v:T) this.v = v;
+}
+class H extends G<Int> {
+	public function new() super(1);
+}
+class K<A, B> extends G<A> {
+	public function new(a:A) super(a);
+}
+class Plain {
+	public function new() {}
+}
+class P {
+	static function check(v:Dynamic, t:Dynamic):String return Std.isOfType(v, t) ? "y" : "n";
+	static function main() {
+		// Std.isOfType against a generic class reaches the instantiation through the GenericInterface
+		// attribute; against any other type that search is skipped.
+		var vals:Array<Dynamic> = [new G<Int>(1), new G<String>("s"), new H(), new K<Float, Bool>(2.5), new Plain(), 1, "s"];
+		var types:Array<Dynamic> = [G, GI, H, K, Plain, Int, String, Dynamic];
+		for (v in vals) Sys.println(Std.string(Type.getClassName(Type.getClass(v))) + ": " + [for (t in types) check(v, t)].join(""));
+	}
+}
+===
+[run]
+G: yynnnnny
+G: yynnnnny
+H: yyynnnny
+K: yynynnny
+Plain: nnnnynny
+Int: nnnnnyny
+String: nnnnnnyy
 --- std-string-formatting @gencs
 class WithStr {
 	public function new() {}

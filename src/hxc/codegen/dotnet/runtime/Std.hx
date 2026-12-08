@@ -58,10 +58,17 @@ using StringTools;
 			return true;
 
 		#if !erase_generics
-		for (iface in clt.GetInterfaces()) {
-			var g = cs.internal.Runtime.getGenericAttr(iface);
-			if (g != null && g.generic == clt) {
-				return iface.IsAssignableFrom(vt);
+		// A generic class Foo<T> stands here as Foo<Dynamic> (C# Foo<object>), the type its
+		// GenericInterface attribute names, so the search below can only match a generic type.
+		// Skipping it for the rest matters: getGenericAttr reads custom attributes by reflection,
+		// which allocates and builds dynamic methods on every call, and a miss is the common case
+		// (a UI framework asks "is this a Box?" all the time).
+		if (clt.IsGenericType) {
+			for (iface in clt.GetInterfaces()) {
+				var g = cs.internal.Runtime.getGenericAttr(iface);
+				if (g != null && g.generic == clt) {
+					return iface.IsAssignableFrom(vt);
+				}
 			}
 		}
 		#end
