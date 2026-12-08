@@ -441,8 +441,11 @@ class ExternMembers {
 					var s = i < call.argTypes.length ? call.argTypes[i] : null;
 					// gencs unwraps or wraps a haxe.lang.Null<T> where the declared type is not one (a basic-typed
 					// argument to a declared Null<T> included, ruling Q), and casts a basic-typed argument to
-					// another declared basic type (ruling N).
-					if (s == null || types.isNullOf(s) != types.isNullOf(want[i]) && (types.isNullOf(s) || isBasic(s))
+					// another declared basic type (ruling N). A cs.Ref<T> or cs.Out<T> parameter (a managed pointer) takes
+					// the variable itself, whose own type is the bare T: C# binds `ref x`, `out x` and an `in` argument by
+					// the parameter's by-reference type.
+					if (s == null || want[i].match(LManagedPointer(_)) && !s.match(LManagedPointer(_))
+						|| types.isNullOf(s) != types.isNullOf(want[i]) && (types.isNullOf(s) || isBasic(s))
 						|| isBasic(s) && isBasic(want[i])
 						|| s.match(LTypeParam(_) | LMethodTypeParam(_)) && (!typeParams || i < call.args.length && hasConstraint(call.args[i].type))) want[i] else s;
 				}

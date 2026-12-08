@@ -19578,6 +19578,33 @@ P.hx:9: Null<Nullable>, 5
 Unhandled exception. Method "get_HasValue" not found on type System.Int32
 [exit 127]
 # ref and out arguments: locals, fields, statics, captured locals, by-ref structs and out Nullable<T>.
+--- netlib-byref-declared @gencs @netlib=ValLib,ModLib
+// A hand-written extern declares a by-reference parameter as cs.Ref<T>, as haxeui-cs does Avalonia's
+// TextLayout.HitTestPoint(in Point): the call binds the one method, though the argument's own type is the bare T.
+import cs.Ref;
+import vallib.Pt;
+@:native("ValLib.Refs") extern class DeclaredRefs {
+	static function SetPt(p:Ref<Pt>):Void;
+	static function ReadIn(p:Ref<Pt>):Int;
+}
+@:native("modlib.Box") extern class DeclaredBox {
+	function new():Void;
+	function N(x:Ref<Int>):Int;
+}
+class P {
+	static function main() {
+		var p = new Pt(1);
+		DeclaredRefs.SetPt(p);
+		trace(p.X, DeclaredRefs.ReadIn(p));
+		var b = new DeclaredBox();
+		var x = 5;
+		trace(b.N(x));
+	}
+}
+===
+[run]
+P.hx:17: 101, 101
+P.hx:20: 7
 --- netlib-byref @gencs @netlib
 import vallib.Refs;
 import vallib.Pt;
