@@ -291,21 +291,53 @@ class Context {
 	// `who` names the reader, for HXC_DBG_DECLREADS.
 	public function declGet(key:String, who:String):Null<{decl:TypeDef, pos:Position}> {
 		var e = decls.get(key);
-		if (declWatch != null && declPhase != null) declWatched(key, who, e != null);
+		if (declWatch != null) {
+			if (declsReleased != null && declsReleased.exists(key)) declReadAfterRelease(key, who);
+			if (declPhase != null) declWatched(key, who, e != null);
+		}
 		return e;
 	}
 
 	public function declSet(key:String, entry:{decl:TypeDef, pos:Position}):Void {
+		if (declWatch != null && declsReleased != null && declsReleased.exists(key)) declReadAfterRelease(key, "declSet");
 		decls.set(key, entry);
 	}
 
 	// Whether a declaration is there, for the debug prints: never counted as a read.
 	public function declPresent(key:String):Bool return decls.exists(key);
 
+	// The declaration for the release itself (TypeFields.releaseSyntax), which is no reader.
+	public function declPeek(key:String):Null<{decl:TypeDef, pos:Position}> return decls.get(key);
+
+	// A type that is done lets its declaration go: a reader finds none from here on, as for a type that
+	// never had one, so whoever can still ask about such a type has to know it without the declaration.
+	// Under HXC_DBG_DECLREADS a read of a released declaration ends the compile.
+	public function declRelease(key:String):Void {
+		decls.remove(key);
+		if (declWatch != null) {
+			if (declsReleased == null) declsReleased = new StringMap();
+			declsReleased.set(key, true);
+		}
+	}
+
+	var declsReleased:Null<StringMap<Bool>> = null;
+
+	function declReadAfterRelease(key:String, who:String):Void {
+		var o = hxc.core.HostStdio.err();
+		o.writeString("hxc: the declaration of " + key + (isMacro ? " (macro world)" : "") + " was asked for by " + who
+			+ " after its release (" + (declPhase == null ? "typing" : declPhase) + ")\n");
+		#if cs
+		o.writeString(haxe.CallStack.toString(haxe.CallStack.callStack()) + "\n");
+		#end
+		o.flush();
+		Sys.exit(97);
+	}
+
 	// HXC_DBG_DECLREADS=<directory>: every reader of a declaration once the typing phase has ended (the
 	// filters' first stage mark), one line per reader, phase and call stack, in a file per process:
 	// who, hit or miss, the phase, host or macro world, the stack, the first type asked for. The stack
-	// is only there on a host that has one without extra build flags (.NET).
+	// is only there on a host that has one without extra build flags (.NET). With it set, a read of a
+	// declaration that was released (declRelease) is reported on stderr and ends the compile, exit 97.
 	public static var declWatch:Null<String> = Sys.getEnv("HXC_DBG_DECLREADS");
 	// The last stage mark the filters passed; null while the typing phase runs.
 	public static var declPhase:Null<String> = null;
@@ -462,10 +494,8 @@ class Context {
 		fieldDecls.set(cf, {d: d});
 	}
 
-	// HXC_DBG_DROPSYNTAX (EvalMacro.dbgDropSyntax): forget every declaration.
-	public function dbgDropDecls():Void {
-		decls = new StringMap();
-		fieldDecls = new haxe.ds.ObjectMap();
+	public inline function fieldDeclForget(cf:TClassField):Void {
+		fieldDecls.remove(cf);
 	}
 	public var posInfosFiles:StringMap<String> = new StringMap();
 	public var posInfosCwd:Int = -1;

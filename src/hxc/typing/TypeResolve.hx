@@ -962,6 +962,8 @@ class TypeResolve {
 		c.hxcBuildState = BUILT;
 	}
 
+	public static function isClassBuilt(c:TClass):Bool return c.hxcBuildState == BUILT;
+
 	// Make sure the class is set up before its fields are read. Returns true when this call did the
 	// work.
 	public static function buildClassFields(ctx:Context, c:TClass, p:Position):Bool {

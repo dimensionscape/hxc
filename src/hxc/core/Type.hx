@@ -353,6 +353,9 @@ class TClassField {
 	// so a field a later compilation reuses from the cache is not typed again (a member var's initializer,
 	// which the field-init pass moved out, included).
 	public var hxcBodyTyped:Bool = false;
+	// Its declaration had a body or a value. Set when its class lets the declaration go
+	// (TypeFields.releaseSyntax), for what asks afterwards (TypeFields.fieldHasSyntaxBody).
+	public var hxcSyntaxBody:Bool = false;
 	// A bodiless method's (an interface's or an abstract one's) argument @:strict entries, which no
 	// argument variable keeps: the .NET generator refuses them, as it does a method argument's.
 	public var hxcArgStrict:Null<Array<MetadataEntry>> = null;
@@ -473,6 +476,12 @@ class TClass {
 	// The parents whose @:autoBuild it inherits once its build gets past them
 	// (TypeResolve.inheritAutoBuildOnceBuilt).
 	public var hxcAutoBuildFrom:Null<Array<TClass>> = null;
+	// The class's parsed declaration is let go once it is built and every body of its own has typed
+	// (TypeFields.releaseSyntax): -1 while the declaration is kept, then how many fields it declared.
+	public var hxcDeclFields:Int = -1;
+	// The bodies of this class being typed right now, and whether the release waits for them.
+	public var hxcOpenBodies:Int = 0;
+	public var hxcReleaseAsked:Bool = false;
 	// The class's build while it is still queued (TypeResolve.ClassSlot).
 	public var hxcClassSlot:Dynamic = null;
 	public function new(path:Path, module:ModuleDef, pos:Position, namePos:Position, isPrivate:Bool,

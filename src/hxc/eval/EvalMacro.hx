@@ -2502,22 +2502,6 @@ class EvalMacro {
 
 	static var macroCom:Context = null;
 
-	// HXC_DBG_DROPSYNTAX, a measurement only: what the build holds once nothing keeps the parsed
-	// declarations after typing. Anything that types afterwards and looks one up finds none.
-	public static function dbgDropSyntax(com:Context):Void {
-		var seen:Array<Context> = [];
-		function drop(c:Null<Context>):Void {
-			if (c == null || seen.indexOf(c) >= 0) return;
-			seen.push(c);
-			c.dbgDropDecls();
-			c.classSlots = [];
-			drop(c.coreApiCtx);
-			drop(c.hostCom);
-		}
-		drop(com);
-		drop(macroCom);
-	}
-
 	// The macro-world compilation context, when one exists (a class evaluated at macro
 	// time belongs to it, not to the host Context).
 	public static function macroWorld():Null<Context> return macroCom;

@@ -432,6 +432,8 @@ class Compiler {
 				// The request compiles in this process over the persistent caches; a failing compile aborts
 				// only the request.
 				resetForNextRequest();
+				// The next request types from the declarations this one leaves.
+				hxc.typing.TypeFields.keepSyntax = true;
 				// A request reuses cache-valid modules and only re-types the dirty subgraph;
 				// HXC_SERVER_NOREUSE=1 falls back to full recompilation.
 				// Only ever set here (the in-process wait server), so a one-shot compile is untouched.

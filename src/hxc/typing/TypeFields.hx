@@ -343,10 +343,15 @@ class TypeFields {
 		var n = m.types.length;
 		for (mt in m.types) switch (mt) {
 			case TClassDecl(c):
-				var entry = ctx.declOf(c.path, "TypeFields.declaredFieldShape");
-				if (entry != null) switch (entry.decl) {
-					case EClass(d): n = n * 31 + d.dData.length;
-					case _:
+				// A class that let its declaration go kept the count.
+				if (c.hxcDeclFields >= 0) {
+					n = n * 31 + c.hxcDeclFields;
+				} else {
+					var entry = ctx.declOf(c.path, "TypeFields.declaredFieldShape");
+					if (entry != null) switch (entry.decl) {
+						case EClass(d): n = n * 31 + d.dData.length;
+						case _:
+					}
 				}
 			case _:
 		}
@@ -590,7 +595,85 @@ class TypeFields {
 			if (c.constructor != null && c.constructor.expr == null
 				&& findFieldDecl(ctx, c, c.constructor) != null
 				&& (full || isDisplayField(c.constructor))) forceFieldBody(ctx, c, c.constructor);
+			// Every body of the class has been asked for.
+			syntaxDone(ctx, c);
 		});
+	}
+
+	// HXC_DBG_KEEPSYNTAX: no class lets its declaration go. The wait server sets it for the process: its
+	// next compilation types from the declarations it kept.
+	public static var keepSyntax:Bool = Sys.getEnv("HXC_DBG_KEEPSYNTAX") != null;
+
+	static function mayReleaseSyntax(ctx:Context):Bool {
+		if (keepSyntax || hxc.context.ServerCache.enabled) return false;
+		// A display request types selectively and answers from declarations.
+		if (!ctx.displayFullTyping || hxc.parser.Parser.displayFile != null || savedDisplayFile != null && macroWorldDepth > 0) return false;
+		return (ctx.hostCom != null ? ctx.hostCom : ctx).displaySpec == null;
+	}
+
+	// The class is built and its bodies have been asked for: once none of them is still being typed, its
+	// parsed declaration is let go (Haxe frees a field's syntax when the field is typed).
+	static function syntaxDone(ctx:Context, c:TClass):Void {
+		if (c.hxcDeclFields >= 0 || !mayReleaseSyntax(ctx)) return;
+		if (c.hxcOpenBodies > 0) c.hxcReleaseAsked = true
+		else releaseSyntax(ctx, c);
+	}
+
+	// HXC_DBG_SYNTAXKEPT: each class that keeps its declaration, and why, on stderr.
+	static var traceSyntaxKept:Bool = Sys.getEnv("HXC_DBG_SYNTAXKEPT") != null;
+
+	static function releaseSyntax(ctx:Context, c:TClass):Void {
+		c.hxcReleaseAsked = false;
+		if (c.hxcDeclFields >= 0) return;
+		inline function kept(why:String):Void {
+			if (traceSyntaxKept) hxc.core.HostStdio.err().writeString("[syntax kept] " + (ctx.isMacro ? "macro " : "") + Context.sTypePath(c.path) + ": " + why + "\n");
+		}
+		// A generic class's instances and a @:genericBuild's results are made after it is typed.
+		if (c.kind.match(KGeneric | KGenericBuild(_)) || TypeFunctions.hasMeta(":generic", c.meta) || TypeFunctions.hasMeta(":genericBuild", c.meta))
+			return kept("generic");
+		// Its build has not made its fields, or has them to make again.
+		if (!TypeResolve.isClassBuilt(c) || fieldsAwaited.exists(c) || buildCanceled.exists(c) || buildsRunning.exists(c)
+			|| c.hxcFieldsDeferred || c.hxcAbstractOpsDeferred || hxc.eval.EvalMacro.hasPendingBuild(ctx, c)) return kept("build pending");
+		var key = Context.pathKey(c.path);
+		if (ctx.declErrored.exists(key) || ctx.declAborted) return kept("declaration error");
+		// The constructor of a @:structInit class is made from the declared values (Typer.ensureStructInitCtor).
+		if (c.constructor == null && TypeFunctions.hasMeta(":structInit", c.meta)) return kept("@:structInit without a constructor");
+		var entry = ctx.declPeek(key);
+		if (entry == null) return;
+		var d = switch (entry.decl) { case EClass(dd): dd; case _: return; };
+		var all:Array<TClassField> = [];
+		inline function add(cf:Null<TClassField>):Void {
+			if (cf != null) { all.push(cf); for (o in cf.overloads) all.push(o); }
+		}
+		for (cf in c.orderedFields) add(cf);
+		for (cf in c.orderedStatics) add(cf);
+		add(c.constructor);
+		add(c.initField);
+		var isExternClass = TypeFunctions.hasClassFlag(c, CExtern), isInterface = TypeFunctions.hasClassFlag(c, CInterface);
+		var withBody:Array<TClassField> = [];
+		for (cf in all) {
+			var cff = findFieldDecl(ctx, c, cf);
+			if (cff == null || !hasFieldBody(cff)) continue;
+			withBody.push(cf);
+			if (cf.expr != null || bodyTypedYet(cf)) continue;
+			// What is never typed here (forceFieldBodyInner's bind rule): a macro in the host, a method of an
+			// extern that is not inline, an abstract method, an interface's.
+			if (skipMacroBodyInHost(ctx, cf)) continue;
+			if (cf.name != "__init__") {
+				if (isInterface || TypeFunctions.hasAccess(cff.cffAccess, AAbstract)) continue;
+				if ((isExternClass || TypeFunctions.hasClassFieldFlag(cf, CfExtern)) && !TypeFunctions.hasAccess(cff.cffAccess, AInline)) continue;
+			}
+			return kept("the body of " + cf.name + " is not typed");
+		}
+		for (cf in withBody) cf.hxcSyntaxBody = true;
+		c.hxcDeclFields = d.dData.length;
+		for (cf in all) ctx.fieldDeclForget(cf);
+		ctx.declRelease(key);
+		// An abstract's member declarations are its implementation's.
+		switch (c.kind) {
+			case KAbstractImpl(a): ctx.declRelease(Context.pathKey(a.path));
+			case _:
+		}
 	}
 
 	// A lazy signature the bodies did not force is forced now and unwrapped to its concrete type, so
@@ -623,6 +706,8 @@ class TypeFields {
 				case TClassDecl(c):
 					TypeResolve.forceQueuedBuild(c);
 					addImplicitInterfaceFields(c);
+					// Installed, and typed since.
+					if (c.hxcDeclFields >= 0) continue;
 					var entry = ctx.declOf(c.path, "TypeFields.installModuleFieldsInner");
 					if (entry == null) continue;
 					switch (entry.decl) {
@@ -1024,6 +1109,7 @@ class TypeFields {
 	}
 
 	public static function fieldHasSyntaxBody(ctx:Context, c:TClass, cf:TClassField):Bool {
+		if (c.hxcDeclFields >= 0) return cf.hxcSyntaxBody;
 		var cff = findFieldDecl(ctx, c, cf);
 		return cff != null && hasFieldBody(cff);
 	}
@@ -1172,6 +1258,8 @@ class TypeFields {
 	// types only the rewritten class, so the cost stays proportional to the fields actually added.
 	public static function forceClassFields(ctx:Context, c:TClass):Void {
 		TypeResolve.forceQueuedBuild(c);
+		// A class lets its declaration go once none of its bodies is left to type.
+		if (c.hxcDeclFields >= 0) return;
 		var entry = ctx.declOf(c.path, "TypeFields.forceClassFields");
 		if (entry == null) return;
 		var d = switch (entry.decl) { case EClass(dd): dd; case _: return; };
@@ -1362,6 +1450,9 @@ class TypeFields {
 	// through rebuildFields, which registers new TClassField instances, so keying the memo on the
 	// field object invalidates exactly the entries that could have changed.
 	static function findFieldDecl(ctx:Context, c:TClass, cf:TClassField):Null<ClassField> {
+		// Released with the class's declaration: nothing of the field is left to type, and whether it had
+		// a body is on the field (fieldHasSyntaxBody).
+		if (c.hxcDeclFields >= 0) return null;
 		var hit = ctx.fieldDeclHit(cf);
 		if (hit != null) return hit.d;
 		var d = findFieldDeclUncached(ctx, c, cf);
@@ -1409,6 +1500,8 @@ class TypeFields {
 	static function typeFieldBody(tctx:TyperContext, cf:TClassField, cff:ClassField, isStatic:Bool, sigType:T):Void {
 		bodyDepth++;
 		var com = tctx.com;
+		var owner = tctx.curclass;
+		if (owner != null) owner.hxcOpenBodies++;
 		var savedPass = com.currentPass;
 		com.currentPass = Context.PTypeField;
 		// A field types in a context of its own, whose call-argument stack starts as its class's - empty,
@@ -1417,6 +1510,7 @@ class TypeFields {
 		com.callArgumentStack = [];
 		try typeFieldBodyInner(tctx, cf, cff, isStatic, sigType) catch (e:Dynamic) {
 			bodyDepth--;
+			if (owner != null) owner.hxcOpenBodies--;
 			com.currentPass = savedPass;
 			com.callArgumentStack = savedArgs;
 			throw e;
@@ -1424,6 +1518,8 @@ class TypeFields {
 		com.currentPass = savedPass;
 		com.callArgumentStack = savedArgs;
 		bodyDepth--;
+		// The class's bodies were all asked for while this one was open: the declaration goes with the last.
+		if (owner != null && --owner.hxcOpenBodies == 0 && owner.hxcReleaseAsked) releaseSyntax(com, owner);
 	}
 
 	static inline function bodyTypedYet(cf:TClassField):Bool return cf.hxcBodyTyped || bodyTyped.exists(cf);

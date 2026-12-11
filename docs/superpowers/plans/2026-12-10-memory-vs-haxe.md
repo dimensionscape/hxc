@@ -54,10 +54,11 @@ Three things in it have no counterpart in Haxe:
 
 - **The parsed syntax stays.** Haxe drops a field's parsed body once it is typed. In hxc every parsed
   declaration is reachable after typing, with the arrays, anonymous structures and positions that hang
-  from it: 148 MB of the 362 MB the dump reaches. Releasing it at the end of typing was measured
-  (`HXC_DBG_DROPSYNTAX=1`): live 446 → 324 MB at the end of typing and 553 → 420 MB at the peak on .NET;
-  on native 797 → 646 MB of lines, 1,558 → 1,304 MB of blocks, and the peak working set 1,884 → 1,686 MB.
-  The `.hl` was the same file.
+  from it: 148 MB of the 362 MB the dump reaches. Dropping all of it at the end of typing was measured
+  first, with a switch that is gone again (`HXC_DBG_DROPSYNTAX`): live 446 → 324 MB at the end of typing
+  and 553 → 420 MB at the peak on .NET; on native 797 → 646 MB of lines, 1,558 → 1,304 MB of blocks, and
+  the peak working set 1,884 → 1,686 MB. The `.hl` was the same file. A class now releases its own
+  declaration when it is done: see "Done: the parsed syntax is released" below.
 - **Empty arrays.** 536,000 of the 935,000 arrays are empty: 39 MB on .NET (72 bytes each), about
   20 MB of objects on hxcpp. An OCaml `[]` is free. The owners, largest first: `TClassField`
   (`overloads`, `params`, `meta`: 85,000), a type path's `tparams` and `tpackage` (70,000), `TVar.meta`
@@ -101,13 +102,12 @@ source text cache and metadata.
   resolution and through the HL generator. `HXC_DBG_PAUSE=<probe>` with `HXC_DBG_PAUSE_FILE` stops the
   compiler at a probe so a heap dump can be taken (`dotnet-gcdump collect -p <pid>`).
   `HXC_DBG_HEAPCENSUS_OWNERS` makes the reflective census count arrays by length and owner, and
-  anonymous structures by their field names. `HXC_DBG_DROPSYNTAX` is the measurement above and nothing
-  to build with.
+  anonymous structures by their field names.
 - `tools/dotnet-host/README.md` documents the .NET collector settings that trade time for memory:
   0.90 GB working set and 0.89 GB committed, from 1.16 and 1.64, for 13% more time.
 
-The first two free nothing yet: `declOfType` and `fieldDeclCache` still hold everything. They are the
-part of the plan below that is safe on its own.
+The first two freed nothing on their own: `declOfType` and `fieldDeclCache` still held everything. The
+release below is what makes them count.
 
 ## What was tried and left
 
@@ -120,33 +120,89 @@ part of the plan below that is safe on its own.
   changes nothing. The floor is the lines in use at the peak, about 1.0 GB, plus what is outside the
   blocks.
 
-## Plan: release the parsed syntax
+## Done: the parsed syntax is released
 
-Worth 27% of the live heap on .NET and about 200 MB of the native peak. Not a drop-in, because typing
-does not end where the typing phase does: the filters force field bodies (`Exceptions`,
-`InlineConstructors`, `Filters` at the abstract-cast check), `ImportCheck` loads modules, the .NET
-generator types expressions (`CsLift`), and macros run in `onGenerate` and `onAfterGenerate`. Thirty of
-the forty places that read `declOfType` take a missing entry for "a synthetic type" and go on, so a
-release that is wrong would change behaviour without failing.
+2026-12-11. A class lets its parsed declaration go during typing, once it is built and the last of its
+bodies has typed (`TypeFields.releaseSyntax`). Outputs are byte-identical; what it is worth is in the
+table at the end of this section.
 
-1. **One accessor.** Route every read of `declOfType` and `fieldDeclCache` through one function on
-   `Context` (about forty call sites in `TypeResolve`, `TypeFields`, `EvalMacro`, `ModuleLoader`,
-   `Fields`, `Typer`, `Compiler`).
-2. **Find the late readers.** Under a debug variable the accessor records, by caller, every read after
-   the typing phase's end. Run hxc's own cases, the conformance suite, and the large projects on every
-   target. The list that comes back is what has to keep working.
-3. **Give each late reader what it needs without the declaration.** Most need a fact, not the syntax:
-   which fields have an initializer (`ensureStructInitCtor`), whether a class declares an accessor
-   (`declaresAccessorMethod`), a field's declared shape (`declaredFieldShape`). Record those on the class
-   when it is built. A reader that needs the body (a field whose body is still untyped, a generic class
-   that is instantiated later) keeps its class's declaration.
-4. **Release a class when it is done.** Built, every body typed, not generic, not `@:genericBuild`, no
-   build macro pending: drop its `declOfType` entry and its fields' `fieldDeclCache` entries. Not in
-   server mode, where the next compilation types from the cached declarations, and not for display.
-   Releasing during typing, not after it, is what lowers the .NET peak: at the end of typing the working
-   set is already 0.87 GB.
-5. **Check.** The accessor fails loudly, under the same debug variable, on a read of a released class.
-   Outputs byte-identical on every target; `HXC_DBG_MEM` before and after.
+**The accessors.** `Context.declOfType` and `Context.fieldDeclCache` are private (`decls`,
+`fieldDecls`). Readers go through `declOf` / `declGet`, which take the reader's name; writers through
+`declSet`; the per-field cache through `fieldDeclHit` / `fieldDeclSet`; the release through `declPeek`
+and `declRelease`.
+
+**The late readers.** `HXC_DBG_DECLREADS=<directory>` records every read made after the typing phase
+(the filters' first stage mark): reader, hit or miss, phase, host or macro world and, on the .NET host,
+the call stack. Over hxc's own cases, the conformance suite (2,447 cases, every target), the .NET
+generator's cases, the HashLink cases, Haxe's unit suite for JS and HL and two Heaps programs, the list
+is short:
+
+| Reader | Called from | What it needed |
+| --- | --- | --- |
+| `TypeFields.forceClassFields` | the Exceptions filter (the modules of `haxe.Exception` and the target's wildcard types), `EvalMain.addTypes` (`Array`, for `--interp`), the interpreter's class initialisation in an `onGenerate` or `onAfterGenerate` macro | to type the bodies that are not typed yet: none, for a class that released |
+| `TypeFields.findFieldDecl`, from `forceFieldBody` | `InlineConstructors`, on the constructor of a generic instance | nothing: such a class never had a declaration (a miss before and after) |
+
+The filters' abstract-cast check, `ImportCheck`, the .NET generator (`CsLift`) and the `onGenerate`
+macros of these suites type from typed expressions and ask for no declaration.
+
+**What a released class keeps instead of the declaration.**
+
+- `TClass.hxcDeclFields`: how many fields the declaration had (-1 while it is kept), which is all
+  `declaredFieldShape` reads, and the mark every reader below tests first.
+- `TClassField.hxcSyntaxBody`: the field's declaration had a body or a value, for
+  `fieldHasSyntaxBody` (an abstract's body-less `@:op` function is told apart by it).
+- `findFieldDecl`, `forceClassFields` and `installModuleFieldsInner` answer for a released class
+  without a read: there is no body left to type and nothing left to install.
+
+**When a class releases.** Its bodies are queued by `finalizeClass`; the last entry of that queue
+(`pushRemainingBodies`) asks for the release. `TClass.hxcOpenBodies` counts the class's bodies being
+typed at that moment (a flush from inside a body runs the queue), and the release waits for the last
+of them to close. It then goes ahead only if
+
+- the class is built, with no build macro pending, no fields deferred to one and no canceled build,
+- it is not generic (`KGeneric`, `@:generic`) and has no `@:genericBuild`,
+- its declaration did not fail to resolve,
+- it is not a `@:structInit` class still without its constructor (the constructor is made from the
+  declared default values),
+- every field whose declaration has a body is typed, or is one that is never typed here: a macro in
+  the host, a method of an extern that is not inline, an abstract method, an interface's.
+
+An abstract's declaration goes with its implementation class's. Enum and typedef declarations, and
+the classes the list above excludes, are kept: on the two programs measured that is 7 and 8 classes,
+all generic. `HXC_DBG_SYNTAXKEPT=1` prints each class that asked and was kept, and why.
+
+**Where nothing is released.** In the wait server (`TypeFields.keepSyntax`, set when the server takes
+its first request, and `ServerCache.enabled`): its next compilation types from the declarations it
+kept. For a display request. With `HXC_DBG_KEEPSYNTAX=1`.
+
+**The check.** With `HXC_DBG_DECLREADS` set, a read or a write of a released declaration prints the
+type, the reader and the stack and ends the compile with exit code 97. Without it such a reader finds
+no declaration, as for a synthetic type, so a new reader of declarations has to be run under the
+variable once. Every suite above ran under it with no such read.
+
+**Numbers.** One build each, compile only, to HashLink; live heap from `HXC_DBG_MEM=1` (.NET: live
+bytes; native: Immix lines in use), peaks from two runs without the probes, pinned to the big cores.
+
+| | Heaps only, before | after | HaxeUI on Heaps, `--debug`, before | after |
+| --- | --- | --- | --- | --- |
+| .NET live at `filters:start` | 280 MB | 207 MB | 437 MB | 321 MB |
+| .NET live at `destruction:done` | 305 MB | 224 MB | 471 MB | 344 MB |
+| .NET live at `hl:types` | 347 MB | 266 MB | 531 MB | 404 MB |
+| .NET peak working set | 732–748 MB | 650–654 MB | 1,138–1,165 MB | 966–976 MB |
+| .NET peak committed | 733–756 MB | 657–704 MB | 1,279–1,296 MB | 1,092–1,122 MB |
+| Native lines at `filters:start` | 500 MB | 415 MB | 779 MB | 636 MB |
+| Native lines at `hl:types` | 654 MB | 558 MB | 989 MB | 835 MB |
+| Native peak working set | 1,233–1,245 MB | 1,087–1,090 MB | 1,895–1,905 MB | 1,716–1,718 MB |
+| Time, .NET / native | 5.6–5.7 / 5.8–7.5 s | 5.3–5.5 / 5.2–5.3 s | 8.3–8.9 / 8.9–9.0 s | 7.3–8.0 / 9.1–9.9 s |
+
+The `.hl` of each program is the same file from both hosts before and after, and the HaxeUI one is
+Haxe 4.3.7's. Haxe's unit suite compiles to the same `unit.js` and `unit.hl` before and after, the
+build time it embeds apart. The program the first sections measured was not built again.
+
+**Left.** The typed expression's own references to syntax (`@:ast` on a switch, as in Haxe), the source
+text cache and metadata stay, as the cut experiment above predicted. A released class cannot be typed
+again, which is why the server keeps everything; releasing there would need the cached module's
+declarations to be parsed again on reuse.
 
 ## Plan: smaller data
 

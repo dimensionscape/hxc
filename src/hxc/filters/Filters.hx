@@ -1107,9 +1107,6 @@ class Filters {
 			}
 		}
 		hxc.core.PerfCount.walk(com);
-		if (Sys.getEnv("HXC_DBG_DROPSYNTAX") != null) {
-			hxc.eval.EvalMacro.dbgDropSyntax(com);
-		}
 		stageMark("filters:start"); memProbe("filters:start");
 		// Inline from the original body on the next compilation, not the analyzer-transformed one.
 		if (reuse) for (t in newTypes) switch (t) {
