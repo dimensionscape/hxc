@@ -1,0 +1,8 @@
+{
+	"name": "next-sections",
+	"oracle": "haxe",
+	"kind": "compile-diff",
+	"cost": "quick",
+	"module": "P",
+	"args": ["-cp", ".", "$module", "--interp", "--next", "-cp", ".", "$module", "-D", "second", "--interp"]
+}

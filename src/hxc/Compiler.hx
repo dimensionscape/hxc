@@ -481,7 +481,7 @@ class Compiler {
 				continue;
 			}
 			try {
-				var proc = new Process(Sys.programPath(), lines);
+				var proc = startSelf(lines);
 				var pout = proc.stdout.readAll().toString();
 				var perr = proc.stderr.readAll().toString();
 				var code = proc.exitCode();
@@ -551,7 +551,7 @@ class Compiler {
 		var each = {v: ([] : Array<String>)};
 		var section = processParams(args, each);
 		while (section.rest.length > 0 && !hasDisplay) {
-			var proc = new Process(Sys.programPath(), section.params);
+			var proc = startSelf(section.params);
 			var stdout = proc.stdout.readAll();
 			var stderr = proc.stderr.readAll();
 			var code = proc.exitCode();
@@ -562,6 +562,9 @@ class Compiler {
 				exitRequest(code);
 				return;
 			}
+			// The next section goes on from where this one's --cwd left the directory, as in Haxe, where it
+			// is the process's own and a --next does not reset it; the child changed only its own.
+			hxc.core.Cwd.set(section.endDir);
 			section = processParams(section.rest, each);
 		}
 		args = section.params;
@@ -4502,19 +4505,38 @@ class Compiler {
 		throw "Java lib " + name + " not found";
 	}
 
+	/**
+	 * This compiler started again over `args`: a section before the last (--next), or a compile the
+	 * server hands off. Its own executable, which on .NET is not Sys.programPath: that names the
+	 * assembly (hxc.dll), which cannot be started. The running process's file is the launcher (hxc.exe),
+	 * or `dotnet`, which takes the assembly as its first argument.
+	 */
+	static function startSelf(args:Array<String>):Process {
+		#if cs
+		var exe:String = cs.system.diagnostics.Process.GetCurrentProcess().MainModule.FileName;
+		if (haxe.io.Path.withoutExtension(haxe.io.Path.withoutDirectory(exe)).toLowerCase() == "dotnet")
+			return new Process(exe, [Sys.programPath()].concat(args));
+		return new Process(exe, args);
+		#else
+		return new Process(Sys.programPath(), args);
+		#end
+	}
+
 	// Expand one section of the command line before any argument is parsed. An hxml file's lines and a
 	// library's haxelib lines are spliced in place of the argument that named them, --cwd takes effect at
 	// once (a later hxml is read from the new directory), and --run ends the command line: what follows it
 	// is the program's own argv.
-	static function processParams(pl:Array<String>, each:{v:Array<String>}):{params:Array<String>, rest:Array<String>, sysArgs:Null<Array<String>>} {
+	static function processParams(pl:Array<String>, each:{v:Array<String>}):{params:Array<String>, rest:Array<String>, sysArgs:Null<Array<String>>, endDir:String} {
 		var curdir = Sys.getCwd();
 		var addedLibs = new Map<String, Bool>();
 		var acc:Array<String> = [];
 		// --cwd takes effect immediately, so the directory is reset once the section's parameters are
 		// known.
+		// `endDir` is where the section's --cwd arguments left it, where a later section starts.
 		function create(rest:Array<String>, sysArgs:Null<Array<String>>) {
+			var endDir = Sys.getCwd();
 			hxc.core.Cwd.set(curdir);
-			return {params: each.v.concat(acc), rest: rest, sysArgs: sysArgs};
+			return {params: each.v.concat(acc), rest: rest, sysArgs: sysArgs, endDir: endDir};
 		}
 		inline function isLib(a:String):Bool return a == "-L" || a == "--library" || a == "-lib";
 		var l = pl;
