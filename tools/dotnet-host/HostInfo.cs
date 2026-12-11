@@ -66,14 +66,16 @@ namespace hxchost {
 			return name;
 		}
 
-		// The C library's time calls, so that a macro's Date agrees with the native host's: the same range
-		// (Windows' mktime refuses years before 1969 and after 3001, and any result before the epoch), the
-		// same carrying of out-of-range fields, and the same local time zone. A struct tm is nine ints
-		// (sec, min, hour, mday, mon, year, wday, yday, isdst), followed elsewhere by tm_gmtoff and tm_zone,
-		// so each call gets 64 bytes.
-		[DllImport("ucrtbase", EntryPoint = "_mktime64")] static extern long WinMktime(int* tm);
-		[DllImport("ucrtbase", EntryPoint = "_localtime64_s")] static extern int WinLocaltime(int* tm, long* time);
-		[DllImport("ucrtbase", EntryPoint = "_gmtime64_s")] static extern int WinGmtime(int* tm, long* time);
+		// The C library's time calls, so that a macro's Date agrees with Haxe's and the native host's: the same
+		// range, the same carrying of out-of-range fields, and the same local time zone. On Windows the library
+		// is msvcrt.dll, the one Haxe is linked with: its mktime refuses years before 1969 and after 3001, any
+		// result before the epoch and any after the year 3000 in Pacific time, where the Universal C runtime
+		// (ucrtbase) goes on for 18 more days and takes a year 3002 whose other fields carry it back. A struct
+		// tm is nine ints (sec, min, hour, mday, mon, year, wday, yday, isdst), followed elsewhere by tm_gmtoff
+		// and tm_zone, so each call gets 64 bytes.
+		[DllImport("msvcrt", EntryPoint = "_mktime64")] static extern long WinMktime(int* tm);
+		[DllImport("msvcrt", EntryPoint = "_localtime64_s")] static extern int WinLocaltime(int* tm, long* time);
+		[DllImport("msvcrt", EntryPoint = "_gmtime64_s")] static extern int WinGmtime(int* tm, long* time);
 		[DllImport("libc", EntryPoint = "mktime")] static extern long PosixMktime(int* tm);
 		[DllImport("libc", EntryPoint = "localtime_r")] static extern IntPtr PosixLocaltime(long* time, int* tm);
 		[DllImport("libc", EntryPoint = "gmtime_r")] static extern IntPtr PosixGmtime(long* time, int* tm);
