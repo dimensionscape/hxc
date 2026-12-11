@@ -756,7 +756,7 @@ class TypeFields {
 			// many arguments".
 			function makeImplicit(f:TClassField):Void {
 				var cf = TypeFunctions.copyField(f);
-				cf.overloads = [];
+				cf.overloads = TClassField.noOverloads;
 				cf.type = TypeFunctions.applyParams(intf.params, params, f.type);
 				// vs - which stand-in this is
 				if (isAbstractClass) {
@@ -768,7 +768,7 @@ class TypeFields {
 				}
 				var existing = c.fields.get(cf.name);
 				if (existing != null) {
-					existing.overloads = [cf].concat(existing.overloads);
+					existing.overloads = existing.overloads.after([cf]);
 				} else {
 					c.fields.set(cf.name, cf);
 					// These stand-ins are CfExtern so they are not emitted as methods, but they DO appear
@@ -1955,7 +1955,7 @@ class TypeFields {
 		var isExtern = TypeFunctions.hasClassFlag(c, CExtern);
 		function checkField(f:TClassField):Void {
 			if (!TypeFunctions.hasClassFieldFlag(f, CfOverload)) return;
-			var all = [f].concat(f.overloads);
+			var all = f.overloads.after([f]);
 			for (f in all) if (!checkOverload(ctx, f, all, isExtern)) break;
 		}
 		for (f in c.orderedFields) checkField(f);
@@ -1974,7 +1974,7 @@ class TypeFields {
 				missing.unshift({cf: cf1, t: t1});
 				return;
 			}
-			for (o in [cf2].concat(cf2.overloads)) if (Overloads.sameOverloadArgs(t1, o.type, cf1, o)) return;
+			for (o in cf2.overloads.after([cf2])) if (Overloads.sameOverloadArgs(t1, o.type, cf1, o)) return;
 			missing.unshift({cf: cf1, t: t1});
 		}
 		// Every field of the superclass under its params: its fields and its ancestors', the nearest

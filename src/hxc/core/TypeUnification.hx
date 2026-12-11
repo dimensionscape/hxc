@@ -1527,7 +1527,7 @@ class TypeUnification {
 
 				for (f2o in f2.overloads) {
 					var matched = false;
-					var cands = [f1].concat(f1.overloads);
+					var cands = f1.overloads.after([f1]);
 					for (f1o in cands) if (typeIseq(uctx, f1o.type, f2o.type)) { matched = true; break; }
 					if (!matched) error([Missing_overload(f1, f2o.type)]);
 				}

@@ -187,9 +187,9 @@ class Typeload {
 	public static function typeTypeParams(ctx:Context, declPath:Path, tps:Array<TypeParam>, ?baseParams:TypeParams, host:TypeParamHost = TPHType, ?declModule:ModuleDef, ?scopeParams:TypeParams):TypeParams {
 		// Returns the sibling params so a
 		// first, then hand each param a thunk closing over it.
-		var params:TypeParams = [];
-		if (baseParams == null) baseParams = [];
-		var getParams = function():TypeParams return params.concat(baseParams);
+		var params:Array<TypedTypeParam> = [];
+		if (baseParams == null) baseParams = TypedTypeParam.none;
+		var getParams = function():TypeParams return baseParams.after(params);
 		var names:Array<String> = [];
 		for (tp in tps) {
 			// A repeated type-parameter name is reported and typing continues.
@@ -198,7 +198,7 @@ class Typeload {
 			names.push(tp.tpName.name);
 			params.push(typeTypeParam(ctx, declPath, getParams, tp, host, declModule, scopeParams != null ? scopeParams : baseParams));
 		}
-		return params;
+		return params.length == 0 ? TypedTypeParam.none : params;
 	}
 
 	public static function loadTypeHint(ctx:Context, typeParams:TypeParams, t:Null<TypeHint>, opt:Bool = false):T {
@@ -1616,7 +1616,7 @@ class Typeload {
 		// touching the originals; the clone maps into the substitution so occurrences in the signature and
 		// body follow.
 		var gsubst2 = gsubst;
-		var newParams:TypeParams = [];
+		var newParams:Array<TypedTypeParam> = [];
 		if (f.params.length > 0) {
 			gsubst2 = gsubst.copy();
 			for (tp in f.params) {

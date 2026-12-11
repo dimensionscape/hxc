@@ -1712,7 +1712,7 @@ class Typer {
 				case _: ctx.com.addDiagnostic("Unnamed lvalue functions are not supported", p);
 			}
 			var savedTypeParams = ctx.typeParams;
-			var localParams:TypeParams = [];
+			var localParams:Array<TypedTypeParam> = [];
 			if (f.fParams.length > 0) {
 				// An unnamed local function has no name to specialise under, and a local function used as a
 				// value cannot carry parameters at all. The first is recorded, the second raises, so `var f
@@ -3028,7 +3028,7 @@ class Typer {
 	// path already listed (`paths`). Any other type comes from the cache's files, which only a server
 	// has.
 	static function addTypeEntries(com:hxc.context.Context, out:Array<JsonToplevelEntry>, paths:haxe.ds.StringMap<Bool>,
-			typeParams:Array<TypedTypeParam>, curmod:Null<ModuleDef>):Void {
+			typeParams:TypeParams, curmod:Null<ModuleDef>):Void {
 		for (tp in typeParams) switch (TypeFunctions.follow(tp.type)) {
 			case TInst(pc, _): out.push(JTTypeParam(pc, tp.type));
 			case _:
@@ -3054,7 +3054,7 @@ class Typer {
 	}
 
 	// The collection for a type position lists none of the expression items, only the type half.
-	public static function collectTypesJson(com:hxc.context.Context, typeParams:Array<TypedTypeParam>):Array<JsonToplevelEntry> {
+	public static function collectTypesJson(com:hxc.context.Context, typeParams:TypeParams):Array<JsonToplevelEntry> {
 		var out:Array<JsonToplevelEntry> = [];
 		addTypeEntries(com, out, new haxe.ds.StringMap(), typeParams, com.currentModule);
 		return out;

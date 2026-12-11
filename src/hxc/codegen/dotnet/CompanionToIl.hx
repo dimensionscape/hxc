@@ -296,7 +296,7 @@ class CompanionToIl {
 		if (isInterface(c)) {
 			// The interface's methods that mention no type parameter, which its own plan left out.
 			var renamed = TclassToIl.renamedTypeParams(c);
-			for (cf in c.orderedFields) for (f in [cf].concat(cf.overloads)) if (isMember(g, c, f)) {
+			for (cf in c.orderedFields) for (f in cf.overloads.after([cf])) if (isMember(g, c, f)) {
 				var sig = g.types.withParams(c.params, f.params, () -> TclassToIl.functionSig(g, f.type));
 				methods.push(abstractMethod(MField(f), DotnetNames.fieldName(c, f.name), sig.ret, sig.args, sig.names, renamed.get(f), f.pos));
 			}

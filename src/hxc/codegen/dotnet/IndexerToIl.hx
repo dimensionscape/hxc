@@ -55,7 +55,7 @@ class IndexerToIl {
 			groups.push(x);
 			return x;
 		}
-		if (get != null) for (f in [get].concat(get.overloads)) {
+		if (get != null) for (f in get.overloads.after([get])) {
 			var m = planOf(f);
 			// gencs warns about a __get without exactly one argument and leaves it out.
 			if (m == null || m.args.length != 1) continue;
@@ -63,7 +63,7 @@ class IndexerToIl {
 			x.value = m.ret;
 			x.get = f;
 		}
-		if (set != null) for (f in [set].concat(set.overloads)) {
+		if (set != null) for (f in set.overloads.after([set])) {
 			var m = planOf(f);
 			if (m == null || m.args.length != 2) continue;
 			var x = group(m.args[0]);
@@ -121,7 +121,7 @@ class IndexerToIl {
 			for (name in ["__get", "__set"]) {
 				var f = i.fields.get(name);
 				if (f == null) continue;
-				for (o in [f].concat(f.overloads)) {
+				for (o in f.overloads.after([f])) {
 					if (CompanionToIl.isMember(g, i, o)) continue;
 					var sig = try TclassToIl.functionSig(g, TypeFunctions.applyParams(i.params, params, o.type)) catch (_:Unsupported) null;
 					if (sig == null) continue;

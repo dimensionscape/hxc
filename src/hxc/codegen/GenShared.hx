@@ -438,7 +438,7 @@ class Preprocessor {
 					var cf = getConstructor(c);
 					if (c.superClass == null) throw "die";
 					var csup = c.superClass.c;
-					for (cf2 in [cf].concat(cf.overloads)) addImplicitCtor(c, csup, cf2);
+					for (cf2 in cf.overloads.after([cf])) addImplicitCtor(c, csup, cf2);
 				} catch (_:NotFound) {}
 			case ctor:
 				function field(cf:TClassField) {
@@ -477,7 +477,7 @@ class Preprocessor {
 							}
 					}
 				}
-				for (cf in [ctor].concat(ctor.overloads)) field(cf);
+				for (cf in ctor.overloads.after([ctor])) field(cf);
 		}
 	}
 }

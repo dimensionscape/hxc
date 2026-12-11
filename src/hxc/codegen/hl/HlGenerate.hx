@@ -587,6 +587,15 @@ class HlGenerate {
 			hxc.filters.Filters.memProbe("hl:start");
 			addTypes(ctx, com.types);
 			hxc.filters.Filters.memProbe("hl:types");
+			// HXC_DBG_HEAPCENSUS_HL=<max objects>: what is reachable from the generator's context, by class, once
+			// every function is generated. The typed program is reachable from it too; the Hl* rows are its own.
+			{
+				var hc = Sys.getEnv("HXC_DBG_HEAPCENSUS_HL");
+				if (hc != null) {
+					var lim = Std.parseInt(hc);
+					hxc.debug.HeapCensus.run(ctx, "hl", lim == null || lim <= 1 ? 60000000 : lim);
+				}
+			}
 			code = buildCode(ctx, com.types, com.main);
 			hxc.filters.Filters.memProbe("hl:code");
 		} catch (e:Dynamic) {

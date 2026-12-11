@@ -905,7 +905,7 @@ class Fields {
 			case _:
 		}
 		// Every overload of the extension field is a candidate.
-		for (cf in [cf0].concat(cf0.overloads)) {
+		for (cf in cf0.overloads.after([cf0])) {
 			// An extension candidate is skipped when @:noUsing, when it is an abstract member impl, or
 			// when it is not accessible from the current class.
 			if (TypeFunctions.hasMeta(":noUsing", cf.meta) || TypeFunctions.hasClassFieldFlag(cf, CfImpl)) continue;
@@ -950,7 +950,7 @@ class Fields {
 				// before anything is read; every other candidate's signature is read first - with
 				// returnPartialType set - whether it then accepts the receiver or not.
 				if (has != null && has(cf.name)) continue;
-				for (o in [cf].concat(cf.overloads)) switch (o.type) {
+				for (o in cf.overloads.after([cf])) switch (o.type) {
 					case TLazy(r):
 						TypeFields.returnPartialType = true;
 						try TypeFunctions.lazyType(r) catch (e:Dynamic) { TypeFields.returnPartialType = false; throw e; }
@@ -966,7 +966,7 @@ class Fields {
 				// nowhere at all. Every one that accepts is ADDED under the same name, so the last of them
 				// is the item.
 				var last:Null<{o:TClassField, t:T}> = null;
-				for (o in [cf].concat(cf.overloads)) {
+				for (o in cf.overloads.after([cf])) {
 					// A lazy signature is read with returnPartialType set.
 					var t = switch (o.type) {
 						case TLazy(r):

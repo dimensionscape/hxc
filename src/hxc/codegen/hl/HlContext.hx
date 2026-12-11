@@ -96,6 +96,8 @@ class HlContext {
 	public var cfunctions:Array<HlFunction> = [];
 	// Indices into cfunctions of the functions still to go through the optimiser (HlFunctions.optimizePending).
 	public var pendingOpt:Array<Int> = [];
+	// How many instructions those functions have between them.
+	public var pendingOps:Int = 0;
 	// Whether the optimiser runs after generation, over worker threads, instead of function by function.
 	public var deferOpt:Bool = false;
 	public var cconstants:HlLookup<{global:Int, fields:Array<Int>}> = new HlLookup();

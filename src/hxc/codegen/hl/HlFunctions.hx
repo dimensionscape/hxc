@@ -340,6 +340,7 @@ class HlFunctions {
 		var f = if (ctx.optimize && (genContent == null || name.cls != "" || name.name != "") && ctx.deferOpt && ctx.dumpOut == null) {
 			// The optimiser reads and writes nothing but the function it is given, so it can run later.
 			ctx.pendingOpt.push(ctx.cfunctions.length);
+			ctx.pendingOps += hlf.code.length;
 			hlf;
 		} else if (ctx.optimize && (genContent == null || name.cls != "" || name.name != "")) {
 			var t = hxc.core.Timer.timer(["generate", "hl", "opt"]);
@@ -351,8 +352,13 @@ class HlFunctions {
 			f;
 		} else hlf;
 		ctx.cfunctions.push(f);
+		// In batches and not all at the end: unoptimised code is several times the size of what the optimiser
+		// leaves, and every function's would be alive at once.
+		if (ctx.pendingOps >= PENDING_OPS) optimizePending(ctx);
 		return capt;
 	}
+
+	static inline var PENDING_OPS = 100000;
 
 	// Optimises the functions makeFun left for later, over worker threads. Each result takes its function's
 	// place, so the table is what optimising one by one gives. A failure is raised here, the earliest
@@ -361,6 +367,7 @@ class HlFunctions {
 		var pending = ctx.pendingOpt;
 		if (pending.length == 0) return;
 		ctx.pendingOpt = [];
+		ctx.pendingOps = 0;
 		var t = hxc.core.Timer.timer(["generate", "hl", "opt"]);
 		var funs = ctx.cfunctions;
 		var errors:Array<Dynamic> = [for (_ in pending) null];

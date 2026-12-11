@@ -101,7 +101,7 @@ class ClosuresToClass {
 
 	function methods(list:Array<TClassField>):Void {
 		for (cf in list) if (cf.kind.match(Method(MethNormal | MethInline)) && !TypeFunctions.hasClassFieldFlag(cf, CfExtern))
-			for (f in [cf].concat(cf.overloads)) method(f, f.name);
+			for (f in cf.overloads.after([cf])) method(f, f.name);
 	}
 
 	// The constructor's code under `name`: the instance initializers (in TclassToIl.fieldInits's order),

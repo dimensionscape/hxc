@@ -1357,7 +1357,7 @@ class Calls {
 			case FHInstance(c, _) if (fa.field.name != "new" && TypeFunctions.hasClassFieldFlag(fa.field, CfOverload)):
 				[for (o in Overloads.getOverloads(ctx.com, c, fa.field.name)) o.cf];
 			case _:
-				[fa.field].concat(fa.field.overloads);
+				fa.field.overloads.after([fa.field]);
 		};
 		// tmap. Only an ABSTRACT receiver maps the typed arguments, and it maps them to the APPLIED
 		// UNDERLYING type rather than to their own; `_new` is excluded (the constructor's first parameter

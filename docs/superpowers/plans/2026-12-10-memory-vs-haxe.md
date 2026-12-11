@@ -171,7 +171,7 @@ An abstract's declaration goes with its implementation class's. Enum and typedef
 the classes the list above excludes, are kept: on the two programs measured that is 7 and 8 classes,
 all generic. `HXC_DBG_SYNTAXKEPT=1` prints each class that asked and was kept, and why.
 
-**Where nothing is released.** In the wait server (`TypeFields.keepSyntax`, set when the server takes
+**Where nothing is released.** In the wait server (`ServerCache.cacheMode`, set when the server takes
 its first request, and `ServerCache.enabled`): its next compilation types from the declarations it
 kept. For a display request. With `HXC_DBG_KEEPSYNTAX=1`.
 
@@ -204,26 +204,90 @@ text cache and metadata stay, as the cut experiment above predicted. A released 
 again, which is why the server keeps everything; releasing there would need the cached module's
 declarations to be parsed again on reuse.
 
-## Plan: smaller data
+## Done: smaller data
 
-In the order of what they are worth on this build. Each is mechanical and wide rather than hard.
+The five items of the plan this section replaces, and one it did not have, in the order of what they
+turned out to be worth. Numbers are for the HaxeUI program of the section above.
 
-- **Anonymous structures to classes** for the records there are most of: `PlacedName` (57 uses of the
-  type, 134 of `cffName` alone), `TypePath`, `FunctionArg`, `Func`, `EVar`, `TypeHint`, `PlacedAccess`,
-  `MetadataEntry`, `TFunc`'s arguments, `HlField`. A `@:structInit` class keeps the literals compiling.
-  Up to 65 MB on .NET at the end of typing (15%), less once the parsed syntax is released; on hxcpp each
-  goes from 24 + 40 per field to 16 + 8 per field.
-- **Empty arrays.** 39 MB on .NET (9%). A shared empty array is only safe where nothing pushes onto it,
-  and metadata arrays are pushed onto (`c.meta.unshift`, `a.meta.push`), so the fields have to become
-  nullable or be set through a function, owner by owner: `TClassField.overloads` and `params` first,
-  then `TVar.meta`, then the parser's `tparams`, `tpackage`, `cffMeta`.
-- **The .NET runtime's anonymous object.** Two of its four arrays are for float fields and are empty for
-  almost every object. Zero-length arrays cannot be written to, so one shared pair would be safe: 48
-  bytes an object, 17 MB here. It changes what the .NET target emits for every program, so it is a
-  generator change with its own tests.
-- **`:realPath` on every local.** As Haxe does, but five objects a variable (about 40 MB here on either
-  host, added in the filters). Only the C++ generator, a macro reading a typed expression and the dumps
-  read it; it could be made when asked for.
-- **The HL generator on native.** It adds 180 MB of lines for a 4.3 MB file, three times what it adds on
-  .NET. An instruction is an enum value of 32 bytes plus 16 an argument on hxcpp. Not looked into
-  further; the reflective census started from the generator's context would say.
+**The server's snapshot (not in the plan).** `Filters.saveClassState` copied every class for the
+compilation server to restore: a record a local, a record and two array copies a field. It ran on
+every compile, and only the wait server, the retyper and one display request ever restore. A single
+compile now only marks the fields as processed. This and the next item: 404 to 363 MB at the peak on
+.NET.
+
+**`:realPath` on every local.** Still made for every local, as Haxe makes it, but one entry a name
+and no longer one a variable (`RenameVarsRun.realPathEntry`); nothing writes into a metadata entry.
+
+**Anonymous structures to classes.** `@:structInit` classes now: the typed tree's `TFuncArg`,
+`TSwitchCase`, `TCatch`, `TObjectField` and its key, `MetadataEntry`; the HL generator's `HlField`,
+`HlFieldProto`, `HlFunction`, its path, its register names and a proto's index entry; the parser's
+`PlacedName`, `TypePath`, `PlacedTypePath`, `TypeHint`, `TypeParam`, `FunctionArg`, `Func`,
+`PlacedAccess`, `EVar`, `ObjectField`, `SwitchCase`, `Catch`. Anonymous objects at the peak on .NET:
+205,000 (40 MB) to under 74,000 (15 MB); what is left is mostly the syntax the release keeps. A
+literal typed by nothing but itself needed its type written (an array of literals in front of
+`concat`, a local array of literals); Haxe's own type check of the source finds every one in ten
+seconds: `haxe -cp src -main hxc.Compiler --cpp out --no-output -D no_map_cache`.
+
+**An object field's name origin.** `Ast.objectFieldNameOrigin` gave the parsed field itself as the
+identity of its name, so a typed key and an anonymous type's field held the field's parsed value. It
+is a marker made on first use, as a class field's already was.
+
+**The HL generator's deferred optimiser.** With more than one thread the optimiser ran once, after
+every function was generated, so every function's unoptimised code was alive at once. It now runs
+whenever 100,000 instructions are pending (`HlFunctions.PENDING_OPS`), still over the worker threads:
+39 MB at the peak on native, 7 MB on .NET. What the generator still adds on native (about 150 MB
+of lines for a 2.8 MB file, against 40 MB on .NET) is hxcpp's object model and not the generator's
+data: an enum value there is a 32-byte header and 16 bytes an argument, and `HXC_DBG_HEAPCENSUS_HL`
+(a census from the generator's context at `hl:types`) shows nothing of the generator's own above
+3 MB.
+
+**Empty arrays, in part.** `hxc.core.Fixed<T>` is an array nothing writes to: an abstract over
+`Array`, so it costs nothing at run time, and a push onto it, or passing it where an `Array` is
+expected, does not compile. `TypeParams` and `TClassField.overloads` are of that type, and their empty
+ones are one array each (`TypedTypeParam.none`, `TClassField.noOverloads`). About 5 MB on .NET.
+
+**Left, with what each is worth.** Counts of empty arrays by holder, from the native census
+(`HXC_DBG_HEAPCENSUS_OWNERS`), at `hl:types`; an empty array is 72 bytes on .NET and about 40 on hxcpp.
+
+- Metadata lists: `TClassField.meta` 29,000, `TVar.meta` 27,000 (and 37,000 holding only their
+  `:realPath`, which could then share one array a name), `TDef.meta` 12,000, `MetadataEntry.params`
+  12,000. `Metadata` as `Fixed<MetadataEntry>` flags about 110 sites in the first round of the type
+  check, mostly `[entry].concat(x.meta)`, which becomes `x.meta.after([entry])`. Sharing the empty ones
+  at `mkField`, `allocVar`, `mkTypedef` and `mkClass` without the type (unsafe, measured only) gave 8 to
+  9 MB on .NET together with the two done above.
+- Type arguments: `FInstance` 43,000, `TType` 23,000, `TAbstract` 18,000, `TInst` 14,000. `TParams` as
+  `Fixed<T>` flags 275 sites in the first round and many more behind them; not worth it.
+- The .NET runtime's `Array` could start with one shared zero-length backing array an element type:
+  32 of the 72 bytes for every empty array of every .NET program (about 15 MB here). The Mono
+  reference assemblies the host is typed against have no `Array.Empty<T>`, and a Haxe class cannot
+  hold a static of its type parameter, so this is a change to the .NET generator with its own tests.
+- The .NET runtime's anonymous object (two float arrays, empty for almost every object): 48 bytes an
+  object, now 3.5 MB here, since few anonymous objects are left.
+- hxcpp's enum value carries its constructor's name (16 bytes) beside its index: about 2.2 million
+  enum values here, 35 MB of lines. A change to hxcpp.
+
+**Numbers.** As in the section above; "before" is its "after".
+
+| | Heaps only, before | after | HaxeUI on Heaps, `--debug`, before | after |
+| --- | --- | --- | --- | --- |
+| .NET live at `filters:start` | 207 MB | 192 MB | 321 MB | 296 MB |
+| .NET live at `destruction:done` | 224 MB | 178 MB | 344 MB | 281 MB |
+| .NET live at `hl:types` | 266 MB | 206 MB | 404 MB | 322 MB |
+| .NET peak working set | 685–720 MB | 618–625 MB | 810–871 MB | 821–828 MB |
+| .NET peak committed | 744–759 MB | 634–638 MB | 973–1,007 MB | 814–817 MB |
+| Native lines at `filters:start` | 415 MB | 400 MB | 635 MB | 621 MB |
+| Native lines at `hl:types` | 558 MB | 495 MB | 835 MB | 741 MB |
+| Native peak working set | 1,090–1,091 MB | 1,035 MB | 1,720–1,752 MB | 1,465–1,468 MB |
+| Time, .NET / native | 4.6 / 4.7 s | 4.2–4.4 / 4.5 s | 8.1–8.5 / 8.5–8.8 s | 8.1–8.7 / 8.5–8.6 s |
+| Haxe 4.3.7, peak working set and time | 314 MB, 3.1–3.2 s | | 444–450 MB, 5.6–5.7 s | |
+
+The `.hl` of each program is the same file from both hosts before and after, and the HaxeUI one is
+Haxe 4.3.7's. Own cases, the conformance suite, `tests/dotnet`, `tests/hl` and Haxe's unit suite ran
+on the result under `HXC_DBG_DECLREADS`, and the .NET host builds itself to the same `hxc.dll` twice
+(`update-bin.sh --bootstrap`).
+
+**Found on the way.** A type error in a method body can go unreported: with an untyped
+`[{name: ":noDoc", params: [], pos: p}].concat(...)` left in `Typeload.specializeGenericClass` after
+`MetadataEntry` became a class, hxc printed nothing, left the method without a body and the .NET
+generator stopped at "internal error: no method hxc.typing.Typeload.specializeGenericClass". Haxe
+reports the line. Not looked into.

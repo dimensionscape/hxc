@@ -1419,7 +1419,7 @@ class ModuleLoader {
 					if (!TypeFunctions.hasClassFieldFlag(mainf, CfOverload))
 						ctx.addDiagnostic("Overloaded methods must have 'overload' accessor", mainf.pos);
 				}
-				mainf.overloads = [cf].concat(cf.overloads).concat(mainf.overloads);
+				mainf.overloads = mainf.overloads.after(cf.overloads.after([cf]));
 				continue;
 			}
 			// Report at most one invalid-modifier or unexpected-expression error per field. For interface
@@ -1599,7 +1599,7 @@ class ModuleLoader {
 					ctorRegistered = true;
 				} else if (ctx != null && ctx.platformConfig.supportsOverload) {
 					if (TypeFunctions.hasClassFieldFlag(cf, CfOverload) && TypeFunctions.hasClassFieldFlag(c.constructor, CfOverload))
-						c.constructor.overloads.unshift(cf);
+						c.constructor.overloads = c.constructor.overloads.after([cf]);
 					else if (ctx != null)
 						ctx.deferFieldDiagnostic(c, "If using overloaded constructors, all constructors must be declared with 'overload'",
 							TypeFunctions.hasClassFieldFlag(cf, CfOverload) ? c.constructor.pos : cf.pos);

@@ -232,7 +232,7 @@ class TypeFunctions {
 			isPrivate: false,
 			kind: KNormal,
 			flags: 0,
-			params: [],
+			params: TypedTypeParam.none,
 			usings: [],
 			superClass: null,
 			interfaces: [],
@@ -259,7 +259,7 @@ class TypeFunctions {
 			isPrivate: false,
 			doc: null,
 			meta: [],
-			params: [],
+			params: TypedTypeParam.none,
 			usings: [],
 			type: t,
 			restore: function() {}
@@ -302,8 +302,8 @@ class TypeFunctions {
 			kind: Var({read: AccNormal, write: AccNormal}),
 			expr: null,
 			exprUnoptimized: null,
-			params: [],
-			overloads: [],
+			params: TypedTypeParam.none,
+			overloads: TClassField.noOverloads,
 			flags: flags
 		};
 	}
@@ -353,7 +353,7 @@ class TypeFunctions {
 				isPrivate: true,
 				doc: null,
 				meta: [],
-				params: [],
+				params: TypedTypeParam.none,
 				usings: [],
 				restore: function() {},
 				ops: [],
@@ -1385,7 +1385,7 @@ class TypeFunctions {
 		var p = Position.nullPos;
 		return {
 			path: path, module: m, pos: p, namePos: p, isPrivate: false,
-			doc: null, meta: [], params: [], usings: [], restore: function() {},
+			doc: null, meta: [], params: TypedTypeParam.none, usings: [], restore: function() {},
 			ops: [], unops: [], impl: null, thisType: tDynamic, from: [],
 			fromField: [], to: [], toField: [], array: [], read: null,
 			write: null, call: null, isEnum: false

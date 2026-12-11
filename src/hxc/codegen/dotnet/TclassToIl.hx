@@ -485,7 +485,7 @@ class TclassToIl {
 			}
 			if (TypeFunctions.hasClassFieldFlag(cf, CfExtern)) return;
 			// An @:overload method is one MethodDef per overload.
-			for (f in [cf].concat(cf.overloads)) try {
+			for (f in cf.overloads.after([cf])) try {
 				var isAbstract = isInterface || TypeFunctions.hasClassFieldFlag(f, CfAbstract);
 				if (f.expr == null && !isAbstract) continue;
 				// A generic interface's method that mentions no type parameter is its companion's.
@@ -905,7 +905,7 @@ class TclassToIl {
 				}
 				// A property's accessor is implemented by the class's property (checkProperty).
 				if (isExternInterface && accessorOf(i.c, im) != null) continue;
-				for (f in [im].concat(im.overloads)) {
+				for (f in im.overloads.after([im])) {
 					var name:String, want:{args:Array<IlSigNorm>, ret:IlSigNorm};
 					// Whether erasure makes the interface's CLR signature differ from its Haxe types applied.
 					var erased = false;
@@ -1443,7 +1443,7 @@ class TclassToIl {
 					}
 				}
 				if (DotnetNames.fieldName(cur, cf.name) != name) throw other;
-				for (f in [cf].concat(cf.overloads)) {
+				for (f in cf.overloads.after([cf])) {
 					// An override that took its slot's signature (OInline) has that one, which the interface may want.
 					if (!sameSig(slotSig(g, cur, params, f), want)) {
 						// If not, it no longer has the one the interface wants.
@@ -1591,14 +1591,14 @@ class TclassToIl {
 					return OSame;
 				}
 				if (base.overloads.length > 0) {
-					for (f in [base].concat(base.overloads)) if (sameSig(methodSig(g, s.c, params, f), sig)) return OSame;
+					for (f in base.overloads.after([base])) if (sameSig(methodSig(g, s.c, params, f), sig)) return OSame;
 					// The overload it overrides by Haxe types, whose CLR signature erasure changed (G<C>'s
 					// `f(x:T)` is ``G`1<object>``'s `f(object)`): gencs overrides that one with a bridge to the
 					// method, which becomes a new overload. With the same parameter types, C#'s covariant return
 					// would take the slot instead.
 					if (cf.params.length > 0) throw changed;
 					var own = haxeMethodSig(g, owner, ownerArgs, cf);
-					for (f in [base].concat(base.overloads)) if (f.params.length == 0 && sameSig(haxeMethodSig(g, s.c, params, f), own)) {
+					for (f in base.overloads.after([base])) if (f.params.length == 0 && sameSig(haxeMethodSig(g, s.c, params, f), own)) {
 						var slot = methodSig(g, s.c, params, f);
 						if (IlPaths.sigsEq(slot.args, sig.args)) throw new Unsupported("overrides of overloaded methods that change only the return type", true);
 						return OOverload(slot);
@@ -1630,7 +1630,7 @@ class TclassToIl {
 			var root = overloadedRoot(c, own, cf);
 			if (root == null) return null;
 			var hx = haxeMethodSig(g, c, own, cf);
-			for (f in [root.cf].concat(root.cf.overloads))
+			for (f in root.cf.overloads.after([root.cf]))
 				if (f.params.length == 0 && sameSig(haxeMethodSig(g, root.s.c, root.s.params, f), hx))
 					return sameSig(methodSig(g, root.s.c, root.s.params, f), methodSig(g, c, own, cf)) ? null : f;
 			return null;
@@ -1799,7 +1799,7 @@ class TclassToIl {
 			if (TypeFunctions.hasClassFlag(sc, CExtern)) {
 				var ctor = sc.constructor;
 				var ok = false;
-				if (ctor != null) for (cf in [ctor].concat(ctor.overloads)) switch (TypeFunctions.follow(cf.type)) {
+				if (ctor != null) for (cf in ctor.overloads.after([ctor])) switch (TypeFunctions.follow(cf.type)) {
 					case TFun(sig) if (sig.args.length == 0): ok = true;
 					case _:
 				}
@@ -2067,7 +2067,7 @@ class TclassToIl {
 			inline function refuse(m:hxc.ast.Ast.MetadataEntry)
 				g.error("@:strict on a function argument is not written (gencs drops it too); put the attribute on a typedef of the argument's type",
 					m.params.length > 0 ? m.params[0].pos : m.pos);
-			for (cf in fields) for (f in [cf].concat(cf.overloads)) {
+			for (cf in fields) for (f in cf.overloads.after([cf])) {
 				switch (f.expr) {
 					case {expr: TFunction(tf)}:
 						for (a in tf.args) for (m in a.v.meta) if (m.name == ":strict") refuse(m);

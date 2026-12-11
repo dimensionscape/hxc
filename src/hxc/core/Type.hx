@@ -152,6 +152,7 @@ typedef TParams = Array<T>;
 
 @:structInit
 class TypedTypeParam {
+	public static final none:hxc.core.Fixed<TypedTypeParam> = [];
 	public var name:String;
 	public var type:T;
 	public var defaultType:Null<T>;
@@ -162,7 +163,8 @@ class TypedTypeParam {
 	}
 }
 
-typedef TypeParams = Array<TypedTypeParam>;
+// Nothing writes to a list of type parameters: the empty ones are one array (TypedTypeParam.none).
+typedef TypeParams = hxc.core.Fixed<TypedTypeParam>;
 
 enum TConstant {
 	TInt(v:Int32);
@@ -392,7 +394,9 @@ class TClassField {
 	public var params:TypeParams;
 	public var expr:Null<TExpr>;
 	public var exprUnoptimized:Null<TExpr>;
-	public var overloads:Array<TClassField>;
+	// Nothing writes to the array: a field without overloads holds TClassField.noOverloads.
+	public var overloads:hxc.core.Fixed<TClassField>;
+	public static final noOverloads:hxc.core.Fixed<TClassField> = [];
 	public var flags:Int;
 	// The body types when the field's lazy is forced, once. In the macro world the mark is the field's own,
 	// so a field a later compilation reuses from the cache is not typed again (a member var's initializer,
@@ -416,7 +420,7 @@ class TClassField {
 	@:noCompletion public var evalHashId:Int = -1;
 	public function new(name:String, type:T, pos:Position, namePos:Position, doc:Documentation,
 			meta:Metadata, kind:FieldKind, params:TypeParams, expr:Null<TExpr>,
-			exprUnoptimized:Null<TExpr>, overloads:Array<TClassField>, flags:Int) {
+			exprUnoptimized:Null<TExpr>, overloads:hxc.core.Fixed<TClassField>, flags:Int) {
 		this.name = name;
 		this.type = type;
 		this.pos = pos;

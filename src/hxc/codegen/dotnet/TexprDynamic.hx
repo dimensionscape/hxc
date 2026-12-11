@@ -226,7 +226,7 @@ class TexprDynamic {
 		if (rt == null) throw new Unsupported("Dynamic without haxe.lang.Runtime", false);
 		g.types.checkKept(TClassDecl(rt));
 		var cf = rt.statics.get(name);
-		if (cf != null) for (f in [cf].concat(cf.overloads)) {
+		if (cf != null) for (f in cf.overloads.after([cf])) {
 			var m = g.methodSigs.get(f), token = g.methodTokens.get(f);
 			if (m == null || token == null) continue;
 			if (first == null || m.args.length > 0 && IlPaths.sigEq(m.args[0], first)) return {token: token, m: m};

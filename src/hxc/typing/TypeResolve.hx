@@ -1859,7 +1859,7 @@ class TypeResolve {
 							if (a.call == null)
 								a.call = cf;
 							else
-								a.call.overloads.unshift(cf);
+								a.call.overloads = a.call.overloads.after([cf]);
 						case EField(_, _, _):
 							// Reported at pos - the whole field - not at the @:op argument, so a duplicate points at the
 							// declaration.
@@ -2695,7 +2695,7 @@ class TypeResolve {
 					var ocf = TypeFunctions.copyField(cf);
 					ocf.type = TFun({args: args, ret: ret});
 					ocf.params = ovParams;
-					ocf.overloads = [];
+					ocf.overloads = TClassField.noOverloads;
 					// Drop the @:overload/@:value metas from the clone.
 					ocf.meta = [for (mm in cf.meta) if (mm.name != ":overload" && mm.name != ":value") mm];
 					// The overload's own defaults and argument metadata.

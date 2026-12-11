@@ -142,7 +142,7 @@ class TexprOps {
 		if (c == null || TypeFunctions.hasClassFlag(c, CExtern)) return 0;
 		var cf = c.fields.get("Equals");
 		if (cf == null) return 0;
-		for (f in [cf].concat(cf.overloads)) {
+		for (f in cf.overloads.after([cf])) {
 			var plan = g.ownerOf.get(f), m = g.methodPlans.get(f);
 			if (plan == null || m == null || plan.classParams.length > 0 || !TypeFunctions.hasClassFieldFlag(f, CfPublic) || TypeFunctions.hasClassFieldFlag(f, CfStatic)) continue;
 			if (m.name == "Equals" && m.hasThis && m.args.length == 1 && IlPaths.sigEq(m.args[0], s) && m.ret.match(LBool)) return g.memberOf(plan, plan.thisSig, f);
