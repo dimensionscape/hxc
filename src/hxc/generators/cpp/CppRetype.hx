@@ -831,7 +831,7 @@ private class RetypeSession {
 		if (cf == null) return null;
 		if (cf.overloads.length == 0 && !TypeFunctions.hasClassFieldFlag(cf, CfOverload)) return cf;
 		var countMatch:Null<TClassField> = null;
-		for (cand in [cf].concat(cf.overloads)) {
+		for (cand in cf.overloads.after([cf])) {
 			var ct = tl.length > 0 ? TypeFunctions.applyParams(c.params, tl, cand.type) : cand.type;
 			switch (TypeFunctions.follow(ct)) {
 				case TFun(sig):

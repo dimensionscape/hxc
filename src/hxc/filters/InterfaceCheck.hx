@@ -161,17 +161,17 @@ class InterfaceCheck {
 		// child's own metadata alone can never see it.
 		switch [PurityState.getPurityFromMeta(f2.meta), PurityState.getPurityFromMeta(f1.meta)] {
 			case [Pure, MaybePure]:
-				f1.meta = [{
+				f1.meta = [({
 					name: ":pure",
 					params: [new hxc.ast.Ast.Expr(EConst(CIdent("expect")), f2.pos)],
 					pos: Position.nullPos
-				}].concat(f1.meta);
+				} : hxc.ast.Ast.MetadataEntry)].concat(f1.meta);
 			case [ExpectPure(p), MaybePure]:
-				f1.meta = [{
+				f1.meta = [({
 					name: ":pure",
 					params: [new hxc.ast.Ast.Expr(EConst(CIdent("expect")), p)],
 					pos: Position.nullPos
-				}].concat(f1.meta);
+				} : hxc.ast.Ast.MetadataEntry)].concat(f1.meta);
 			case _:
 		}
 		// Type parameters: for equal non-empty param lists both types are applied to the same fresh

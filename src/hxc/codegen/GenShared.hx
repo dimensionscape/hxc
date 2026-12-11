@@ -286,11 +286,11 @@ class InfoContext {
 			implicitCtors: new StringMap()
 		};
 		classInfos.push(infos);
-		c.meta = [{
+		c.meta = [({
 			name: ":jvm.classInfo",
 			params: [new Expr(EConst(CInt(Std.string(index), null)), Position.nullPos)],
 			pos: Position.nullPos
-		}].concat(c.meta);
+		} : hxc.ast.Ast.MetadataEntry)].concat(c.meta);
 		return infos;
 	}
 }
@@ -309,11 +309,11 @@ class Preprocessor {
 	}
 
 	static function makeNative(cf:TClassField) {
-		cf.meta = [{name: ":nativeGen", params: [], pos: Position.nullPos}].concat(cf.meta);
+		cf.meta = [({name: ":nativeGen", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cf.meta);
 	}
 
 	static function makeHaxe(cf:TClassField) {
-		cf.meta = [{name: ":hxGen", params: [], pos: Position.nullPos}].concat(cf.meta);
+		cf.meta = [({name: ":hxGen", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cf.meta);
 	}
 
 	static function getConstructor(c:TClass):TClassField {
@@ -438,7 +438,7 @@ class Preprocessor {
 					var cf = getConstructor(c);
 					if (c.superClass == null) throw "die";
 					var csup = c.superClass.c;
-					for (cf2 in [cf].concat(cf.overloads)) addImplicitCtor(c, csup, cf2);
+					for (cf2 in cf.overloads.after([cf])) addImplicitCtor(c, csup, cf2);
 				} catch (_:NotFound) {}
 			case ctor:
 				function field(cf:TClassField) {
@@ -449,11 +449,11 @@ class Preprocessor {
 							var info = preprocessConstructorExpr(c, cf, e);
 							var index = fieldInfos.length;
 							fieldInfos.push(info);
-							cf.meta = [{
+							cf.meta = [({
 								name: ":jvm.fieldInfo",
 								params: [new Expr(EConst(CInt(Std.string(index), null)), Position.nullPos)],
 								pos: Position.nullPos
-							}].concat(cf.meta);
+							} : hxc.ast.Ast.MetadataEntry)].concat(cf.meta);
 							if (!TypeFunctions.hasMeta(":hxGen", cf.meta)) {
 								function loop(next:TClass->Void, c:TClass) {
 									if (TypeFunctions.hasClassFlag(c, CExtern)) makeNative(cf);
@@ -477,7 +477,7 @@ class Preprocessor {
 							}
 					}
 				}
-				for (cf in [ctor].concat(ctor.overloads)) field(cf);
+				for (cf in ctor.overloads.after([ctor])) field(cf);
 		}
 	}
 }

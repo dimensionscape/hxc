@@ -67,7 +67,7 @@ class Finalization {
 		if (!isVoid(TypeFunctions.follow(r)) && !(ctx.hasError() && TypeFunctions.follow(r).match(TMono(_))))
 			throw new TypingError("Return type of main function should be Void (found " + hxc.core.TPrinting.sTypeStr(r) + ")", f.namePos);
 		// Keep main against DCE.
-		f.meta = [{name: ":keep", params: [], pos: Globals.mkZeroRangePos(f.pos)}].concat(f.meta);
+		f.meta = [({name: ":keep", params: [], pos: Globals.mkZeroRangePos(f.pos)} : hxc.ast.Ast.MetadataEntry)].concat(f.meta);
 		var emain = TexprTools.makeTypeExpr(TClassDecl(c), Position.nullPos);
 		var main = TypeFunctions.mk(TCall(TypeFunctions.mk(TField(emain, fmode), ft, Position.nullPos), []), r, Position.nullPos);
 		function callStatic(path:Path, methodName:String):Null<TExpr> {

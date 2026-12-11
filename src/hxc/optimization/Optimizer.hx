@@ -180,7 +180,7 @@ class Optimizer {
 			case TTry(e1, catches):
 				TypeFunctions.mk(TTry(block(e1), [for (c in catches) {v: c.v, expr: block(c.expr)}]), e.type, e.pos);
 			case TSwitch(e1, cases, def):
-				var cases = [for (c in cases) {values: c.values, expr: complex(c.expr)}];
+				var cases:Array<TSwitchCase> = [for (c in cases) {values: c.values, expr: complex(c.expr)}];
 				TypeFunctions.mk(TSwitch(parent(e1), cases, def == null ? null : complex(def)), e.type, e.pos);
 			case _:
 				e;

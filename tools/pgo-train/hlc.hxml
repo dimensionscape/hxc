@@ -1,0 +1,5 @@
+common.hxml
+--macro include('sys', true, ['sys.db'])
+--macro include('hl', true, ['hl._std'])
+-D no-compilation
+--hl out/hlc/train.c

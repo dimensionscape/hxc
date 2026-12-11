@@ -118,7 +118,7 @@ class Filters {
 				return;
 			}
 			var cf = TypeFunctions.mkField(name, v.type, v.pos, v.pos, true, true);
-			cf.meta = [{name: ":noCompletion", params: [], pos: Position.nullPos}].concat(v.meta);
+			cf.meta = [({name: ":noCompletion", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(v.meta);
 			TypeFunctions.addClassFieldFlag(cf, CfNoLookup);
 			if (eo != null) {
 				function check(e:TExpr):Void {
@@ -177,11 +177,13 @@ class Filters {
 			vars.clear();
 			for (k => v in m) vars.set(k, v);
 		}
+		// The keys are taken first: a map written to while it is iterated loses entries on some targets,
+		// even when only values of keys it already has are set (the C# IntMap resizes before it looks up).
 		function intersectInto(v2:Map<Int, Bool>):Void {
-			for (k => v in vars) vars.set(k, v && (v2.exists(k) ? v2.get(k) : false));
+			for (k in [for (k in vars.keys()) k]) vars.set(k, vars.get(k) && (v2.exists(k) ? v2.get(k) : false));
 		}
 		function setAllVars():Void {
-			for (k in vars.keys()) if (!outsideVars.exists(k)) vars.set(k, true);
+			for (k in [for (k in vars.keys()) k]) if (!outsideVars.exists(k)) vars.set(k, true);
 		}
 		var loop:TExpr->Void = null;
 		loop = function(e:TExpr):Void {
@@ -435,8 +437,8 @@ class Filters {
 					var saved = [for (k => x in varInits) {k: k, x: x}];
 					var e1b = loop(e1);
 					for (s in saved) varInits.set(s.k, s.x);
-					var catches2 = [for (c in catches) {
-						var c2 = {v: c.v, expr: loop(c.expr)};
+					var catches2:Array<TCatch> = [for (c in catches) {
+						var c2:TCatch = {v: c.v, expr: loop(c.expr)};
 						for (s in saved) varInits.set(s.k, s.x);
 						c2;
 					}];
@@ -444,8 +446,8 @@ class Filters {
 				case TSwitch(e1, cases, edef):
 					var e1 = loop(e1);
 					var saved = [for (k => x in varInits) {k: k, x: x}];
-					var cases2 = [for (c in cases) {
-						var c2 = {values: c.values, expr: loop(c.expr)};
+					var cases2:Array<TSwitchCase> = [for (c in cases) {
+						var c2:TSwitchCase = {values: c.values, expr: loop(c.expr)};
 						for (s in saved) varInits.set(s.k, s.x);
 						c2;
 					}];
@@ -678,7 +680,7 @@ class Filters {
 
 	// Cpp only: interfaces have no super, so the first extended interface becomes superClass for
 	// efficiency and the remaining ones stay implemented. interfaces is prepend-built, so index 0 is
-	// the list head. Downstream cpp passes depend on the mutation: CppFixOverrides walks superClass,
+	// the list head. Downstream cpp passes depend on the mutation: FixOverrides walks superClass,
 	// which is how a sub-interface's redeclared method gets dropped.
 	public static function promoteFirstInterfaceToSuper(t:ModuleType):Void {
 		switch (t) {
@@ -689,6 +691,44 @@ class Filters {
 				c.interfaces = c.interfaces.slice(1);
 			case _:
 		}
+	}
+
+	// Haxe's check_cs_events (filters.ml), for the C# target, on each class that is not extern: an @:event var
+	// with (default, default) access must be private (at the var), and its class must have the methods
+	// add_X and remove_X (same table, else "Missing event method" at the var), each of exactly the type
+	// (var type) -> Void (else the unification error at the method). The methods are marked @:pure(false),
+	// so the analyzer keeps a call of one whose body is empty. gencs also hides every @:event var, whatever
+	// its access, from reflection (@:skipReflection). Haxe marks the methods @:keep when the var is; hxc's DCE
+	// keeps the var and both methods together instead (Dce.eventSiblings).
+	public static function checkCsEvents(com:Context, t:ModuleType):Void {
+		var c = switch (t) {
+			case TClassDecl(c) if (!TypeFunctions.hasClassFlag(c, CExtern)): c;
+			case _: return;
+		}
+		function check(cf:TClassField, table:StringMap<TClassField>):Void {
+			if (!cf.kind.match(Var(_)) || !TypeFunctions.hasMeta(":event", cf.meta)) return;
+			if (!TypeFunctions.hasMeta(":skipReflection", cf.meta))
+				cf.meta = ([{name: ":skipReflection", params: [], pos: Position.nullPos}] : Metadata).concat(cf.meta);
+			if (!hxc.codegen.dotnet.EventToIl.isEventVar(cf)) return;
+			if (TypeFunctions.hasClassFieldFlag(cf, CfPublic)) com.addDiagnostic("@:event fields must be private", cf.pos);
+			var expected = TFun(new TSignature([new TSignatureArg("", false, cf.type)], com.basic.tvoid));
+			for (prefix in ["add_", "remove_"]) {
+				var m = table.get(prefix + cf.name);
+				if (m == null) {
+					com.addDiagnostic("Missing event method: " + prefix + cf.name, cf.pos);
+					continue;
+				}
+				try {
+					TypeUnification.typeEq(TypeUnification.defaultUnificationContext, m.type, expected);
+				} catch (e:UnifyError) {
+					for (line in hxc.core.TPrinting.unifyErrorLines(e.errors)) com.addDiagnostic(line, m.pos);
+				}
+				if (!hxc.context.PurityState.getPurityFromMeta(m.meta).match(Impure))
+					m.meta = ([{name: ":pure", params: [new Expr(EConst(CIdent("false")), Position.nullPos)], pos: Position.nullPos}] : Metadata).concat(m.meta);
+			}
+		}
+		for (cf in c.orderedFields) check(cf, c.fields);
+		for (cf in c.orderedStatics) check(cf, c.statics);
 	}
 
 	public static function checkVoidField(t:ModuleType):Void {
@@ -757,9 +797,16 @@ class Filters {
 					{a: a, pl: pl, e: e};
 				case [_, TCast(e1, null)]:
 					findAbstract(e1);
+				// A local reaches the abstract only through a stored expression that is itself typed as it: one
+				// cast to something else on the way in (an inline's `it:Iterable<T>` argument) keeps the call
+				// as written.
 				case [_, TLocal(v)] if (v.extra != null && v.extra.expr != null):
-					var found = findAbstract(v.extra.expr);
-					{a: found.a, pl: found.pl, e: TypeFunctions.mk(TCast(e, null), found.e.type, e.pos)};
+					switch (TypeFunctions.follow(v.extra.expr.type)) {
+						case TAbstract(a, pl) if (TypeFunctions.hasMeta(":multiType", a.meta)):
+							{a: a, pl: pl, e: TypeFunctions.mk(TCast(e, null), v.extra.expr.type, e.pos)};
+						case _:
+							throw new hxc.core.NotFound();
+					}
 				case _:
 					throw new hxc.core.NotFound();
 			}
@@ -770,7 +817,11 @@ class Filters {
 			return switch [TypeFunctions.follow(e.type), e.expr] {
 				case [TAbstract(a, _), _] if (TypeFunctions.hasMeta(":multiType", a.meta)): true;
 				case [_, TCast(e1, null)]: hasAbstract(e1);
-				case [_, TLocal(v)] if (v.extra != null && v.extra.expr != null): hasAbstract(v.extra.expr);
+				case [_, TLocal(v)] if (v.extra != null && v.extra.expr != null):
+					switch (TypeFunctions.follow(v.extra.expr.type)) {
+						case TAbstract(a, _): TypeFunctions.hasMeta(":multiType", a.meta);
+						case _: false;
+					}
 				case _: false;
 			}
 		}
@@ -942,6 +993,7 @@ class Filters {
 	static var stageT0:Float = -1;
 	public static var stageTimes:Array<{n:String, t:Float}> = [];
 	public static function stageMark(tag:String):Void {
+		hxc.context.Context.declPhase = tag;
 		if (Sys.getEnv("HXC_DBG_STAGES") == null) return;
 		var now = haxe.Timer.stamp();
 		if (stageT0 >= 0) stageTimes.push({n: tag, t: now - stageT0});
@@ -949,18 +1001,34 @@ class Filters {
 	}
 	public static function dumpStages():Void {
 		if (Sys.getEnv("HXC_DBG_STAGES") == null) return;
-		var o = Sys.stderr();
+		var o = hxc.core.HostStdio.err();
 		for (r in stageTimes) o.writeString("[stage] " + StringTools.lpad(Std.string(Std.int(r.t * 1000)), " ", 7) + "ms  " + r.n + "
 ");
 		o.flush();
 	}
 
+	// HXC_DBG_MEM: the live heap after a forced collection, at named points of the build. On hxcpp
+	// "used" counts Immix lines that hold a live object, not the objects' bytes; on .NET it is the bytes.
+	// HXC_DBG_PAUSE=<tag>: stop at that point, print the process id and wait until the file named by
+	// HXC_DBG_PAUSE_FILE exists, so that a heap dump can be taken of exactly that moment.
 	public static function memProbe(tag:String):Void {
+		var pause = Sys.getEnv("HXC_DBG_PAUSE");
+		if (pause != null && pause == tag) {
+			var o = hxc.core.HostStdio.err();
+			#if cs
+			o.writeString("[pause] " + tag + " pid=" + cs.system.diagnostics.Process.GetCurrentProcess().Id + "\n");
+			#else
+			o.writeString("[pause] " + tag + "\n");
+			#end
+			o.flush();
+			var f = Sys.getEnv("HXC_DBG_PAUSE_FILE");
+			while (f != null && !sys.FileSystem.exists(f)) Sys.sleep(0.2);
+		}
 		if (Sys.getEnv("HXC_DBG_MEM") == null) return;
 		#if cpp
 		// Forced major collection first: separates LIVE heap from garbage-awaiting-collection.
 		cpp.vm.Gc.run(true);
-		var o = Sys.stderr();
+		var o = hxc.core.HostStdio.err();
 		// Immix accounts memory by ROWS IN USE, so a sparsely populated block counts whole.
 		// Comparing usage before and after a compaction separates real retention from
 		// fragmentation; they are very different bugs.
@@ -973,8 +1041,12 @@ class Filters {
 				+ Std.int(cpp.vm.Gc.memInfo64(cpp.vm.Gc.MEM_INFO_USAGE) / 1048576.0) + "MB in "
 				+ Std.int(ms) + "ms\n");
 		}
-		o.writeString("[mem] " + tag + " used=" + Std.string(Std.int(cpp.vm.Gc.memInfo64(cpp.vm.Gc.MEM_INFO_USAGE) / 1048576.0)) + "MB reserved=" + Std.string(Std.int(cpp.vm.Gc.memInfo64(cpp.vm.Gc.MEM_INFO_RESERVED) / 1048576.0)) + "MB
-");
+		o.writeString("[mem] " + tag + " used=" + Std.string(Std.int(cpp.vm.Gc.memInfo64(cpp.vm.Gc.MEM_INFO_USAGE) / 1048576.0)) + "MB reserved=" + Std.string(Std.int(cpp.vm.Gc.memInfo64(cpp.vm.Gc.MEM_INFO_RESERVED) / 1048576.0)) + "MB\n");
+		o.flush();
+		#elseif cs
+		var o = hxc.core.HostStdio.err();
+		var live:Float = cast cs.system.GC.GetTotalMemory(true);
+		o.writeString("[mem] " + tag + " live=" + Std.string(Std.int(live / 1048576.0)) + "MB\n");
 		o.flush();
 		#end
 	}
@@ -1024,6 +1096,8 @@ class Filters {
 				hxc.typing.Typer.ensureInheritedCtor(tctx, cls);
 			case _:
 		}
+		// Before the expression filters and DCE, whose purity and reachability decisions read the metadata it adds.
+		if (com.platform == Cs) for (t in newTypes) checkCsEvents(com, t);
 		{
 			var hc = Sys.getEnv("HXC_DBG_HEAPCENSUS");
 			if (hc != null) {
@@ -1077,7 +1151,7 @@ class Filters {
 		if (!com.platform.match(Cross)) hxc.optimization.Analyzer.Run.runOnTypes(com, newTypes);
 		stageMark("analyzer:done"); memProbe("analyzer:done");
 		var renameLocals = hxc.filters.RenameVars.init(com.types, com.platform.match(Cpp),
-			com.platform.match(Js) && com.getEsVersion() >= 6, com.platform.match(Java));
+			com.platform.match(Js) && com.getEsVersion() >= 6, com.platform.match(Java | Hl));
 		for (t in newTypes) FiltersCommon.runExpressionFilters(tctx, [
 			{name: "sanitize", f: function(e) return Optimizer.sanitize(com, tctx, e)},
 			// add_final_return: adds a trailing default-valued return to a non-Void function that can fall
@@ -1189,6 +1263,17 @@ class Filters {
 		// uncached again.
 		TypeFunctions.tModule(t).extra.processed = hxc.context.ServerCache.compilationStep;
 		switch (t) {
+			// Only the compilation server restores a class (ServerCache, Retyper, the server/type request):
+			// a single compile takes no snapshot, which is a record a local and four a field. What saving
+			// does to the fields themselves still happens.
+			case TClassDecl(c) if (!hxc.context.ServerCache.cacheMode && com.displaySpec == null):
+				inline function mark(f:TClassField):Void {
+					TypeFunctions.addClassFieldFlag(f, CfPostProcessed);
+					for (o in f.overloads) TypeFunctions.addClassFieldFlag(o, CfPostProcessed);
+				}
+				if (c.constructor != null) mark(c.constructor);
+				for (f in c.orderedFields) mark(f);
+				for (f in c.orderedStatics) mark(f);
 			case TClassDecl(c):
 				var vars:Array<{v:TVar, t:T}> = [];
 				function saveVars(e:TExpr):Void {
@@ -1310,8 +1395,9 @@ class Filters {
 			case "no": DceNo;
 			case other: throw new TypingError("Unknown DCE mode " + other, Position.nullPos);
 		};
-		hxc.optimization.Dce.stdPath = com.stdPath;
-		if (com.defines.rawDefined("dce_debug")) com.print = function(s) Sys.stderr().writeString(s);
+		// With -D dotnet, hxc's own copy of the hxcs runtime is std too: its Std and Type are swept as
+		// cs/_std's are.
+		hxc.optimization.Dce.stdPath = com.stdPath.concat([for (p in com.classPath) if (hxc.codegen.dotnet.RuntimeSources.isVirtual(p)) p]);
 		stageMark("preDce"); memProbe("preDce");
 		hxc.optimization.Dce.run(com, dceMode);
 		stageMark("dce:done"); memProbe("dce:done");
@@ -1340,7 +1426,7 @@ class Filters {
 				case Java | Cs:
 				case _: addFieldInits(com, tctx, renameLocals, t);
 			}
-			switch (addMetaField(com, t)) {
+			if (com.platform != Hl) switch (addMetaField(com, t)) {
 				case null:
 				case ncls: metaCompanions.push(ncls);
 			}
@@ -1350,53 +1436,6 @@ class Filters {
 			checkReservedTypePaths(tctx, t);
 		}
 		for (nc in metaCompanions) com.types.push(TClassDecl(nc));
-		// After field inits have materialized the compiler-generated super constructors, insert an
-		// auto super() into any explicit constructor that omits it.
-		for (t in com.types) switch (t) {
-			case TClassDecl(c): insertMissingSuper(com, c);
-			case _:
-		}
-	}
-
-	// A class with an explicit constructor whose body never calls super, when the superclass has a
-	// compiler-generated (no required argument) constructor, gets an auto super() prepended so the
-	// inherited field initializers run. The walk does not descend into a nested TFunction, so a super
-	// call made from a closure does not satisfy the constructor. Typer.typeFunction shares it for the
-	// missing-super report.
-	public static function bodyCallsSuper(e:TExpr):Bool {
-		return switch (e.expr) {
-			case TCall({expr: TConst(TSuper)}, _): true;
-			case TFunction(_): false;
-			case _:
-				var found = false;
-				TexprTools.iter(function(x) if (!found && bodyCallsSuper(x)) found = true, e);
-				found;
-		}
-	}
-
-	static function insertMissingSuper(com:Context, c:TClass):Void {
-		if (c.constructor == null || c.superClass == null) return;
-		var sup = try TypeFunctions.getConstructorClass(c.superClass.c, [for (x in c.superClass.params) x]) catch (_:hxc.core.NotFound) return;
-		if (!TypeFunctions.hasMeta(":compilerGenerated", sup.cf.meta)) return;
-		switch (TypeFunctions.follow(sup.cf.type)) {
-			case TFun(sig) if (Lambda.exists(sig.args, function(a) return !a.opt)): return;
-			case _:
-		}
-		var cf = c.constructor;
-		switch (cf.expr) {
-			case {expr: TFunction(f)} if (!bodyCallsSuper(f.expr)):
-				var tvoid = com.basic.tvoid;
-				// The injected super call sits at the constructor body position (e.pos), not the class
-				// declaration, so its stack frame line is the new line.
-				var superPos = f.expr.pos;
-				var superCall = TypeFunctions.mk(TCall(TypeFunctions.mk(TConst(TSuper), TInst(c.superClass.c, c.superClass.params), superPos), []), tvoid, superPos);
-				var body = TypeFunctions.concat(superCall, f.expr);
-				// The TFunction node keeps the body position it was typed at; rebuilding it here must not
-				// move it
-				// onto the field declaration.
-				cf.expr = TypeFunctions.mk(TFunction(new TFunc(f.args, f.type, body)), cf.type, cf.expr.pos);
-			case _:
-		}
 	}
 
 	static function commitFeaturesOf(com:Context, t:ModuleType):Void {

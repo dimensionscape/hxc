@@ -1,0 +1,5 @@
+# Shared by every training build in this folder: all of the cross-platform standard library, kept whole.
+-cp .
+-main Train
+-dce no
+--macro include('haxe', true, ['haxe.macro', 'haxe.display', 'haxe.atomic', 'haxe.hxb'])

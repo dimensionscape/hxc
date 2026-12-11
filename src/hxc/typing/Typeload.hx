@@ -43,7 +43,7 @@ class Typeload {
 		var c = TypeFunctions.mkClass(pmod, {pack: declPath.pack.concat([declPath.name]), name: n}, tp.tpName.pos, tp.tpName.pos);
 		c.kind = KTypeParameter([]);
 		c.meta = tp.tpMeta;
-		if (host == TPHEnumConstructor) c.meta = [{name: ":enumConstructorParam", params: [], pos: pNull}].concat(c.meta);
+		if (host == TPHEnumConstructor) c.meta = [({name: ":enumConstructorParam", params: [], pos: pNull} : hxc.ast.Ast.MetadataEntry)].concat(c.meta);
 		var t = TInst(c, []);
 		var p = tp.tpName.pos;
 		// A parameter whose name holds the cursor in the display file answers with its type. A type's
@@ -187,9 +187,9 @@ class Typeload {
 	public static function typeTypeParams(ctx:Context, declPath:Path, tps:Array<TypeParam>, ?baseParams:TypeParams, host:TypeParamHost = TPHType, ?declModule:ModuleDef, ?scopeParams:TypeParams):TypeParams {
 		// Returns the sibling params so a
 		// first, then hand each param a thunk closing over it.
-		var params:TypeParams = [];
-		if (baseParams == null) baseParams = [];
-		var getParams = function():TypeParams return params.concat(baseParams);
+		var params:Array<TypedTypeParam> = [];
+		if (baseParams == null) baseParams = TypedTypeParam.none;
+		var getParams = function():TypeParams return baseParams.after(params);
 		var names:Array<String> = [];
 		for (tp in tps) {
 			// A repeated type-parameter name is reported and typing continues.
@@ -198,7 +198,7 @@ class Typeload {
 			names.push(tp.tpName.name);
 			params.push(typeTypeParam(ctx, declPath, getParams, tp, host, declModule, scopeParams != null ? scopeParams : baseParams));
 		}
-		return params;
+		return params.length == 0 ? TypedTypeParam.none : params;
 	}
 
 	public static function loadTypeHint(ctx:Context, typeParams:TypeParams, t:Null<TypeHint>, opt:Bool = false):T {
@@ -624,6 +624,8 @@ class Typeload {
 			if (TypeFunctions.hasMeta(":optional", f.cffMeta)) t = ctx.basic.tnull(t);
 
 			var cf = TypeFunctions.mkField(n, t, f.cffPos, f.cffName.pos, pub, false);
+			// cf_name = fst f.cff_name, a string a macro may have given
+			cf.nameOrigin = Ast.fieldNameOrigin(f);
 			cf.kind = access;
 			cf.doc = f.cffDoc;
 			cf.meta = f.cffMeta;
@@ -701,6 +703,10 @@ class Typeload {
 				&& ctx.currentModule.path.pack.length > 0) {
 			var sib = hxc.context.ModuleLoader.resolveSamePackageSibling(ctx, ctx.currentModule, path.name, p);
 			if (sib != null) return sib;
+		}
+		if (sub != null && path.pack.length == 0 && ctx.currentModule != null) {
+			var imp = hxc.context.ModuleLoader.resolveWildcardImportType(ctx, ctx.currentModule, path.name, p, sub);
+			if (imp != null) return imp;
 		}
 		if (sub != null && path.pack.length == 0 && ctx.currentModule != null
 				&& ctx.currentModule.path.pack.length > 0) {
@@ -1442,7 +1448,7 @@ class Typeload {
 			case TFunction(f):
 				var body = cloneExpr(f.expr, subst, vars, gsubst);
 				var ft = subst(f.type);
-				var args = [for (a in f.args) {v: cloneVar(a.v, subst, vars), c: a.c}];
+				var args:Array<TFuncArg> = [for (a in f.args) {v: cloneVar(a.v, subst, vars), c: a.c}];
 				TFunction(new TFunc(args, ft, body));
 			// The TVar: the initializer before the variable.
 			case TVarExpr(v, eo):
@@ -1455,7 +1461,7 @@ class Typeload {
 			// A case's body before its values, a catch's body before its variable.
 			case TSwitch(e1, cases, edef):
 				var c1 = cloneExpr(e1, subst, vars, gsubst);
-				var cc = [for (c in cases) { var body = cloneExpr(c.expr, subst, vars, gsubst); {values: arr(c.values), expr: body}; }];
+				var cc:Array<TSwitchCase> = [for (c in cases) { var body = cloneExpr(c.expr, subst, vars, gsubst); {values: arr(c.values), expr: body}; }];
 				TSwitch(c1, cc, opt(edef));
 			case TTry(e1, catches):
 				var c1 = cloneExpr(e1, subst, vars, gsubst);
@@ -1610,7 +1616,7 @@ class Typeload {
 		// touching the originals; the clone maps into the substitution so occurrences in the signature and
 		// body follow.
 		var gsubst2 = gsubst;
-		var newParams:TypeParams = [];
+		var newParams:Array<TypedTypeParam> = [];
 		if (f.params.length > 0) {
 			gsubst2 = gsubst.copy();
 			for (tp in f.params) {
@@ -1811,7 +1817,7 @@ class Typeload {
 			":access", ":allow", ":final", ":hack", ":internal", ":keep", ":keepSub",
 			":noClosure", ":nullSafety", ":pure", ":struct", ":structInit", ":using", ":unreflective"
 		];
-		cg.meta = [{name: ":noDoc", params: [], pos: Position.nullPos}]
+		cg.meta = [({name: ":noDoc", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]
 			.concat([for (m in c.meta) if (carried.indexOf(m.name) >= 0) m]);
 		// A generic class is copied per type argument, so anything that exists once cannot come along: an
 		// __init__ block, or any static field. A macro method is the one exception, and only outside the
@@ -1853,7 +1859,7 @@ class Typeload {
 		// Without this a target that derives file names from the type name can exceed the platform path
 		// limit.
 		if (cg.path.name.length > 254)
-			cg.meta = [{name: ":native", params: [new Expr(EConst(CString(getShortName(), SDoubleQuotes)), p)], pos: Position.nullPos}].concat(cg.meta);
+			cg.meta = [({name: ":native", params: [new Expr(EConst(CString(getShortName(), SDoubleQuotes)), p)], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cg.meta);
 		mg.types = [TClassDecl(cg)];
 		ctx.modules.push(mg);
 		ctx.types.push(TClassDecl(cg));

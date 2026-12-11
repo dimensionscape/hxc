@@ -176,7 +176,31 @@ const unsigned char* hxc_cert_get_issuer(void* chain, const char* field, int* le
 }
 
 /*
-   time_to_time_t: mktime over the fields set here; the rest of the struct tm is zero.
+   The mktime of the C library Haxe is linked with. On Windows that is msvcrt.dll, whose mktime ends
+   sooner than the Universal C runtime's this program is linked with (hxc_mktime in EvalStdLib.hx has
+   the figures); this program's own when msvcrt.dll has none. Looked up on every call: a certificate's
+   dates are read seldom, and nothing is shared between threads.
+*/
+#ifdef _WIN32
+static __time64_t stub_mktime(struct tm* info) {
+	typedef __time64_t (__cdecl *mktime_fn)(struct tm*);
+	HMODULE lib = LoadLibraryExW(L"msvcrt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+	mktime_fn fn = lib ? (mktime_fn)GetProcAddress(lib, "_mktime64") : NULL;
+	return fn ? fn(info) : _mktime64(info);
+}
+#else
+#define stub_mktime mktime
+#endif
+
+/*
+   time_to_time_t: mktime over the fields set here, with tm_isdst -1, so the C library works out
+   whether daylight saving applies and the answer is the local time the fields spell.
+
+   Haxe's stub sets the six fields and leaves the rest of its struct tm as the stack had it, so what
+   it answers is not fixed. In 40 runs of one program on Windows its tm_isdst was negative in 21 (the
+   answer of this function) and positive in 19 (an hour less for a date outside daylight saving), the
+   same all through a run, and never zero. A zero here, as it used to be, is an hour more for a date
+   inside daylight saving, which Haxe answers in neither case.
 */
 static double time_to_time_t(mbedtls_x509_time* t) {
 	struct tm info;
@@ -187,7 +211,8 @@ static double time_to_time_t(mbedtls_x509_time* t) {
 	info.tm_hour = t->hour;
 	info.tm_min = t->min;
 	info.tm_sec = t->sec;
-	return (double)mktime(&info);
+	info.tm_isdst = -1;
+	return (double)stub_mktime(&info);
 }
 
 double hxc_cert_get_notafter(void* chain) {

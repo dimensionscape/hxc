@@ -1065,7 +1065,7 @@ class Parser {
 				throw new ParserError(Expected([")"]), peekInfo().pos);
 			// The entry position spans the name only; the arguments are excluded.
 		}
-		var entry = {name: name, params: params, pos: Position.union(p1, pEnd)};
+		var entry:MetadataEntry = {name: name, params: params, pos: Position.union(p1, pEnd)};
 		// The display position sitting on the entry answers on its name. Which answer follows the mode:
 		// completion of the whole registry under DMDefault, this entry's own documentation under DMHover.
 		if (isDisplayFile() && displayOffset >= entry.pos.min && displayOffset <= entry.pos.max) {
@@ -3980,7 +3980,7 @@ class Parser {
 				if (cc == null) return serror();
 				name = {name: cc.name == null ? "" : cc.name, pos: cc.pos};
 				kind = FFun({fParams: [], fArgs: [], fType: null, fExpr: null});
-				meta = [{name: ":displayOverride", params: [], pos: Position.nullPos}].concat(meta);
+				meta = [({name: ":displayOverride", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(meta);
 				fpos = Position.union(last.pos, cc.pos);
 		}
 
@@ -3992,7 +3992,7 @@ class Parser {
 	}
 
 	static function optionalMeta(meta:Metadata):Metadata {
-		return [{name: ":optional", params: [], pos: Position.nullPos}].concat(meta);
+		return [({name: ":optional", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(meta);
 	}
 
 	function parseFunctionField(doc:Documentation, meta:Metadata, al:Array<PlacedAccess>):{name:PlacedName, kind:ClassFieldKind, meta:Metadata, al:Array<PlacedAccess>, pos:Position} {

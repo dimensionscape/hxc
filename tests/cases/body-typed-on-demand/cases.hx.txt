@@ -1,0 +1,94 @@
+--- structure-literal-array-typed-inside-call-arguments
+@:structInit
+class Entry {
+	public var name:String;
+	public var params:Array<Int>;
+	public function new(name:String, params:Array<Int>) {
+		this.name = name;
+		this.params = params;
+	}
+}
+
+typedef Entries = Array<Entry>;
+
+class Holder {
+	public var meta:Entries;
+	public function new() meta = [];
+}
+
+class P {
+	static function main() {
+		trace(count(specialize(new Holder())));
+	}
+	static function count(h:Holder):Int return h.meta.length;
+	static function specialize(c:Holder):Holder {
+		var cg = new Holder();
+		cg.meta = [{name: ":noDoc", params: []}]
+			.concat([for (m in c.meta) if (m.name != "") m]);
+		return cg;
+	}
+}
+
+--- two-errors-in-a-body-typed-inside-call-arguments
+class P {
+	static function main() {
+		trace(count(late()));
+	}
+	static function count(a:Array<String>):Int return a.length;
+	static function late():Array<String> {
+		var n:Array<Int> = ["a"];
+		var m:Int = "b";
+		return [];
+	}
+}
+
+--- error-in-a-body-typed-inside-untyped
+class P {
+	static function main() {
+		var a:Array<String> = untyped late();
+		trace(a.length);
+	}
+	static function late():Array<String> {
+		var n:Array<Int> = ["a"];
+		return [];
+	}
+}
+
+--- break-in-an-initializer-typed-inside-a-loop
+class P {
+	static function main() {
+		var i = 0;
+		while (i++ < 1) trace(v);
+	}
+	static var v = {
+		break;
+		1;
+	};
+}
+
+--- argument-after-the-typed-body-still-names-its-parameter
+class P {
+	static function main() {
+		trace(take(late(), 1));
+	}
+	static function take(a:Array<String>, b:String):Int return a.length;
+	static function late():Array<String> return [];
+}
+
+--- the-open-body-keeps-its-own-state
+class P {
+	static function main() {
+		var i = 0;
+		while (true) {
+			i += late().length;
+			if (i > 0) break;
+		}
+		var s:String = untyped {
+			var a = late();
+			var k:Int = "seven";
+			k;
+		};
+		trace(i, s);
+	}
+	static function late():Array<String> return ["a"];
+}

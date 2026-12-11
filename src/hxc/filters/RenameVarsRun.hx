@@ -204,6 +204,19 @@ class RenameVarsRun {
 	// `reserved` here is the per-scope OVERLAY over the shared reserved base: `reserve` builds a small
 	// delta on top. The base holds every module-type name, so copying it per scope instead would copy all
 	// of them for every function scope in the program.
+	// Every local gets a :realPath entry, and most locals share a name with many others: one entry a
+	// name, not one a variable (an entry is five objects). Nothing writes into a metadata entry.
+	static var realPathEntries:StringMap<MetadataEntry> = new StringMap();
+
+	static function realPathEntry(name:String):MetadataEntry {
+		var e = realPathEntries.get(name);
+		if (e == null) {
+			e = {name: ":realPath", params: [new Expr(EConst(CString(name, SDoubleQuotes)), Position.nullPos)], pos: Position.nullPos};
+			realPathEntries.set(name, e);
+		}
+		return e;
+	}
+
 	function maybeRenameVar(reserved:StringMap<Bool>, entry:OwnVar):Void {
 		var v = entry.v;
 		var overlaps = entry.overlaps.get();
@@ -212,7 +225,7 @@ class RenameVarsRun {
 		// shows the source name (HX_STACK_ARG / HX_VARI_NAME) rather than the renamed one. An unchanged
 		// var gets :realPath == name (HX_VAR/HX_VARI), a renamed one gets the original.
 		inline function commit(newName:String):Void {
-			v.meta = [({name: ":realPath", params: [new Expr(EConst(CString(v.name, SDoubleQuotes)), Position.nullPos)], pos: Position.nullPos} : MetadataEntry)].concat(v.meta);
+			v.meta = [realPathEntry(v.name)].concat(v.meta);
 			v.name = newName;
 		}
 

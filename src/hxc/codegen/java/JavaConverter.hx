@@ -341,7 +341,7 @@ class Converter {
 				addFlag(HExtends({path: getTypePath(SignatureConverter.convertSignature(ctx, p, jsig)), pos: p}));
 		}
 		for (jsig in jc.jcInterfaces) {
-			var path = {path: getTypePath(SignatureConverter.convertSignature(ctx, p, jsig)), pos: p};
+			var path:PlacedTypePath = {path: getTypePath(SignatureConverter.convertSignature(ctx, p, jsig)), pos: p};
 			addFlag(isInterface ? HExtends(path) : HImplements(path));
 		}
 		var fields:Array<ClassField> = [];

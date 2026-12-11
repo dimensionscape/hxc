@@ -52,7 +52,7 @@ class AnalyzerTexpr {
 					TypeFunctions.mk(TIf(e1, e2, e3), e.type, e.pos);
 				case TSwitch(e1, cases, edef):
 					branching = true;
-					var cases = [for (c in cases) {values: c.values, expr: loop(true, c.expr)}];
+					var cases:Array<TSwitchCase> = [for (c in cases) {values: c.values, expr: loop(true, c.expr)}];
 					var edef = edef == null ? null : loop(true, edef);
 					TypeFunctions.mk(TSwitch(e1, cases, edef), e.type, e.pos);
 				case TBlock([e1]):
@@ -67,7 +67,7 @@ class AnalyzerTexpr {
 				case TTry(e1, catches):
 					branching = true;
 					var e1 = loop(true, e1);
-					var catches = [for (c in catches) {v: c.v, expr: loop(true, c.expr)}];
+					var catches:Array<TCatch> = [for (c in catches) {v: c.v, expr: loop(true, c.expr)}];
 					TypeFunctions.mk(TTry(e1, catches), e.type, e.pos);
 				case TMeta(m, e1):
 					TypeFunctions.mk(TMeta(m, loop(complex, e1)), e.type, e.pos);

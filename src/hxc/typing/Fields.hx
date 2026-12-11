@@ -279,7 +279,7 @@ class Fields {
 						};
 						ok ? AKField(makeAccess(false)) : normalFailure();
 					case AccInline:
-						hxc.filters.DeprecationCheck.checkPropertyUse(ctx, f, pfield);
+						hxc.filters.DeprecationCheck.checkPropertyUse(ctx, f, pfull);
 						AKField(makeAccess(true));
 					// A property access the display position is on does not resolve to its accessor - it stays a
 					// plain field access to the property itself, which is the declaration the request is asking
@@ -307,7 +307,7 @@ class Fields {
 							}
 							AKField(makeAccess(false));
 						} else {
-							hxc.filters.DeprecationCheck.checkPropertyUse(ctx, f, pfield);
+							hxc.filters.DeprecationCheck.checkPropertyUse(ctx, f, pfull);
 							switch (fh) {
 								// A static access to a member property (already reported) has no receiver to thread; the
 								// plain accessor call then reports its own missing-this error.
@@ -360,7 +360,13 @@ class Fields {
 						cur = cur.superClass == null ? null : cur.superClass.c;
 					}
 					acc;
-				case TAnon(an): [for (cf in an.fields) cf.name];
+				case TAnon(an):
+					// In descending byte order of the names, which is how the reference's fold over its field
+					// map leaves them: candidates at the same distance are suggested in that order, and the
+					// order a hash map walks its keys in is the host's own.
+					var names = [for (cf in an.fields) cf.name];
+					haxe.ds.ArraySort.sort(names, function(x, y) return hxc.core.StringSort.compareBytes(y, x));
+					names;
 				case TAbstract(a, _) if (a.impl != null): [for (cf in a.impl.orderedStatics) cf.name];
 				case _: [];
 			};
@@ -891,7 +897,7 @@ class Fields {
 		if (cf0 == null) return null;
 		if (!isMacroPackage) switch (cf0.type) {
 			case TMono(r) if (r.type == null):
-				var entry = ctx.com.declOfType.get(hxc.context.Context.pathKey(uc.path));
+				var entry = ctx.com.declOf(uc.path, "Fields.tryUsingClass");
 				if (entry != null) switch (entry.decl) {
 					case EClass(d): TypeResolve.resolveClassFields(ctx.com, uc, d, entry.pos);
 					case _:
@@ -899,7 +905,7 @@ class Fields {
 			case _:
 		}
 		// Every overload of the extension field is a candidate.
-		for (cf in [cf0].concat(cf0.overloads)) {
+		for (cf in cf0.overloads.after([cf0])) {
 			// An extension candidate is skipped when @:noUsing, when it is an abstract member impl, or
 			// when it is not accessible from the current class.
 			if (TypeFunctions.hasMeta(":noUsing", cf.meta) || TypeFunctions.hasClassFieldFlag(cf, CfImpl)) continue;
@@ -944,7 +950,7 @@ class Fields {
 				// before anything is read; every other candidate's signature is read first - with
 				// returnPartialType set - whether it then accepts the receiver or not.
 				if (has != null && has(cf.name)) continue;
-				for (o in [cf].concat(cf.overloads)) switch (o.type) {
+				for (o in cf.overloads.after([cf])) switch (o.type) {
 					case TLazy(r):
 						TypeFields.returnPartialType = true;
 						try TypeFunctions.lazyType(r) catch (e:Dynamic) { TypeFields.returnPartialType = false; throw e; }
@@ -960,7 +966,7 @@ class Fields {
 				// nowhere at all. Every one that accepts is ADDED under the same name, so the last of them
 				// is the item.
 				var last:Null<{o:TClassField, t:T}> = null;
-				for (o in [cf].concat(cf.overloads)) {
+				for (o in cf.overloads.after([cf])) {
 					// A lazy signature is read with returnPartialType set.
 					var t = switch (o.type) {
 						case TLazy(r):

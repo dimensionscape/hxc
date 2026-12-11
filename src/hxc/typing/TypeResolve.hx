@@ -85,7 +85,7 @@ class TypeResolve {
 		}
 		for (mt in initOrder) {
 			var info = TypeFunctions.tInfos(mt);
-			var entry = ctx.declOfType.get(Context.pathKey(info.path));
+			var entry = ctx.declOf(info.path, "TypeResolve.resolveModuleInner");
 			if (entry == null) continue; // Synthetic types (e.g. _Fields_, enum module-type) have no decl
 			switch (mt) {
 				case TClassDecl(c):
@@ -136,7 +136,7 @@ class TypeResolve {
 		switch (mt) {
 			case TClassDecl(c): switch (c.kind) {
 				case KAbstractImpl(a):
-					var ad = ctx.declOfType.get(Context.pathKey(a.path));
+					var ad = ctx.declOf(a.path, "TypeResolve.initDecl");
 					if (ad != null) switch (ad.decl) {
 						case EAbstract(dd): impl = {a: a, d: dd, p: ad.pos};
 						case _:
@@ -829,7 +829,7 @@ class TypeResolve {
 		// macros run before a single signature is typed, so the fields of a class with a build to run are
 		// the build's to resolve (EvalMacro.runClassBuildMacros) - the list it leaves, and only that.
 		if (c.hxcBuildState != BUILT) {
-			if (hxc.eval.EvalMacro.hasPendingBuild(ctx, c)) c.hxcFieldsDeferred = true;
+			if (c.hxcAutoBuildFrom != null || hxc.eval.EvalMacro.hasPendingBuild(ctx, c)) c.hxcFieldsDeferred = true;
 			else resolveClassFields(ctx, c, d, p);
 		}
 		// A build that got past its heritage and fields forces the class's own type parameters here, so a
@@ -859,13 +859,25 @@ class TypeResolve {
 		return {path: {tpackage: pack, tname: t.tname, tsub: t.tsub, tparams: t.tparams}, pos: pt.pos};
 	}
 
+	// A parent whose heritage is still resolving (its heritage forced a build that reached this class) has
+	// not inherited its own parents' @:autoBuild yet. Haxe reads a parent's metadata only once the parent
+	// is built (process_meta after check_cancel_build), so this parent and every later one wait for the
+	// class's build (TypeFields.buildClass), in order, and the fields wait with them.
+	static function inheritAutoBuildOnceBuilt(ctx:Context, c:TClass, parent:TClass, state:BuildState):Void {
+		if (c.hxcAutoBuildFrom == null && !state.match(Building(_))) inheritAutoBuild(ctx, c, parent);
+		else {
+			if (c.hxcAutoBuildFrom == null) c.hxcAutoBuildFrom = [];
+			c.hxcAutoBuildFrom.push(parent);
+		}
+	}
+
 	// Inherited @:autoBuild entries become @:build entries on the derived type.
-	static function inheritAutoBuild(ctx:Context, c:TClass, parent:TClass):Void {
+	public static function inheritAutoBuild(ctx:Context, c:TClass, parent:TClass):Void {
 		var meta = parent.meta.copy();
 		if (ctx.defines.rawDefined("haxe_next")) meta.reverse();
 		for (m in meta) if (m.name == ":autoBuild") {
 			var pos = new Position(c.pos.file, c.pos.min, c.pos.min);
-			c.meta = [{name: ":build", params: m.params, pos: pos}, m].concat(c.meta);
+			c.meta = [new MetadataEntry(":build", m.params, pos), m].concat(c.meta);
 		}
 	}
 
@@ -926,7 +938,7 @@ class TypeResolve {
 			forceQueuedBuild(c);
 			if (c.hxcBuildState == BUILT) return Built;
 		}
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeResolve.forceBuild");
 		if (entry == null) return Built;
 		switch (entry.decl) {
 			case EClass(d):
@@ -950,11 +962,13 @@ class TypeResolve {
 		c.hxcBuildState = BUILT;
 	}
 
+	public static function isClassBuilt(c:TClass):Bool return c.hxcBuildState == BUILT;
+
 	// Make sure the class is set up before its fields are read. Returns true when this call did the
 	// work.
 	public static function buildClassFields(ctx:Context, c:TClass, p:Position):Bool {
 		if ((c.hxcBuildState != 0)) return false;
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeResolve.buildClassFields");
 		if (entry == null) return false;
 		switch (entry.decl) {
 			case EClass(d):
@@ -1153,7 +1167,7 @@ class TypeResolve {
 	// constructor by then; hxc builds that one at install.
 	public static function initClassTail(ctx:Context, c:TClass):Void {
 		if (TypeFunctions.hasMeta(":structInit", c.meta)) return;
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeResolve.initClassTail");
 		if (entry == null) return;
 		var d = switch (entry.decl) { case EClass(dd): dd; case _: return; };
 		var isAbsImpl = switch (c.kind) { case KAbstractImpl(_): true; case _: false; };
@@ -1238,7 +1252,7 @@ class TypeResolve {
 		// `override` needs a parent to override. Like the checks above this cannot run at registration -
 		// superClass is not resolved yet, so every legitimately-overriding field in the std would be
 		// reported.
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeResolve.checkInheritedFieldCollisions");
 		if (c.superClass == null && !TypeFunctions.hasClassFlag(c, CInterface)) switch (entry != null ? entry.decl : null) {
 			case EClass(d):
 				for (cff in d.dData) for (acc in cff.cffAccess) if (acc.access == AOverride)
@@ -1279,7 +1293,7 @@ class TypeResolve {
 	// that requires a method to exist. `dynamic` produces the same AccCall and requires nothing, so the
 	// typed field cannot answer this.
 	static function declaresAccessorMethod(ctx:Context, c:TClass, propName:String, isRead:Bool):Bool {
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeResolve.declaresAccessorMethod");
 		if (entry == null) return false;
 		switch (entry.decl) {
 			case EClass(d):
@@ -1534,15 +1548,11 @@ class TypeResolve {
 						TypeFunctions.addDescendant(csup, c);
 					}
 					// Each heritage entry yields a closure that runs before field initialisation: the super
-					// is FORCED
-					// first, so a base declared later in the module is built before anything reads it, and
-					// then its
-					// metadata is processed. hxc does not cancel and reschedule the build when the super is
-					// not Built;
-					// it forces and continues - forceBuild's own BUILDING guard is what stops a cycle
-					// recursing.
-					forceBuild(ctx, csup);
-					inheritAutoBuild(ctx, c, csup);
+					// is FORCED first, so a base declared later in the module is built before anything reads
+					// it, and then its metadata is processed. forceBuild's own BUILDING guard is what stops a
+					// cycle recursing; a super it finds BUILDING has its metadata read once it is built, and
+					// the class's build cancels while it is not (TypeFields.buildClass).
+					inheritAutoBuildOnceBuilt(ctx, c, csup, forceBuild(ctx, csup));
 				case _:
 					throw new ContextError("Should extend by using a class", p);
 			}
@@ -1567,8 +1577,7 @@ class TypeResolve {
 					}
 					TypeFunctions.addDescendant(intf, c);
 					// An implemented interface is forced the same way.
-					forceBuild(ctx, intf);
-					inheritAutoBuild(ctx, c, intf);
+					inheritAutoBuildOnceBuilt(ctx, c, intf, forceBuild(ctx, intf));
 				case TDynamic(dt):
 					if (c.dynamicType != null) throw new ContextError("Cannot have several dynamics", p);
 					// This is recorded as a display error and the class still gets its dynamic - which is why two
@@ -1715,7 +1724,7 @@ class TypeResolve {
 	}
 
 	public static function resolveDeferredAbstractOps(ctx:Context, a:TAbstract):Void {
-		var ad = ctx.declOfType.get(Context.pathKey(a.path));
+		var ad = ctx.declOf(a.path, "TypeResolve.resolveDeferredAbstractOps");
 		switch (ad == null ? null : ad.decl) {
 			case EAbstract(d): resolveAbstractOps(ctx, a, d);
 			case _:
@@ -1850,7 +1859,7 @@ class TypeResolve {
 							if (a.call == null)
 								a.call = cf;
 							else
-								a.call.overloads.unshift(cf);
+								a.call.overloads = a.call.overloads.after([cf]);
 						case EField(_, _, _):
 							// Reported at pos - the whole field - not at the @:op argument, so a duplicate points at the
 							// declaration.
@@ -2143,8 +2152,8 @@ class TypeResolve {
 
 	// The rewrite of an implementation whose @:build macros just ran, over the fields they left.
 	public static function buildEnumAbstractAfterBuild(ctx:Context, a:TAbstract):Void {
-		var ad = ctx.declOfType.get(Context.pathKey(a.path));
-		var implEntry = ctx.declOfType.get(Context.pathKey(a.impl.path));
+		var ad = ctx.declOf(a.path, "TypeResolve.buildEnumAbstractAfterBuild");
+		var implEntry = ctx.declOf(a.impl.path, "TypeResolve.buildEnumAbstractAfterBuild#2");
 		switch ([ad == null ? null : ad.decl, implEntry == null ? null : implEntry.decl]) {
 			case [EAbstract(dd), EClass(impl)]:
 				var saved = ctx.currentModule;
@@ -2184,7 +2193,7 @@ class TypeResolve {
 		}
 		// Member-var objects are the same references we just mutated, so they now carry the
 		// static-inline-`@:enum` shape. Rebuild statics/fields/cl_ordered_* from it.
-		var implEntry = ctx.declOfType.get(Context.pathKey(c.path));
+		var implEntry = ctx.declOf(c.path, "TypeResolve.buildEnumAbstractFields");
 		var implFields:Array<ClassField> = switch (implEntry != null ? implEntry.decl : null) {
 			case EClass(impl): impl.dData;
 			case _: null;
@@ -2431,7 +2440,7 @@ class TypeResolve {
 		}
 		// An enum whose every constructor takes no argument is FLAT, and carries the meta that unification
 		// tests for a haxe.FlatEnum constraint.
-		if (isFlat) e.meta = [{name: hxc.core.TypeUnification.Meta.FlatEnum, params: [], pos: Position.nullPos}].concat(e.meta);
+		if (isFlat) e.meta = [({name: hxc.core.TypeUnification.Meta.FlatEnum, params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(e.meta);
 	}
 
 	// Field-type resolution: the part of creating a variable, method or property field that
@@ -2451,12 +2460,12 @@ class TypeResolve {
 				// copies its
 				// :value.
 				dropGeneratedMeta(cf);
-				if (eo != null) cf.meta = [{name: ":value", params: [valueExpr(eo)], pos: Position.nullPos}].concat(cf.meta);
+				if (eo != null) cf.meta = [({name: ":value", params: [valueExpr(eo)], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cf.meta);
 			case FProp(_, _, th, eo):
 				// A property's hint loads as a type hint as well.
 				if (th != null) cf.type = Typeload.loadTypeHint(ctx, typeParams, th);
 				dropGeneratedMeta(cf);
-				if (eo != null) cf.meta = [{name: ":value", params: [valueExpr(eo)], pos: Position.nullPos}].concat(cf.meta);
+				if (eo != null) cf.meta = [({name: ":value", params: [valueExpr(eo)], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cf.meta);
 			case FFun(fd):
 				// Method -> TFun(args, ret). Faithful: optional arg -> Null<T>; missing hint
 				// > fresh mono (the typer infers it).
@@ -2686,7 +2695,7 @@ class TypeResolve {
 					var ocf = TypeFunctions.copyField(cf);
 					ocf.type = TFun({args: args, ret: ret});
 					ocf.params = ovParams;
-					ocf.overloads = [];
+					ocf.overloads = TClassField.noOverloads;
 					// Drop the @:overload/@:value metas from the clone.
 					ocf.meta = [for (mm in cf.meta) if (mm.name != ":overload" && mm.name != ":value") mm];
 					// The overload's own defaults and argument metadata.
@@ -2750,6 +2759,8 @@ private class ClassSlot {
 	public function finish():Void {
 		if (finished) return;
 		finished = true;
+		// The slot may stay queued until the next flush; the declaration it built from does not stay with it.
+		decl = null;
 		c.hxcClassSlot = null;
 		init.slotDone();
 	}

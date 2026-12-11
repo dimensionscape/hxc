@@ -1,0 +1,3 @@
+common.hxml
+--macro include('js', true, ['js._std', 'js.html', 'js.lib.intl'])
+--js out/js/train.js
