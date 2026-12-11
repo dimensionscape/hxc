@@ -167,6 +167,11 @@ enum ClassFieldKind {
 }
 
 // Class fields use reference semantics.
+// What a parsed field's own name string is, as an identity (Ast.fieldNameOrigin).
+class NameOrigin {
+	public function new() {}
+}
+
 @:structInit
 class ClassField {
 	public var cffName:PlacedName;
@@ -780,8 +785,14 @@ class Ast {
 	// digest reads): the string a macro gave the name, or the field itself, whose name the parser made. A
 	// TClassField made from the field, the field encoded for a macro and the names the macro takes from
 	// it hold this one string, as Haxe's cf_name, encode_string and decode_string do.
-	public static inline function fieldNameOrigin(f:ClassField):{}
-		return f.cffNameOrigin != null ? f.cffNameOrigin : f;
+	// The field stands for itself through a marker it makes on first use, not through the field object:
+	// what holds the origin (every TClassField made from the field) then does not hold the field's
+	// parsed body with it.
+	public static function fieldNameOrigin(f:ClassField):{} {
+		var o = f.cffNameOrigin;
+		if (o == null) f.cffNameOrigin = o = new NameOrigin();
+		return o;
+	}
 
 	// fieldNameOrigin for an object declaration's field.
 	public static inline function objectFieldNameOrigin(f:ObjectField):{}

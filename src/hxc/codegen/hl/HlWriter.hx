@@ -177,7 +177,7 @@ class HlWriter {
 	}
 
 	// genhl.ml: write_debug_infos. Run-length and delta coded line numbers.
-	function writeDebugInfos(debug:Array<{file:Int, line:Int}>):Void {
+	function writeDebugInfos(debug:Array<HlDebugPos>):Void {
 		var curfile = -1;
 		var curpos = 0;
 		var rcount = 0;

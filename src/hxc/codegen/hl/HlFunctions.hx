@@ -50,8 +50,8 @@ class HlFunctions {
 	}
 
 	// genhl.ml: make_debug
-	public static function makeDebug(ctx:HlContext, arr:Array<Position>):Array<{file:Int, line:Int}> {
-		var pos = {file: 0, line: 0};
+	public static function makeDebug(ctx:HlContext, arr:Array<Position>):Array<HlDebugPos> {
+		var pos = new HlDebugPos(0, 0);
 		var curFile = 0;
 		var curLine = 0;
 		var cur = Position.nullPos;
@@ -64,7 +64,7 @@ class HlFunctions {
 				if (line != curLine || file != curFile) {
 					curFile = file;
 					curLine = line;
-					pos = {file: file, line: line};
+					pos = new HlDebugPos(file, line);
 				}
 				cur = p;
 			}

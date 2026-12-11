@@ -211,6 +211,19 @@ enum HlOp {
 	ONop(s:String);
 }
 
+// hlcode.ml: an instruction's (file, line) in fundecl's debug array. A class, not an anonymous
+// structure: there is one for every run of instructions on a line, and a class instance is a fifth the
+// size of a structure with two fields.
+class HlDebugPos {
+	public final file:Int;
+	public final line:Int;
+
+	public function new(file:Int, line:Int) {
+		this.file = file;
+		this.line = line;
+	}
+}
+
 // hlcode.ml: fundecl
 typedef HlFunction = {
 	fpath:{cls:String, name:String},
@@ -218,7 +231,7 @@ typedef HlFunction = {
 	ftype:HlType,
 	regs:Array<HlType>,
 	code:Array<HlOp>,
-	debug:Array<{file:Int, line:Int}>,
+	debug:Array<HlDebugPos>,
 	assigns:Array<{name:Int, reg:Int}>
 }
 

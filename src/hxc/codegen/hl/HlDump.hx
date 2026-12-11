@@ -310,12 +310,12 @@ class HlDump {
 		pr(code.functions.length + " functions");
 		for (f in code.functions) {
 			pr("\tfun@" + f.findex + "(" + StringTools.hex(f.findex) + "h) " + tstrNoting(f.ftype));
-			var first = f.debug.length > 0 ? f.debug[0] : {file: 0, line: 0};
+			var first = f.debug.length > 0 ? f.debug[0] : new HlDebugPos(0, 0);
 			var curFid = first.file;
 			pr("\t; " + debugInfos(first.file, first.line) + " (" + fundeclName(f) + ")");
 			for (i in 0...f.regs.length) pr("\t\tr" + i + " " + tstrNoting(f.regs[i]));
 			for (i in 0...f.code.length) {
-				var d = i < f.debug.length ? f.debug[i] : {file: 0, line: 0};
+				var d = i < f.debug.length ? f.debug[i] : new HlDebugPos(0, 0);
 				if (d.file != curFid) {
 					curFid = d.file;
 					pr("\t; " + debugInfos(d.file, d.line));

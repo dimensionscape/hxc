@@ -2757,6 +2757,8 @@ private class ClassSlot {
 	public function finish():Void {
 		if (finished) return;
 		finished = true;
+		// The slot may stay queued until the next flush; the declaration it built from does not stay with it.
+		decl = null;
 		c.hxcClassSlot = null;
 		init.slotDone();
 	}
