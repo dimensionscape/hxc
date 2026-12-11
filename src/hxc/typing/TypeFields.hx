@@ -279,6 +279,12 @@ class TypeFields {
 			fe.callChain = ce.callChain;
 			throw fe;
 		}
+		// The error a mismatch raises inside call arguments is an Error like the two above; the argument
+		// loop catches it, so one out here was raised by a body with no call of its own around it.
+		if (Std.isOfType(e, hxc.core.TypingError.WithTypeError)) {
+			var we:hxc.core.TypingError.WithTypeError = cast e;
+			throw new hxc.core.TypingError.FatalError(we.message, we.pos, we.depth, true);
+		}
 		recordFieldError(ctx, e);
 	}
 
@@ -309,6 +315,9 @@ class TypeFields {
 			var ce:ContextError = cast e;
 			if (ce.callChain != null) ctx.addDiagnosticStack(ce.callChain, ce.depth)
 			else addDiagnosticOnce(ctx, ce.message, ce.pos, ce.depth);
+		} else if (Std.isOfType(e, hxc.core.TypingError.WithTypeError)) {
+			var we:hxc.core.TypingError.WithTypeError = cast e;
+			addDiagnosticOnce(ctx, we.message, we.pos, we.depth);
 		} else if (Std.isOfType(e, EvalRunTimeException)) {
 			// A macro-time uncaught exception reports with its eval call stack, the same shape the
 			// interpreter prints. A Context.error abort carries its own message and position and prints
@@ -1537,6 +1546,15 @@ class TypeFields {
 		var oldField = tctx.curfield;
 		var oldFun = tctx.curfun;
 		var oldParams = tctx.typeParams;
+		// Nor is it inside whatever expression the open body had reached. Typed as part of that body's
+		// call argument, a mismatch here is raised for an argument loop that is not this body's and lost;
+		// under its `untyped` nothing is checked at all; in its loop a stray `break` passes.
+		var oldInCallArgs = tctx.inCallArgs;
+		var oldUntyped = tctx.untypedMode;
+		var oldInLoop = tctx.inLoop;
+		tctx.inCallArgs = false;
+		tctx.untypedMode = false;
+		tctx.inLoop = false;
 		// A static field sees only its own type params; the class params are out of scope. The exception is
 		// an abstract member (CfImpl): its body references the abstract's own type params (via the
 		// underlying `this` type), so put those in scope.
@@ -1562,6 +1580,9 @@ class TypeFields {
 			tctx.curfield = oldField;
 			tctx.curfun = oldFun;
 			tctx.typeParams = oldParams;
+			tctx.inCallArgs = oldInCallArgs;
+			tctx.untypedMode = oldUntyped;
+			tctx.inLoop = oldInLoop;
 			restore();
 		}
 		// The module's context init runs as a body starts typing.
