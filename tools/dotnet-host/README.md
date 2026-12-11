@@ -47,6 +47,33 @@ running at the time keeps the files it has open. After a change to the .NET gene
 the two are identical. Deleting `bin/hxc.exe` goes back to the native compiler, and `haxelib run hxc rebuild`
 replaces it with a native one.
 
+## Using less memory
+
+The server garbage collector trades memory for speed: the process's working set is about twice what the
+compiler holds live. Three settings of the .NET runtime, given as environment variables, narrow that for
+a machine that is short of memory. Their values are hexadecimal:
+
+```sh
+DOTNET_GCHeapCount=6 DOTNET_GCgen0MaxBudget=2000000 DOTNET_GCConserveMemory=9 hxc build.hxml
+```
+
+Measured on a HaxeUI and Heaps program compiled for HashLink, where the compiler holds 550 MB live at
+its peak (Haxe 4.3.7's own peak working set on it is 0.5 GB):
+
+| Settings | Peak working set | Peak committed | Time |
+| --- | --- | --- | --- |
+| none (the default) | 1.16 GB | 1.64 GB | 7.4 s |
+| `GCHeapCount=6`, `GCgen0MaxBudget=2000000` (32 MB), `GCConserveMemory=9` | 0.90 GB | 0.89 GB | 8.4 s |
+| `GCHeapCount=6`, `GCgen0MaxBudget=1000000` (16 MB), `GCConserveMemory=9` | 0.83 GB | 0.84 GB | 9.5 s |
+| `GCHeapCount=3`, `GCgen0MaxBudget=800000` (8 MB) | 0.82 GB | 0.80 GB | about 25% slower |
+| `DOTNET_gcServer=0` (the workstation collector) | 0.95 GB | 0.91 GB | about 70% slower |
+
+A fixed heap count turns off the collector's own choice of one, and the budget caps how much is
+allocated between two collections of the youngest generation; neither does much without the other. The
+variables are inherited by what the compiler starts, so a .NET program run with `--cmd` gets them too. The
+same settings work in `hxc.runtimeconfig.json`, as `System.GC.HeapCount`, `System.GC.Gen0MaxBudget` and
+`System.GC.ConserveMemory` with decimal values, for making them permanent.
+
 ## What it is checked against
 
 The result of this script building itself is byte-identical whichever compiler ran the build, native or
