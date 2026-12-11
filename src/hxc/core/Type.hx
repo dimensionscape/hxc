@@ -227,7 +227,15 @@ class TVar {
 	}
 }
 
-typedef TFuncArg = {v:TVar, ?c:TExpr};
+@:structInit
+class TFuncArg {
+	public var v:TVar;
+	public var c:Null<TExpr>;
+	public function new(v:TVar, ?c:TExpr) {
+		this.v = v;
+		this.c = c;
+	}
+}
 
 @:structInit
 class TFunc {
@@ -269,12 +277,49 @@ class TAnon {
 
 // nameOrigin: what the name's OCaml string stands for, kept from the object declaration it was typed from
 // (TexprTools.objectKeyNameOrigin): Haxe's typed key holds the AST string itself.
-typedef TObjectFieldKey = {name:String, pos:Position, quotes:QuoteStatus, ?nameOrigin:{}};
-typedef TObjectField = {key:TObjectFieldKey, expr:TExpr};
+@:structInit
+class TObjectFieldKey {
+	public var name:String;
+	public var pos:Position;
+	public var quotes:QuoteStatus;
+	public var nameOrigin:Null<{}>;
+	public function new(name:String, pos:Position, quotes:QuoteStatus, ?nameOrigin:{}) {
+		this.name = name;
+		this.pos = pos;
+		this.quotes = quotes;
+		this.nameOrigin = nameOrigin;
+	}
+}
 
-typedef TSwitchCase = {values:Array<TExpr>, expr:TExpr};
+@:structInit
+class TObjectField {
+	public var key:TObjectFieldKey;
+	public var expr:TExpr;
+	public function new(key:TObjectFieldKey, expr:TExpr) {
+		this.key = key;
+		this.expr = expr;
+	}
+}
 
-typedef TCatch = {v:TVar, expr:TExpr};
+@:structInit
+class TSwitchCase {
+	public var values:Array<TExpr>;
+	public var expr:TExpr;
+	public function new(values:Array<TExpr>, expr:TExpr) {
+		this.values = values;
+		this.expr = expr;
+	}
+}
+
+@:structInit
+class TCatch {
+	public var v:TVar;
+	public var expr:TExpr;
+	public function new(v:TVar, expr:TExpr) {
+		this.v = v;
+		this.expr = expr;
+	}
+}
 
 enum TExprExpr {
 	TConst(c:TConstant);

@@ -853,12 +853,12 @@ class Run {
 								var e3 = loop(e3);
 								TypeFunctions.mk(TIf(e1, e2, e3), getT(e.type), e.pos);
 							case TSwitch(e1, cases, edef):
-								var cases = [for (c in cases) {values: c.values, expr: loop(c.expr)}];
+								var cases:Array<TSwitchCase> = [for (c in cases) {values: c.values, expr: loop(c.expr)}];
 								var edef = edef == null ? null : loop(edef);
 								TypeFunctions.mk(TSwitch(e1, cases, edef), getT(e.type), e.pos);
 							case TTry(e1, catches):
 								var e1 = loop(e1);
-								var catches = [for (c in catches) {v: c.v, expr: loop(c.expr)}];
+								var catches:Array<TCatch> = [for (c in catches) {v: c.v, expr: loop(c.expr)}];
 								TypeFunctions.mk(TTry(e1, catches), getT(e.type), e.pos);
 							case TMeta(m, e1):
 								TypeFunctions.mk(TMeta(m, loop(e1)), e.type, e.pos);

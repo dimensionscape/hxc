@@ -43,7 +43,7 @@ class Typeload {
 		var c = TypeFunctions.mkClass(pmod, {pack: declPath.pack.concat([declPath.name]), name: n}, tp.tpName.pos, tp.tpName.pos);
 		c.kind = KTypeParameter([]);
 		c.meta = tp.tpMeta;
-		if (host == TPHEnumConstructor) c.meta = [{name: ":enumConstructorParam", params: [], pos: pNull}].concat(c.meta);
+		if (host == TPHEnumConstructor) c.meta = [({name: ":enumConstructorParam", params: [], pos: pNull} : hxc.ast.Ast.MetadataEntry)].concat(c.meta);
 		var t = TInst(c, []);
 		var p = tp.tpName.pos;
 		// A parameter whose name holds the cursor in the display file answers with its type. A type's
@@ -1448,7 +1448,7 @@ class Typeload {
 			case TFunction(f):
 				var body = cloneExpr(f.expr, subst, vars, gsubst);
 				var ft = subst(f.type);
-				var args = [for (a in f.args) {v: cloneVar(a.v, subst, vars), c: a.c}];
+				var args:Array<TFuncArg> = [for (a in f.args) {v: cloneVar(a.v, subst, vars), c: a.c}];
 				TFunction(new TFunc(args, ft, body));
 			// The TVar: the initializer before the variable.
 			case TVarExpr(v, eo):
@@ -1461,7 +1461,7 @@ class Typeload {
 			// A case's body before its values, a catch's body before its variable.
 			case TSwitch(e1, cases, edef):
 				var c1 = cloneExpr(e1, subst, vars, gsubst);
-				var cc = [for (c in cases) { var body = cloneExpr(c.expr, subst, vars, gsubst); {values: arr(c.values), expr: body}; }];
+				var cc:Array<TSwitchCase> = [for (c in cases) { var body = cloneExpr(c.expr, subst, vars, gsubst); {values: arr(c.values), expr: body}; }];
 				TSwitch(c1, cc, opt(edef));
 			case TTry(e1, catches):
 				var c1 = cloneExpr(e1, subst, vars, gsubst);
@@ -1817,7 +1817,7 @@ class Typeload {
 			":access", ":allow", ":final", ":hack", ":internal", ":keep", ":keepSub",
 			":noClosure", ":nullSafety", ":pure", ":struct", ":structInit", ":using", ":unreflective"
 		];
-		cg.meta = [{name: ":noDoc", params: [], pos: Position.nullPos}]
+		cg.meta = [({name: ":noDoc", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]
 			.concat([for (m in c.meta) if (carried.indexOf(m.name) >= 0) m]);
 		// A generic class is copied per type argument, so anything that exists once cannot come along: an
 		// __init__ block, or any static field. A macro method is the one exception, and only outside the
@@ -1859,7 +1859,7 @@ class Typeload {
 		// Without this a target that derives file names from the type name can exceed the platform path
 		// limit.
 		if (cg.path.name.length > 254)
-			cg.meta = [{name: ":native", params: [new Expr(EConst(CString(getShortName(), SDoubleQuotes)), p)], pos: Position.nullPos}].concat(cg.meta);
+			cg.meta = [({name: ":native", params: [new Expr(EConst(CString(getShortName(), SDoubleQuotes)), p)], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cg.meta);
 		mg.types = [TClassDecl(cg)];
 		ctx.modules.push(mg);
 		ctx.types.push(TClassDecl(cg));

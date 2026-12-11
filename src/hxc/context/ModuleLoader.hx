@@ -1016,7 +1016,7 @@ class ModuleLoader {
 					cffDoc: s.d.dDoc,
 					cffPos: s.p,
 					cffMeta: s.d.dMeta,
-					cffAccess: [{access: AStatic, pos: Position.nullPos}].concat(s.d.dFlags),
+					cffAccess: [({access: AStatic, pos: Position.nullPos} : PlacedAccess)].concat(s.d.dFlags),
 					cffKind: s.d.dData
 				}
 			];
@@ -2772,7 +2772,7 @@ class ModuleLoader {
 						throw new ContextError("inline on MultiType constructor", f.cffPos);
 					if (fu.fExpr != null && com != null)
 						com.addDiagnostic("MultiType constructors cannot have a body", f.cffPos);
-					access = [{access: AExtern, pos: Position.nullPos}].concat(access);
+					access = [({access: AExtern, pos: Position.nullPos} : PlacedAccess)].concat(access);
 				}
 				for (acc in f.cffAccess) if (acc.access == AMacro)
 					throw new ContextError("Invalid modifier: macro on abstract constructor", acc.pos);
@@ -2802,7 +2802,7 @@ class ModuleLoader {
 				};
 				var fu2:Func = {fParams: fu.fParams, fArgs: fu.fArgs, fType: aT, fExpr: newExpr};
 				// The injected entry gets the null position, not the field's own.
-				var meta = [{name: ":noCompletion", params: [], pos: Position.nullPos}].concat(f.cffMeta);
+				var meta = [({name: ":noCompletion", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(f.cffMeta);
 				// Renamed to `_new` and otherwise as declared: not being static is what makes it an
 				// abstract member.
 				var cff:ClassField = {
@@ -2844,7 +2844,7 @@ class ModuleLoader {
 			};
 		}
 		inline function setField(field:ClassField, ct:Null<TypeHint>, e:Expr):Void {
-			field.cffAccess = [{access: AInline, pos: Position.nullPos}].concat(field.cffAccess);
+			field.cffAccess = [({access: AInline, pos: Position.nullPos} : PlacedAccess)].concat(field.cffAccess);
 			var castE = new Expr(ECast(e, null), e.pos);
 			field.cffKind = FVar(ct, castE);
 		}
@@ -2884,10 +2884,10 @@ class ModuleLoader {
 					// enum abstract becomes a property instead, which goes through property creation and never
 					// gets it - `:enum` alone prints there.
 					var staysVar = !(eo == null && TypeFunctions.hasClassFlag(c, CExtern));
-					field.cffMeta = (staysVar
-						? [{name: ":impl", params: [], pos: Position.nullPos},
-							{name: ":enum", params: [], pos: Position.nullPos}]
-						: [{name: ":enum", params: [], pos: Position.nullPos}]).concat(field.cffMeta);
+					var added:Metadata = staysVar
+						? [{name: ":impl", params: [], pos: Position.nullPos}, {name: ":enum", params: [], pos: Position.nullPos}]
+						: [{name: ":enum", params: [], pos: Position.nullPos}];
+					field.cffMeta = added.concat(field.cffMeta);
 					var effCt:TypeHint = ct != null ? ct : aT;
 
 					switch (eo) {

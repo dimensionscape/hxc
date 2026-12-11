@@ -600,12 +600,12 @@ class TypeFields {
 		});
 	}
 
-	// HXC_DBG_KEEPSYNTAX: no class lets its declaration go. The wait server sets it for the process: its
-	// next compilation types from the declarations it kept.
-	public static var keepSyntax:Bool = Sys.getEnv("HXC_DBG_KEEPSYNTAX") != null;
+	// HXC_DBG_KEEPSYNTAX: no class lets its declaration go.
+	static var keepSyntax:Bool = Sys.getEnv("HXC_DBG_KEEPSYNTAX") != null;
 
 	static function mayReleaseSyntax(ctx:Context):Bool {
-		if (keepSyntax || hxc.context.ServerCache.enabled) return false;
+		// The wait server's next compilation types from the declarations this one leaves.
+		if (keepSyntax || hxc.context.ServerCache.cacheMode || hxc.context.ServerCache.enabled) return false;
 		// A display request types selectively and answers from declarations.
 		if (!ctx.displayFullTyping || hxc.parser.Parser.displayFile != null || savedDisplayFile != null && macroWorldDepth > 0) return false;
 		return (ctx.hostCom != null ? ctx.hostCom : ctx).displaySpec == null;
@@ -1877,7 +1877,7 @@ class TypeFields {
 			// @:this is prepended to the abstract this argument. LocalDce's `keep` tests exactly that meta,
 			// so without it a store to the abstract this in an impl body reads as a dead store and is
 			// removed.
-			v.meta = [{name: ":this", params: [], pos: hxc.ast.Position.nullPos}].concat(v.meta);
+			v.meta = [({name: ":this", params: [], pos: hxc.ast.Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(v.meta);
 			result.push({v: v, c: null});
 		}
 		// Per argument the name is checked, the default value types and then the variable is allocated.

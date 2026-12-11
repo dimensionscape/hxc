@@ -1261,7 +1261,7 @@ class Inline {
 				var elseExpr = terminal(b);
 				return TypeFunctions.mk(TIf(cond, thenExpr, elseExpr), sharedType([thenExpr, elseExpr]), keepPositions ? e.pos : inlinePos);
 			case TSwitch(c, cases, def):
-				var mappedCases = [for (caseDef in cases) {values: [for (v in caseDef.values) m(v)], expr: terminal(caseDef.expr)}];
+				var mappedCases:Array<TSwitchCase> = [for (caseDef in cases) {values: [for (v in caseDef.values) m(v)], expr: terminal(caseDef.expr)}];
 				var mappedDefault = def == null ? null : terminal(def);
 				var values = [for (caseDef in mappedCases) caseDef.expr];
 				if (mappedDefault != null) values.push(mappedDefault);
@@ -1270,7 +1270,7 @@ class Inline {
 				// A terminal try maps its body and catch branches as terminal; the node takes the branches'
 				// shared type.
 				// The catches (each declared, then mapped) map before the body.
-				var mappedCatches = [for (c in catches) {
+				var mappedCatches:Array<TCatch> = [for (c in catches) {
 					var nv = declareVar(c.v);
 					subst.set(c.v.id, substLocal(nv, c.v.pos));
 					{v: nv, expr: terminal(c.expr)};
@@ -1486,13 +1486,13 @@ class Inline {
 				// aborts.
 				// A case's body maps before its values.
 				var ms = m(subject);
-				var mc = [for (c in cases) { var body = m(c.expr); {values: [for (v in c.values) m(v)], expr: body}; }];
+				var mc:Array<TSwitchCase> = [for (c in cases) { var body = m(c.expr); {values: [for (v in c.values) m(v)], expr: body}; }];
 				TSwitch(ms, mc, def == null ? null : m(def));
 			case TTry(e1, catches):
 				// Try branches map with the current term flag (non-terminal here); each catch variable
 				// re-declares as a fresh local.
 				// The catches map before the body.
-				var mc = [for (c in catches) {
+				var mc:Array<TCatch> = [for (c in catches) {
 					var nv = declareVar(c.v);
 					subst.set(c.v.id, substLocal(nv, c.v.pos));
 					{v: nv, expr: m(c.expr)};

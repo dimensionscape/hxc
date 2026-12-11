@@ -7,7 +7,43 @@ package hxc.codegen.hl;
 // nameOrigin stands for the OCaml string `name` is: two fields with the same origin hold one physical string,
 // which hl2c's Marshal of a type description writes once (HlcOcaml.fieldTuple). A vfield's is its class
 // field's TypeFunctions.nameOrigin; null gives the field a string of its own.
-typedef HlField = {name:String, nameIndex:Int, t:HlType, ?nameOrigin:{}};
+// The records there are most of are classes: an anonymous structure costs several times an object with
+// the same fields, on either host.
+@:structInit
+class HlField {
+	public var name:String;
+	public var nameIndex:Int;
+	public var t:HlType;
+	public var nameOrigin:Null<{}>;
+	public function new(name:String, nameIndex:Int, t:HlType, ?nameOrigin:{}) {
+		this.name = name;
+		this.nameIndex = nameIndex;
+		this.t = t;
+		this.nameOrigin = nameOrigin;
+	}
+}
+
+// A class proto's pindex entry.
+@:structInit
+class HlFieldIndex {
+	public var index:Int;
+	public var t:HlType;
+	public function new(index:Int, t:HlType) {
+		this.index = index;
+		this.t = t;
+	}
+}
+
+// A function's debug name of a register (hlcode.ml: fundecl.assigns).
+@:structInit
+class HlRegName {
+	public var name:Int;
+	public var reg:Int;
+	public function new(name:Int, reg:Int) {
+		this.name = name;
+		this.reg = reg;
+	}
+}
 
 // hlcode.ml: class_proto
 typedef HlClassProto = {
@@ -20,7 +56,7 @@ typedef HlClassProto = {
 	pnfields:Int,
 	pfields:Array<HlField>,
 	// Lookups only: nothing in genhl.ml or hlcode.ml iterates these.
-	pindex:Map<String, {index:Int, t:HlType}>,
+	pindex:Map<String, HlFieldIndex>,
 	pfunctions:Map<String, Int>,
 	// in the order of genhl's PMap.add calls; one that replaces an equal key keeps the first one's place
 	pinterfaces:Array<{t:HlType, index:Int}>,
@@ -52,12 +88,20 @@ typedef HlEnumProto = {
 }
 
 // hlcode.ml: field_proto. nameOrigin stands for the OCaml string fname is, as in HlField.
-typedef HlFieldProto = {
-	fname:String,
-	fid:Int,
-	fmethod:Int,
-	fvirtual:Null<Int>,
-	?nameOrigin:{}
+@:structInit
+class HlFieldProto {
+	public var fname:String;
+	public var fid:Int;
+	public var fmethod:Int;
+	public var fvirtual:Null<Int>;
+	public var nameOrigin:Null<{}>;
+	public function new(fname:String, fid:Int, fmethod:Int, fvirtual:Null<Int>, ?nameOrigin:{}) {
+		this.fname = fname;
+		this.fid = fid;
+		this.fmethod = fmethod;
+		this.fvirtual = fvirtual;
+		this.nameOrigin = nameOrigin;
+	}
 }
 
 // hlcode.ml: virtual_proto
@@ -225,14 +269,34 @@ class HlDebugPos {
 }
 
 // hlcode.ml: fundecl
-typedef HlFunction = {
-	fpath:{cls:String, name:String},
-	findex:Int,
-	ftype:HlType,
-	regs:Array<HlType>,
-	code:Array<HlOp>,
-	debug:Array<HlDebugPos>,
-	assigns:Array<{name:Int, reg:Int}>
+@:structInit
+class HlFunPath {
+	public var cls:String;
+	public var name:String;
+	public function new(cls:String, name:String) {
+		this.cls = cls;
+		this.name = name;
+	}
+}
+
+@:structInit
+class HlFunction {
+	public var fpath:HlFunPath;
+	public var findex:Int;
+	public var ftype:HlType;
+	public var regs:Array<HlType>;
+	public var code:Array<HlOp>;
+	public var debug:Array<HlDebugPos>;
+	public var assigns:Array<HlRegName>;
+	public function new(fpath:HlFunPath, findex:Int, ftype:HlType, regs:Array<HlType>, code:Array<HlOp>, debug:Array<HlDebugPos>, assigns:Array<HlRegName>) {
+		this.fpath = fpath;
+		this.findex = findex;
+		this.ftype = ftype;
+		this.regs = regs;
+		this.code = code;
+		this.debug = debug;
+		this.assigns = assigns;
+	}
 }
 
 // hlcode.ml: code. ints are 32-bit values (Int32 in OCaml).

@@ -7514,7 +7514,7 @@ class Typer {
 			var at = opt ? ctx.com.basic.tnull(cf.type) : cf.type;
 			var v = TypeFunctions.allocVar(VGenerated, cf.name, at, cf.namePos);
 			// What a @:structInit subclass reads back as this constructor's arguments.
-			if (opt && !TypeFunctions.hasMeta(":optional", v.meta)) v.meta = [{name: ":optional", params: [], pos: Position.nullPos}].concat(v.meta);
+			if (opt && !TypeFunctions.hasMeta(":optional", v.meta)) v.meta = [({name: ":optional", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(v.meta);
 			args.unshift({v: v});
 			sigArgs.unshift({name: cf.name, opt: opt, t: at});
 			// The synthesized assignments all carry the class position, not each field's own position.

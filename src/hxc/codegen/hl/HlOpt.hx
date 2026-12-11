@@ -113,7 +113,7 @@ typedef HlRctx = {
 	regMap:Array<Int>
 }
 
-typedef HlOptAssign = {name:Int, reg:Int};
+typedef HlOptAssign = hxc.codegen.hl.HlCode.HlRegName;
 
 class HlOpt {
 	static inline var BIT_REGS = 30;

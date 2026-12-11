@@ -85,18 +85,49 @@ enum DisplayKind {
 	DKCall; DKDot; DKStructure; DKMarked; DKPattern(b:Bool);
 }
 
-typedef PlacedName = {name:String, pos:Position};
+@:structInit
+class PlacedName {
+	public var name:String;
+	public var pos:Position;
+	public function new(name:String, pos:Position) {
+		this.name = name;
+		this.pos = pos;
+	}
+}
 
-typedef TypePath = {
-	tpackage:Array<String>,
-	tname:String,
-	tparams:Array<TypeParamOrConst>,
-	tsub:Null<String>,
-};
+@:structInit
+class TypePath {
+	public var tpackage:Array<String>;
+	public var tname:String;
+	public var tparams:Array<TypeParamOrConst>;
+	public var tsub:Null<String>;
+	public function new(tpackage:Array<String>, tname:String, tparams:Array<TypeParamOrConst>, tsub:Null<String>) {
+		this.tpackage = tpackage;
+		this.tname = tname;
+		this.tparams = tparams;
+		this.tsub = tsub;
+	}
+}
 
-typedef PlacedTypePath = {path:TypePath, pos:Position};
+@:structInit
+class PlacedTypePath {
+	public var path:TypePath;
+	public var pos:Position;
+	public function new(path:TypePath, pos:Position) {
+		this.path = path;
+		this.pos = pos;
+	}
+}
 
-typedef TypeHint = {ct:ComplexType, pos:Position};
+@:structInit
+class TypeHint {
+	public var ct:ComplexType;
+	public var pos:Position;
+	public function new(ct:ComplexType, pos:Position) {
+		this.ct = ct;
+		this.pos = pos;
+	}
+}
 
 enum TypeParamOrConst {
 	TPType(t:TypeHint);
@@ -127,38 +158,79 @@ class DocBlock {
 
 typedef Documentation = Null<DocBlock>;
 
-typedef MetadataEntry = {name:String, params:Array<Expr>, pos:Position};
+@:structInit
+class MetadataEntry {
+	public var name:String;
+	public var params:Array<Expr>;
+	public var pos:Position;
+	public function new(name:String, params:Array<Expr>, pos:Position) {
+		this.name = name;
+		this.params = params;
+		this.pos = pos;
+	}
+}
 typedef Metadata = Array<MetadataEntry>;
 
-typedef TypeParam = {
-	tpName:PlacedName,
-	tpParams:Array<TypeParam>,
-	tpConstraints:Null<TypeHint>,
-	tpDefault:Null<TypeHint>,
-	tpMeta:Metadata,
-};
+@:structInit
+class TypeParam {
+	public var tpName:PlacedName;
+	public var tpParams:Array<TypeParam>;
+	public var tpConstraints:Null<TypeHint>;
+	public var tpDefault:Null<TypeHint>;
+	public var tpMeta:Metadata;
+	public function new(tpName:PlacedName, tpParams:Array<TypeParam>, tpConstraints:Null<TypeHint>, tpDefault:Null<TypeHint>, tpMeta:Metadata) {
+		this.tpName = tpName;
+		this.tpParams = tpParams;
+		this.tpConstraints = tpConstraints;
+		this.tpDefault = tpDefault;
+		this.tpMeta = tpMeta;
+	}
+}
 
-typedef FunctionArg = {
-	name:PlacedName,
-	opt:Bool,
-	meta:Metadata,
-	type:Null<TypeHint>,
-	value:Null<Expr>,
-};
+@:structInit
+class FunctionArg {
+	public var name:PlacedName;
+	public var opt:Bool;
+	public var meta:Metadata;
+	public var type:Null<TypeHint>;
+	public var value:Null<Expr>;
+	public function new(name:PlacedName, opt:Bool, meta:Metadata, type:Null<TypeHint>, value:Null<Expr>) {
+		this.name = name;
+		this.opt = opt;
+		this.meta = meta;
+		this.type = type;
+		this.value = value;
+	}
+}
 
-typedef Func = {
-	fParams:Array<TypeParam>,
-	fArgs:Array<FunctionArg>,
-	fType:Null<TypeHint>,
-	fExpr:Null<Expr>,
-};
+@:structInit
+class Func {
+	public var fParams:Array<TypeParam>;
+	public var fArgs:Array<FunctionArg>;
+	public var fType:Null<TypeHint>;
+	public var fExpr:Null<Expr>;
+	public function new(fParams:Array<TypeParam>, fArgs:Array<FunctionArg>, fType:Null<TypeHint>, fExpr:Null<Expr>) {
+		this.fParams = fParams;
+		this.fArgs = fArgs;
+		this.fType = fType;
+		this.fExpr = fExpr;
+	}
+}
 
 enum Access {
 	APublic; APrivate; AStatic; AOverride; ADynamic; AInline; AMacro; AFinal;
 	AExtern; AAbstract; AOverload;
 }
 
-typedef PlacedAccess = {access:Access, pos:Position};
+@:structInit
+class PlacedAccess {
+	public var access:Access;
+	public var pos:Position;
+	public function new(access:Access, pos:Position) {
+		this.access = access;
+		this.pos = pos;
+	}
+}
 
 enum ClassFieldKind {
 	FVar(t:Null<TypeHint>, e:Null<Expr>);
@@ -195,22 +267,69 @@ class ClassField {
 	}
 }
 
-typedef EVar = {
-	evName:PlacedName,
-	evFinal:Bool,
-	evStatic:Bool,
-	evType:Null<TypeHint>,
-	evExpr:Null<Expr>,
-	evMeta:Metadata,
-};
+@:structInit
+class EVar {
+	public var evName:PlacedName;
+	public var evFinal:Bool;
+	public var evStatic:Bool;
+	public var evType:Null<TypeHint>;
+	public var evExpr:Null<Expr>;
+	public var evMeta:Metadata;
+	public function new(evName:PlacedName, evFinal:Bool, evStatic:Bool, evType:Null<TypeHint>, evExpr:Null<Expr>, evMeta:Metadata) {
+		this.evName = evName;
+		this.evFinal = evFinal;
+		this.evStatic = evStatic;
+		this.evType = evType;
+		this.evExpr = evExpr;
+		this.evMeta = evMeta;
+	}
+}
 
 // nameOrigin: what the name's OCaml string stands for when a macro gave it, or a copy kept it
 // (Ast.objectFieldNameOrigin).
-typedef ObjectField = {name:String, pos:Position, quotes:QuoteStatus, expr:Expr, ?nameOrigin:{}};
+@:structInit
+class ObjectField {
+	public var name:String;
+	public var pos:Position;
+	public var quotes:QuoteStatus;
+	public var expr:Expr;
+	public var nameOrigin:Null<{}>;
+	public function new(name:String, pos:Position, quotes:QuoteStatus, expr:Expr, ?nameOrigin:{}) {
+		this.name = name;
+		this.pos = pos;
+		this.quotes = quotes;
+		this.expr = expr;
+		this.nameOrigin = nameOrigin;
+	}
+}
 
-typedef SwitchCase = {values:Array<Expr>, guard:Null<Expr>, expr:Null<Expr>, pos:Position};
+@:structInit
+class SwitchCase {
+	public var values:Array<Expr>;
+	public var guard:Null<Expr>;
+	public var expr:Null<Expr>;
+	public var pos:Position;
+	public function new(values:Array<Expr>, guard:Null<Expr>, expr:Null<Expr>, pos:Position) {
+		this.values = values;
+		this.guard = guard;
+		this.expr = expr;
+		this.pos = pos;
+	}
+}
 
-typedef Catch = {name:PlacedName, type:Null<TypeHint>, expr:Expr, pos:Position};
+@:structInit
+class Catch {
+	public var name:PlacedName;
+	public var type:Null<TypeHint>;
+	public var expr:Expr;
+	public var pos:Position;
+	public function new(name:PlacedName, type:Null<TypeHint>, expr:Expr, pos:Position) {
+		this.name = name;
+		this.type = type;
+		this.expr = expr;
+		this.pos = pos;
+	}
+}
 
 enum ExprDef {
 	EConst(c:Constant);
@@ -795,8 +914,13 @@ class Ast {
 	}
 
 	// fieldNameOrigin for an object declaration's field.
-	public static inline function objectFieldNameOrigin(f:ObjectField):{}
-		return f.nameOrigin != null ? f.nameOrigin : f;
+	// Through a marker too: a typed key and an anonymous type's field hold the origin, and would hold the
+	// field's parsed value with it.
+	public static function objectFieldNameOrigin(f:ObjectField):{} {
+		var o = f.nameOrigin;
+		if (o == null) f.nameOrigin = o = new NameOrigin();
+		return o;
+	}
 
 	public static function mapExpr(loop:Expr->Expr, e:Expr):Expr {
 		var def = switch e.expr {

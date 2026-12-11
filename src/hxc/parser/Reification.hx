@@ -398,7 +398,7 @@ class Reification {
 				]);
 			case CTOptional(t): ce("TOptional", [toTypeHint(t)]);
 			case CTNamed(n, t): ce("TNamed", [toString(n.name, n.pos), toTypeHint(t)]);
-			case CTIntersection(tl): ce("TIntersection", [toArray(function(a, pp) return toCType(a.ct, a.pos), tl, p)]);
+			case CTIntersection(tl): ce("TIntersection", [toArray(function(a:TypeHint, pp) return toCType(a.ct, a.pos), tl, p)]);
 		}
 	}
 

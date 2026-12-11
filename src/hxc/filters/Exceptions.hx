@@ -503,7 +503,7 @@ class Exceptions {
 				case TTry(e1, catches):
 					// Only the TRY body recurses; catch bodies are used as-is, so a nested try inside a catch gets
 					// no stack save.
-					var nc = [for (c in catches) {
+					var nc:Array<TCatch> = [for (c in catches) {
 						var body = c.expr;
 						if (TypeFunctions.hasMeta(":needsExceptionStack", c.v.meta)) {
 							var stmts = switch (body.expr) {

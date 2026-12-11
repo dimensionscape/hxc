@@ -72,7 +72,7 @@ class HlMethodContext {
 	public var mcaptreg = 0;
 	public var mcurpos:Position = Position.nullPos;
 	// List.rev of the OCaml list: in the order the assigns were made
-	public var massign:Array<{name:Int, reg:Int}> = [];
+	public var massign:Array<hxc.codegen.hl.HlCode.HlRegName> = [];
 
 	// genhl.ml: method_context
 	public function new(id:Int, t:HlType, captured:HlMethodCapture, hasthis:Bool) {

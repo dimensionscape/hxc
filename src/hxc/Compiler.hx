@@ -432,8 +432,6 @@ class Compiler {
 				// The request compiles in this process over the persistent caches; a failing compile aborts
 				// only the request.
 				resetForNextRequest();
-				// The next request types from the declarations this one leaves.
-				hxc.typing.TypeFields.keepSyntax = true;
 				// A request reuses cache-valid modules and only re-types the dirty subgraph;
 				// HXC_SERVER_NOREUSE=1 falls back to full recompilation.
 				// Only ever set here (the in-process wait server), so a one-shot compile is untouched.
@@ -4337,7 +4335,7 @@ class Compiler {
 				var fields:Array<hxc.ast.Ast.ClassField> = [];
 				for (dd in cfile.decls) switch (dd.decl) {
 					case EStatic(sd): fields.push({cffName: sd.dName, cffDoc: sd.dDoc, cffPos: dd.pos, cffMeta: sd.dMeta,
-						cffAccess: [{access: AStatic, pos: Position.nullPos}].concat(sd.dFlags), cffKind: sd.dData});
+						cffAccess: [({access: AStatic, pos: Position.nullPos} : PlacedAccess)].concat(sd.dFlags), cffKind: sd.dData});
 					case _:
 				}
 				ctx.declSet(Context.pathKey(c.path), {decl: EClass({dName: {name: c.path.name, pos: c.namePos},

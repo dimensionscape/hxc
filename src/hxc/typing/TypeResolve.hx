@@ -877,7 +877,7 @@ class TypeResolve {
 		if (ctx.defines.rawDefined("haxe_next")) meta.reverse();
 		for (m in meta) if (m.name == ":autoBuild") {
 			var pos = new Position(c.pos.file, c.pos.min, c.pos.min);
-			c.meta = [{name: ":build", params: m.params, pos: pos}, m].concat(c.meta);
+			c.meta = [new MetadataEntry(":build", m.params, pos), m].concat(c.meta);
 		}
 	}
 
@@ -2440,7 +2440,7 @@ class TypeResolve {
 		}
 		// An enum whose every constructor takes no argument is FLAT, and carries the meta that unification
 		// tests for a haxe.FlatEnum constraint.
-		if (isFlat) e.meta = [{name: hxc.core.TypeUnification.Meta.FlatEnum, params: [], pos: Position.nullPos}].concat(e.meta);
+		if (isFlat) e.meta = [({name: hxc.core.TypeUnification.Meta.FlatEnum, params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(e.meta);
 	}
 
 	// Field-type resolution: the part of creating a variable, method or property field that
@@ -2460,12 +2460,12 @@ class TypeResolve {
 				// copies its
 				// :value.
 				dropGeneratedMeta(cf);
-				if (eo != null) cf.meta = [{name: ":value", params: [valueExpr(eo)], pos: Position.nullPos}].concat(cf.meta);
+				if (eo != null) cf.meta = [({name: ":value", params: [valueExpr(eo)], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cf.meta);
 			case FProp(_, _, th, eo):
 				// A property's hint loads as a type hint as well.
 				if (th != null) cf.type = Typeload.loadTypeHint(ctx, typeParams, th);
 				dropGeneratedMeta(cf);
-				if (eo != null) cf.meta = [{name: ":value", params: [valueExpr(eo)], pos: Position.nullPos}].concat(cf.meta);
+				if (eo != null) cf.meta = [({name: ":value", params: [valueExpr(eo)], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cf.meta);
 			case FFun(fd):
 				// Method -> TFun(args, ret). Faithful: optional arg -> Null<T>; missing hint
 				// > fresh mono (the typer infers it).

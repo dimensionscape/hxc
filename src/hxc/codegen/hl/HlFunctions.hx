@@ -181,7 +181,7 @@ class HlFunctions {
 	}
 
 	// genhl.ml: make_fun
-	public static function makeFun(ctx:HlContext, name:{cls:String, name:String}, fidx:Int, f:TFunc, cthis:Null<TClass>,
+	public static function makeFun(ctx:HlContext, name:hxc.codegen.hl.HlCode.HlFunPath, fidx:Int, f:TFunc, cthis:Null<TClass>,
 			cparent:Null<HlMethodCapture>, ?genContent:Void->Void):HlMethodCapture {
 		var old = ctx.m;
 		var capt = buildCaptureVars(ctx, f);

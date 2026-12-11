@@ -118,7 +118,7 @@ class Filters {
 				return;
 			}
 			var cf = TypeFunctions.mkField(name, v.type, v.pos, v.pos, true, true);
-			cf.meta = [{name: ":noCompletion", params: [], pos: Position.nullPos}].concat(v.meta);
+			cf.meta = [({name: ":noCompletion", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(v.meta);
 			TypeFunctions.addClassFieldFlag(cf, CfNoLookup);
 			if (eo != null) {
 				function check(e:TExpr):Void {
@@ -437,8 +437,8 @@ class Filters {
 					var saved = [for (k => x in varInits) {k: k, x: x}];
 					var e1b = loop(e1);
 					for (s in saved) varInits.set(s.k, s.x);
-					var catches2 = [for (c in catches) {
-						var c2 = {v: c.v, expr: loop(c.expr)};
+					var catches2:Array<TCatch> = [for (c in catches) {
+						var c2:TCatch = {v: c.v, expr: loop(c.expr)};
 						for (s in saved) varInits.set(s.k, s.x);
 						c2;
 					}];
@@ -446,8 +446,8 @@ class Filters {
 				case TSwitch(e1, cases, edef):
 					var e1 = loop(e1);
 					var saved = [for (k => x in varInits) {k: k, x: x}];
-					var cases2 = [for (c in cases) {
-						var c2 = {values: c.values, expr: loop(c.expr)};
+					var cases2:Array<TSwitchCase> = [for (c in cases) {
+						var c2:TSwitchCase = {values: c.values, expr: loop(c.expr)};
 						for (s in saved) varInits.set(s.k, s.x);
 						c2;
 					}];
@@ -1263,6 +1263,17 @@ class Filters {
 		// uncached again.
 		TypeFunctions.tModule(t).extra.processed = hxc.context.ServerCache.compilationStep;
 		switch (t) {
+			// Only the compilation server restores a class (ServerCache, Retyper, the server/type request):
+			// a single compile takes no snapshot, which is a record a local and four a field. What saving
+			// does to the fields themselves still happens.
+			case TClassDecl(c) if (!hxc.context.ServerCache.cacheMode && com.displaySpec == null):
+				inline function mark(f:TClassField):Void {
+					TypeFunctions.addClassFieldFlag(f, CfPostProcessed);
+					for (o in f.overloads) TypeFunctions.addClassFieldFlag(o, CfPostProcessed);
+				}
+				if (c.constructor != null) mark(c.constructor);
+				for (f in c.orderedFields) mark(f);
+				for (f in c.orderedStatics) mark(f);
 			case TClassDecl(c):
 				var vars:Array<{v:TVar, t:T}> = [];
 				function saveVars(e:TExpr):Void {

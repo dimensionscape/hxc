@@ -471,10 +471,10 @@ class HlGenerate {
 							}
 							if (empty) {
 								var name = prefix + (~/[A-Z]+/g.map(f.name, r -> "_" + r.matched(0))).toLowerCase();
-								f.meta = [{name: ":hlNative", params: [
+								f.meta = [({name: ":hlNative", params: [
 									new Expr(EConst(CString(lib, SDoubleQuotes)), m.pos),
 									new Expr(EConst(CString(name, SDoubleQuotes)), m.pos)
-								], pos: m.pos}].concat(f.meta);
+								], pos: m.pos} : hxc.ast.Ast.MetadataEntry)].concat(f.meta);
 							}
 						case _:
 					}

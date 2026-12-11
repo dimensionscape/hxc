@@ -389,7 +389,7 @@ class TexprTools {
 					mk2(TFor(v2, build(e1), b2));
 				case TTry(e1, catches):
 					// The catches (each var copied, then its body) build before the body.
-					var cl = [for (c in catches) { var v2 = copyVar(c.v); {v: v2, expr: build(c.expr)}; }];
+					var cl:Array<TCatch> = [for (c in catches) { var v2 = copyVar(c.v); {v: v2, expr: build(c.expr)}; }];
 					mk2(TTry(build(e1), cl));
 				case TFunction(f):
 					var args:Array<TFuncArg> = [for (a in f.args) {v: copyVar(a.v), c: a.c}];
@@ -416,7 +416,7 @@ class TexprTools {
 				case TSwitch(e1, cases, edef):
 					// A case's body maps before its values.
 					var b1 = build(e1);
-					var cl = [for (c in cases) { var body = build(c.expr); {values: [for (x in c.values) build(x)], expr: body}; }];
+					var cl:Array<TSwitchCase> = [for (c in cases) { var body = build(c.expr); {values: [for (x in c.values) build(x)], expr: body}; }];
 					mk2(TSwitch(b1, cl, edef == null ? null : build(edef)));
 				case TReturn(eo): mk2(TReturn(eo == null ? null : build(eo)));
 				case TThrow(e1): mk2(TThrow(build(e1)));
@@ -712,7 +712,7 @@ class TexprTools {
 			case TSwitch(e1, cases, def):
 				var e1 = f(e1);
 				// The body maps before the values.
-				var cases = [for (c in cases) { var body = f(c.expr); {values: [for (v in c.values) f(v)], expr: body}; }];
+				var cases:Array<TSwitchCase> = [for (c in cases) { var body = f(c.expr); {values: [for (v in c.values) f(v)], expr: body}; }];
 				mk2(TSwitch(e1, cases, def == null ? null : f(def)));
 			case TTry(e1, catches):
 				var e1 = f(e1);
@@ -820,7 +820,7 @@ class TexprTools {
 				{acc: r.acc, e: mk2(TBlock(r.el))};
 			case TObjectDecl(fl):
 				// Re-reverses to source order
-				var flAcc = [];
+				var flAcc:Array<TObjectField> = [];
 				for (fd in fl) {
 					var r = f(acc, fd.expr);
 					acc = r.acc;
@@ -846,7 +846,7 @@ class TexprTools {
 				var r1 = f(acc, e1);
 				acc = r1.acc;
 				// Cases fold by prepending without a final reverse, so their order comes out reversed.
-				var casesAcc = [];
+				var casesAcc:Array<TSwitchCase> = [];
 				for (c in cases) {
 					var rv = foldmapList(f, acc, c.values);
 					var re = f(rv.acc, c.expr);
@@ -859,7 +859,7 @@ class TexprTools {
 				var r1 = f(acc, e1);
 				acc = r1.acc;
 				// Re-reverses to source order
-				var catchesAcc = [];
+				var catchesAcc:Array<TCatch> = [];
 				for (c in catches) {
 					var r = f(acc, c.expr);
 					acc = r.acc;

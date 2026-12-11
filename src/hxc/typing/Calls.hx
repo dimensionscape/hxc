@@ -1684,11 +1684,12 @@ class Calls {
 			// These three are PREPENDED to the specialization's metadata: it is not a name the user can
 			// complete on or apply a static extension through, and it is marked as an instance of a
 			// generic. All three carry the call position, not the field's.
-			cf2.meta = [
+			var added:Metadata = [
 				{name: ":noCompletion", params: [], pos: callPos},
 				{name: ":noUsing", params: [], pos: callPos},
 				{name: ":genericInstance", params: [], pos: callPos}
-			].concat(cf.meta);
+			];
+			cf2.meta = added.concat(cf.meta);
 		}
 		// The call's own type, a fresh field.
 		function mkCf2(name:String):TClassField

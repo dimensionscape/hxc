@@ -233,7 +233,7 @@ class TexprToExpr {
 				exit();
 			case TTry(e1, catches):
 				ETry(convertExpr(e1), [for (c in catches) {
-					var ct = {ct: convertType(c.v.type), pos: Position.nullPos};
+					var ct:TypeHint = {ct: convertType(c.v.type), pos: Position.nullPos};
 					var ce = convertExpr(c.expr);
 					({name: {name: c.v.name, pos: c.v.pos}, type: ct, expr: ce, pos: ce.pos} : Catch);
 				}]);
