@@ -279,7 +279,67 @@ class Context {
 	// Set after init macros complete; init-only Compiler APIs warn beyond this stage.
 	public var initMacrosDone:Bool = false;
 
-	public var declOfType:StringMap<{decl:TypeDef, pos:Position}>;
+	// The parsed declaration of each type, by type path. Read and written only through declOf, declGet
+	// and declSet below, so that what still asks for a declaration late in the build can be listed, and a
+	// class that is done can let its parsed syntax go.
+	var decls:StringMap<{decl:TypeDef, pos:Position}>;
+
+	public inline function declOf(path:Path, who:String):Null<{decl:TypeDef, pos:Position}> {
+		return declGet(pathKey(path), who);
+	}
+
+	// `who` names the reader, for HXC_DBG_DECLREADS.
+	public function declGet(key:String, who:String):Null<{decl:TypeDef, pos:Position}> {
+		var e = decls.get(key);
+		if (declWatch != null && declPhase != null) declWatched(key, who, e != null);
+		return e;
+	}
+
+	public function declSet(key:String, entry:{decl:TypeDef, pos:Position}):Void {
+		decls.set(key, entry);
+	}
+
+	// Whether a declaration is there, for the debug prints: never counted as a read.
+	public function declPresent(key:String):Bool return decls.exists(key);
+
+	// HXC_DBG_DECLREADS=<directory>: every reader of a declaration once the typing phase has ended (the
+	// filters' first stage mark), one line per reader, phase and call stack, in a file per process:
+	// who, hit or miss, the phase, host or macro world, the stack, the first type asked for. The stack
+	// is only there on a host that has one without extra build flags (.NET).
+	public static var declWatch:Null<String> = Sys.getEnv("HXC_DBG_DECLREADS");
+	// The last stage mark the filters passed; null while the typing phase runs.
+	public static var declPhase:Null<String> = null;
+	static var declWatchSeen:Null<StringMap<Bool>> = null;
+	static var declWatchFile:Null<String> = null;
+
+	function declWatched(key:String, who:String, hit:Bool):Void {
+		var stack = "";
+		#if cs
+		var frames = [];
+		for (it in haxe.CallStack.callStack()) switch (it) {
+			case FilePos(Method(cn, m), _, _, _): frames.push(cn + "." + m);
+			case Method(cn, m): frames.push(cn + "." + m);
+			case _:
+		}
+		// Drop this function and the accessors; keep what tells one late typing path from another.
+		var from = 0;
+		while (from < frames.length && (StringTools.endsWith(frames[from], ".declWatched") || StringTools.endsWith(frames[from], ".declGet")
+			|| StringTools.endsWith(frames[from], ".declOf"))) from++;
+		stack = frames.slice(from, from + 40).join(" < ");
+		#end
+		var line = who + "\t" + (hit ? "hit" : "miss") + "\t" + declPhase + "\t" + (isMacro ? "macro" : "host") + "\t" + stack;
+		if (declWatchSeen == null) {
+			declWatchSeen = new StringMap();
+			declWatchFile = declWatch + "/" + Std.string(Std.int(Sys.time() * 1000) % 100000000) + "-" + Std.string(Std.random(1000000)) + ".txt";
+		}
+		if (declWatchSeen.exists(line)) return;
+		declWatchSeen.set(line, true);
+		try {
+			var o = sys.io.File.append(declWatchFile, false);
+			o.writeString(line + "\t" + key + "\n");
+			o.close();
+		} catch (_:Dynamic) {}
+	}
 	// Each class made from a declaration, with the path its type patches name (an abstract's, for its
 	// implementation) and how many patches were registered when it was made. Haxe 4.3.7 patches a class
 	// when it builds, so one made before a patch was registered (a std class loaded with the core types,
@@ -390,7 +450,23 @@ class Context {
 	 * Key syntax declarations by typed field identity; rebuildFields creates new fields and
 	 * invalidates old entries.
 	 */
-	public var fieldDeclCache:haxe.ds.ObjectMap<TClassField, {d:Null<hxc.ast.Ast.ClassField>}> = new haxe.ds.ObjectMap();
+	var fieldDecls:haxe.ds.ObjectMap<TClassField, {d:Null<hxc.ast.Ast.ClassField>}> = new haxe.ds.ObjectMap();
+
+	// The cached answer for a typed field, null when there is none yet; its `d` is null for a field no
+	// declaration names.
+	public inline function fieldDeclHit(cf:TClassField):Null<{d:Null<hxc.ast.Ast.ClassField>}> {
+		return fieldDecls.get(cf);
+	}
+
+	public inline function fieldDeclSet(cf:TClassField, d:Null<hxc.ast.Ast.ClassField>):Void {
+		fieldDecls.set(cf, {d: d});
+	}
+
+	// HXC_DBG_DROPSYNTAX (EvalMacro.dbgDropSyntax): forget every declaration.
+	public function dbgDropDecls():Void {
+		decls = new StringMap();
+		fieldDecls = new haxe.ds.ObjectMap();
+	}
 	public var posInfosFiles:StringMap<String> = new StringMap();
 	public var posInfosCwd:Int = -1;
 	public var posInfosClassPath:Null<Array<String>> = null;
@@ -525,7 +601,7 @@ class Context {
 		this.resourceOrder = [];
 		this.features = new StringMap();
 		this.initMacros = [];
-		this.declOfType = new StringMap();
+		this.decls = new StringMap();
 		this.diagnostics = [];
 		// Initialize default-disabled warnings with WMDisable options.
 		this.warningOptions = [[for (w in hxc.core.WarningList.disabledWarnings) {warning: w, mode: WMDisable}]];
@@ -569,7 +645,7 @@ class Context {
 		types = [];
 		resources = new StringMap();
 		resourceOrder = [];
-		declOfType = new StringMap();
+		decls = new StringMap();
 		classPatchMarks = new haxe.ds.ObjectMap();
 		declErrored = new StringMap();
 		declBuiltBeforeError = new StringMap();
@@ -584,7 +660,7 @@ class Context {
 		moduleToFile = new StringMap();
 		overloadCache = new StringMap();
 		lazyInstalled = new StringMap();
-		fieldDeclCache = new haxe.ds.ObjectMap();
+		fieldDecls = new haxe.ds.ObjectMap();
 		posInfosFiles = new StringMap();
 		droppedFieldDecls = new haxe.ds.ObjectMap();
 		fieldErrorReported = new haxe.ds.ObjectMap();

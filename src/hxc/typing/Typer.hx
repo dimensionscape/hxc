@@ -7493,7 +7493,7 @@ class Typer {
 		// argument, and its assignment is guarded so an omitted arg keeps the declared default. The
 		// default is detected from the AST field list.
 		var hasDefault = new haxe.ds.StringMap<Bool>();
-		var entry = ctx.com.declOfType.get(hxc.context.Context.pathKey(c.path));
+		var entry = ctx.com.declOf(c.path, "Typer.ensureStructInitCtor");
 		if (entry != null) switch (entry.decl) {
 			case EClass(d):
 				for (f in d.dData) switch (f.cffKind) {

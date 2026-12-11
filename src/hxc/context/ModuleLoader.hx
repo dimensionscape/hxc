@@ -332,10 +332,10 @@ class ModuleLoader {
 		c.meta = c.meta.concat(added);
 		// The declaration is replaced, not written into: it may be the server's cached copy.
 		var key = Context.pathKey(c.path);
-		var entry = ctx.declOfType.get(key);
+		var entry = ctx.declGet(key, "ModuleLoader.applyLateClassPatches");
 		if (entry != null) switch (entry.decl) {
 			case EClass(d):
-				ctx.declOfType.set(key, {
+				ctx.declSet(key, {
 					decl: EClass({dName: d.dName, dDoc: d.dDoc, dParams: d.dParams, dMeta: d.dMeta.concat(added), dFlags: d.dFlags, dData: d.dData}),
 					pos: entry.pos
 				});
@@ -855,7 +855,7 @@ class ModuleLoader {
 					// Register field shells before resolving their types and bodies.
 					registerFields(c, d.dData, ctx);
 					decls.push(TClassDecl(c));
-					ctx.declOfType.set(Context.pathKey(path), {decl: EClass(d), pos: p});
+					ctx.declSet(Context.pathKey(path), {decl: EClass(d), pos: p});
 
 				case EEnum(d):
 					var name = d.dName.name;
@@ -905,7 +905,7 @@ class ModuleLoader {
 						case _:
 					}
 					decls.push(TEnumDecl(e));
-					ctx.declOfType.set(Context.pathKey(path), {decl: EEnum(d), pos: p});
+					ctx.declSet(Context.pathKey(path), {decl: EEnum(d), pos: p});
 
 				case ETypedef(d):
 					var name = d.dName.name;
@@ -919,7 +919,7 @@ class ModuleLoader {
 					t.meta = d.dMeta.copy();
 					t.params = hxc.typing.Typeload.typeTypeParams(ctx, path, d.dParams, null, TPHType, m);
 					decls.push(TTypeDecl(t));
-					ctx.declOfType.set(Context.pathKey(path), {decl: ETypedef(d), pos: p});
+					ctx.declSet(Context.pathKey(path), {decl: ETypedef(d), pos: p});
 
 				case EAbstract(d):
 					var name = d.dName.name;
@@ -956,7 +956,7 @@ class ModuleLoader {
 						ctx.delay(Context.PConnectField, function() hxc.typing.InheritDoc.buildAbstractDoc(ctx, aDoc));
 					}
 					decls.push(TAbstractDecl(a));
-					ctx.declOfType.set(Context.pathKey(path), {decl: EAbstract(d), pos: p});
+					ctx.declSet(Context.pathKey(path), {decl: EAbstract(d), pos: p});
 
 					var isCore = TypeFunctions.hasMeta(":coreType", a.meta);
 					if (!(d.dData.length == 0 && isCore)) {
@@ -1000,7 +1000,7 @@ class ModuleLoader {
 						TypeFunctions.addClassFlag(c, CFinal);
 						registerFields(c, implFields, ctx);
 						decls.push(TClassDecl(c));
-						ctx.declOfType.set(Context.pathKey(implPath), {decl: implDecl, pos: p});
+						ctx.declSet(Context.pathKey(implPath), {decl: implDecl, pos: p});
 						a.impl = c;
 					}
 			}
@@ -1033,7 +1033,7 @@ class ModuleLoader {
 			// `overload function` is rejected on Java as if the target had no native overloads.
 			registerFields(c, fields, ctx);
 			decls.push(TClassDecl(c));
-			ctx.declOfType.set(Context.pathKey(fieldsPath), {decl: EClass({
+			ctx.declSet(Context.pathKey(fieldsPath), {decl: EClass({
 				dName: {name: fieldsPath.name, pos: firstPos}, dDoc: null, dParams: [], dMeta: [],
 				dFlags: [HPrivate], dData: fields
 			}), pos: firstPos});
@@ -1191,7 +1191,7 @@ class ModuleLoader {
 				if (!sameClassPath(path, c.path)) continue;
 				var changed:Array<ClassField> = [];
 				var missing:Array<ClassField> = [];
-				var entry = ctx.declOfType.get(Context.pathKey(c.path));
+				var entry = ctx.declOf(c.path, "ModuleLoader.refreshClassFieldsFromCurrentDefines");
 				var oldD:Null<Definition<ClassFlag, Array<ClassField>>> = null;
 				if (entry != null) switch (entry.decl) {
 					case EClass(od): oldD = od;
@@ -2727,7 +2727,7 @@ class ModuleLoader {
 			dName: {name: c.path.name, pos: c.pos}, dDoc: null, dParams: [], dMeta: c.meta,
 			dFlags: [HPrivate], dData: abstractImplFields(ctx, c, a, d)
 		};
-		ctx.declOfType.set(Context.pathKey(c.path), {decl: EClass(implDef), pos: c.pos});
+		ctx.declSet(Context.pathKey(c.path), {decl: EClass(implDef), pos: c.pos});
 	}
 
 	// The abstract's own fields as the IMPL class declares them (the `this` argument injected, `new`

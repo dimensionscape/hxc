@@ -750,7 +750,7 @@ class EvalMacro {
 				var added = hxc.context.ModuleLoader.addTypeDeclsToModule(com, existing, types, imports, usings, dp);
 				for (mt in added) switch (mt) {
 					case TClassDecl(c):
-						var def = com.declOfType.get(Context.pathKey(c.path));
+						var def = com.declOf(c.path, "EvalMacro.registerContext");
 						if (def != null) switch (def.decl) {
 							case EClass(d): hxc.typing.TypeResolve.resolveClass(com, c, d, def.pos);
 							case _:
@@ -1341,7 +1341,7 @@ class EvalMacro {
 		// are done. A build that returned null leaves the fields it was given, which nothing has resolved
 		// yet.
 		if (c.hxcFieldsDeferred) {
-			var declEntry = com.declOfType.get(Context.pathKey(c.path));
+			var declEntry = com.declOf(c.path, "EvalMacro.runClassBuildMacros");
 			switch (declEntry == null ? null : declEntry.decl) {
 				case EClass(d):
 					// The FINAL field list is checked, the builds' included (a duplicate name, a variable
@@ -1610,7 +1610,7 @@ class EvalMacro {
 	}
 
 	static function runBuildInner(com:Context, c:TClass, entry:MetadataEntry):Void {
-		var declEntry = com.declOfType.get(Context.pathKey(c.path));
+		var declEntry = com.declOf(c.path, "EvalMacro.runBuildInner");
 		if (declEntry == null) return;
 		var d = switch (declEntry.decl) { case EClass(dd): dd; case _: return; };
 		var newFields = callBuildMacro(com, entry, c.module, c, TInst(c, TypeFunctions.extractParamTypes(c.params)),
@@ -1629,7 +1629,7 @@ class EvalMacro {
 			case _:
 		}
 		var newDef:Definition<ClassFlag, Array<ClassField>> = {dName: d.dName, dDoc: d.dDoc, dParams: d.dParams, dMeta: d.dMeta, dFlags: d.dFlags, dData: newFields};
-		com.declOfType.set(Context.pathKey(c.path), {decl: EClass(newDef), pos: declEntry.pos});
+		com.declSet(Context.pathKey(c.path), {decl: EClass(newDef), pos: declEntry.pos});
 		// Only the declaration changes here. The class's fields are made once, from the list the LAST build
 		// leaves (runClassBuildMacros): a later build can still remove or rewrite what this one returned, so
 		// nothing between two builds is registered, resolved or checked.
@@ -2509,8 +2509,7 @@ class EvalMacro {
 		function drop(c:Null<Context>):Void {
 			if (c == null || seen.indexOf(c) >= 0) return;
 			seen.push(c);
-			c.declOfType = new haxe.ds.StringMap();
-			c.fieldDeclCache = new haxe.ds.ObjectMap();
+			c.dbgDropDecls();
 			c.classSlots = [];
 			drop(c.coreApiCtx);
 			drop(c.hostCom);

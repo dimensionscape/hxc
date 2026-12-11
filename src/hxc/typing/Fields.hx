@@ -897,7 +897,7 @@ class Fields {
 		if (cf0 == null) return null;
 		if (!isMacroPackage) switch (cf0.type) {
 			case TMono(r) if (r.type == null):
-				var entry = ctx.com.declOfType.get(hxc.context.Context.pathKey(uc.path));
+				var entry = ctx.com.declOf(uc.path, "Fields.tryUsingClass");
 				if (entry != null) switch (entry.decl) {
 					case EClass(d): TypeResolve.resolveClassFields(ctx.com, uc, d, entry.pos);
 					case _:

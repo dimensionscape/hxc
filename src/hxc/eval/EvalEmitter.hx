@@ -1279,8 +1279,8 @@ class EvalEmitter {
 			var key = hxc.context.Context.pathKey(cls.path);
 			Sys.println("[force] " + cls.path.name
 				+ " world=" + (initCom == mw ? "macro" : "host")
-				+ " decl=" + (initCom != null && initCom.declOfType.get(key) != null)
-				+ " mwHasDecl=" + (mw != null && mw.declOfType.get(key) != null));
+				+ " decl=" + (initCom != null && initCom.declPresent(key))
+				+ " mwHasDecl=" + (mw != null && mw.declPresent(key)));
 		}
 		if (initCom != null) try hxc.typing.TypeFields.forceClassFields(initCom, cls) catch (_:Dynamic) {}
 	}

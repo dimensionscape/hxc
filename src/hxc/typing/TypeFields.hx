@@ -343,7 +343,7 @@ class TypeFields {
 		var n = m.types.length;
 		for (mt in m.types) switch (mt) {
 			case TClassDecl(c):
-				var entry = ctx.declOfType.get(Context.pathKey(c.path));
+				var entry = ctx.declOf(c.path, "TypeFields.declaredFieldShape");
 				if (entry != null) switch (entry.decl) {
 					case EClass(d): n = n * 31 + d.dData.length;
 					case _:
@@ -512,7 +512,7 @@ class TypeFields {
 				if (autoBuildFrom != null) for (h in autoBuildFrom) TypeResolve.inheritAutoBuild(ctx, c, h);
 				hxc.eval.EvalMacro.runClassBuildMacros(ctx, c);
 				fieldsAwaited.remove(c);
-				var entry = ctx.declOfType.get(Context.pathKey(c.path));
+				var entry = ctx.declOf(c.path, "TypeFields.buildClass");
 				if (entry != null) switch (entry.decl) {
 					case EClass(d):
 						addImplicitInterfaceFields(c);
@@ -623,7 +623,7 @@ class TypeFields {
 				case TClassDecl(c):
 					TypeResolve.forceQueuedBuild(c);
 					addImplicitInterfaceFields(c);
-					var entry = ctx.declOfType.get(Context.pathKey(c.path));
+					var entry = ctx.declOf(c.path, "TypeFields.installModuleFieldsInner");
 					if (entry == null) continue;
 					switch (entry.decl) {
 						case EClass(d): installClassFields(ctx, c, d, m, pending);
@@ -732,7 +732,7 @@ class TypeFields {
 	public static function installClassOnDemand(ctx:Context, c:TClass):Void {
 		if (c.hxcInstallStarted || c.module == null || c.module.extra.resolved < 1) return;
 		TypeResolve.forceQueuedBuild(c);
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeFields.installClassOnDemand");
 		if (entry == null) return;
 		switch (entry.decl) {
 			case EClass(d):
@@ -1172,7 +1172,7 @@ class TypeFields {
 	// types only the rewritten class, so the cost stays proportional to the fields actually added.
 	public static function forceClassFields(ctx:Context, c:TClass):Void {
 		TypeResolve.forceQueuedBuild(c);
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeFields.forceClassFields");
 		if (entry == null) return;
 		var d = switch (entry.decl) { case EClass(dd): dd; case _: return; };
 		var tctx = new TyperContext(ctx);
@@ -1362,15 +1362,15 @@ class TypeFields {
 	// through rebuildFields, which registers new TClassField instances, so keying the memo on the
 	// field object invalidates exactly the entries that could have changed.
 	static function findFieldDecl(ctx:Context, c:TClass, cf:TClassField):Null<ClassField> {
-		var hit = ctx.fieldDeclCache.get(cf);
+		var hit = ctx.fieldDeclHit(cf);
 		if (hit != null) return hit.d;
 		var d = findFieldDeclUncached(ctx, c, cf);
-		ctx.fieldDeclCache.set(cf, {d: d});
+		ctx.fieldDeclSet(cf, d);
 		return d;
 	}
 
 	static function findFieldDeclUncached(ctx:Context, c:TClass, cf:TClassField):Null<ClassField> {
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeFields.findFieldDeclUncached");
 		if (entry == null) return null;
 		var d = switch (entry.decl) { case EClass(dd): dd; case _: return null; };
 		var isAbsImpl = switch (c.kind) { case KAbstractImpl(_): true; case _: false; };
@@ -1554,7 +1554,7 @@ class TypeFields {
 		for (cf in c.orderedStatics) nameDisplay(cf, false);
 		if (c.constructor != null) nameDisplay(c.constructor, true);
 		if (Typer.fieldCompletionFound != null) return;
-		var entry = ctx.declOfType.get(hxc.context.Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeFields.checkModifierDisplayForClass");
 		if (entry == null) return;
 		switch (entry.decl) {
 			case EClass(d):

@@ -85,7 +85,7 @@ class TypeResolve {
 		}
 		for (mt in initOrder) {
 			var info = TypeFunctions.tInfos(mt);
-			var entry = ctx.declOfType.get(Context.pathKey(info.path));
+			var entry = ctx.declOf(info.path, "TypeResolve.resolveModuleInner");
 			if (entry == null) continue; // Synthetic types (e.g. _Fields_, enum module-type) have no decl
 			switch (mt) {
 				case TClassDecl(c):
@@ -136,7 +136,7 @@ class TypeResolve {
 		switch (mt) {
 			case TClassDecl(c): switch (c.kind) {
 				case KAbstractImpl(a):
-					var ad = ctx.declOfType.get(Context.pathKey(a.path));
+					var ad = ctx.declOf(a.path, "TypeResolve.initDecl");
 					if (ad != null) switch (ad.decl) {
 						case EAbstract(dd): impl = {a: a, d: dd, p: ad.pos};
 						case _:
@@ -938,7 +938,7 @@ class TypeResolve {
 			forceQueuedBuild(c);
 			if (c.hxcBuildState == BUILT) return Built;
 		}
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeResolve.forceBuild");
 		if (entry == null) return Built;
 		switch (entry.decl) {
 			case EClass(d):
@@ -966,7 +966,7 @@ class TypeResolve {
 	// work.
 	public static function buildClassFields(ctx:Context, c:TClass, p:Position):Bool {
 		if ((c.hxcBuildState != 0)) return false;
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeResolve.buildClassFields");
 		if (entry == null) return false;
 		switch (entry.decl) {
 			case EClass(d):
@@ -1165,7 +1165,7 @@ class TypeResolve {
 	// constructor by then; hxc builds that one at install.
 	public static function initClassTail(ctx:Context, c:TClass):Void {
 		if (TypeFunctions.hasMeta(":structInit", c.meta)) return;
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeResolve.initClassTail");
 		if (entry == null) return;
 		var d = switch (entry.decl) { case EClass(dd): dd; case _: return; };
 		var isAbsImpl = switch (c.kind) { case KAbstractImpl(_): true; case _: false; };
@@ -1250,7 +1250,7 @@ class TypeResolve {
 		// `override` needs a parent to override. Like the checks above this cannot run at registration -
 		// superClass is not resolved yet, so every legitimately-overriding field in the std would be
 		// reported.
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeResolve.checkInheritedFieldCollisions");
 		if (c.superClass == null && !TypeFunctions.hasClassFlag(c, CInterface)) switch (entry != null ? entry.decl : null) {
 			case EClass(d):
 				for (cff in d.dData) for (acc in cff.cffAccess) if (acc.access == AOverride)
@@ -1291,7 +1291,7 @@ class TypeResolve {
 	// that requires a method to exist. `dynamic` produces the same AccCall and requires nothing, so the
 	// typed field cannot answer this.
 	static function declaresAccessorMethod(ctx:Context, c:TClass, propName:String, isRead:Bool):Bool {
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
+		var entry = ctx.declOf(c.path, "TypeResolve.declaresAccessorMethod");
 		if (entry == null) return false;
 		switch (entry.decl) {
 			case EClass(d):
@@ -1722,7 +1722,7 @@ class TypeResolve {
 	}
 
 	public static function resolveDeferredAbstractOps(ctx:Context, a:TAbstract):Void {
-		var ad = ctx.declOfType.get(Context.pathKey(a.path));
+		var ad = ctx.declOf(a.path, "TypeResolve.resolveDeferredAbstractOps");
 		switch (ad == null ? null : ad.decl) {
 			case EAbstract(d): resolveAbstractOps(ctx, a, d);
 			case _:
@@ -2150,8 +2150,8 @@ class TypeResolve {
 
 	// The rewrite of an implementation whose @:build macros just ran, over the fields they left.
 	public static function buildEnumAbstractAfterBuild(ctx:Context, a:TAbstract):Void {
-		var ad = ctx.declOfType.get(Context.pathKey(a.path));
-		var implEntry = ctx.declOfType.get(Context.pathKey(a.impl.path));
+		var ad = ctx.declOf(a.path, "TypeResolve.buildEnumAbstractAfterBuild");
+		var implEntry = ctx.declOf(a.impl.path, "TypeResolve.buildEnumAbstractAfterBuild#2");
 		switch ([ad == null ? null : ad.decl, implEntry == null ? null : implEntry.decl]) {
 			case [EAbstract(dd), EClass(impl)]:
 				var saved = ctx.currentModule;
@@ -2191,7 +2191,7 @@ class TypeResolve {
 		}
 		// Member-var objects are the same references we just mutated, so they now carry the
 		// static-inline-`@:enum` shape. Rebuild statics/fields/cl_ordered_* from it.
-		var implEntry = ctx.declOfType.get(Context.pathKey(c.path));
+		var implEntry = ctx.declOf(c.path, "TypeResolve.buildEnumAbstractFields");
 		var implFields:Array<ClassField> = switch (implEntry != null ? implEntry.decl : null) {
 			case EClass(impl): impl.dData;
 			case _: null;

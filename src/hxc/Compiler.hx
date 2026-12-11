@@ -586,6 +586,7 @@ class Compiler {
 			return;
 		}
 		var ctx = new Context();
+		Context.declPhase = null;
 		ctx.libraryClassPaths = libraryClassPaths;
 		// The top-level handler holds the same context whose message list the argument handlers have been
 		// appending to, so an argument failure reports through that list rather than past it. Recorded
@@ -4133,7 +4134,7 @@ class Compiler {
 						case _:
 					}
 				} else {
-					var entryDecl = ctx.declOfType.get(Context.pathKey(inf.path));
+					var entryDecl = ctx.declOf(inf.path, "Compiler.checkDisplayMetadata");
 					if (entryDecl != null) switch (entryDecl.decl) {
 						// An abstract's fields are its impl class's (the check runs in that class's init).
 						case EClass(d): for (cff in d.dData) metas.push(cff.cffMeta);
@@ -4337,7 +4338,7 @@ class Compiler {
 						cffAccess: [{access: AStatic, pos: Position.nullPos}].concat(sd.dFlags), cffKind: sd.dData});
 					case _:
 				}
-				ctx.declOfType.set(Context.pathKey(c.path), {decl: EClass({dName: {name: c.path.name, pos: c.namePos},
+				ctx.declSet(Context.pathKey(c.path), {decl: EClass({dName: {name: c.path.name, pos: c.namePos},
 					dDoc: null, dParams: [], dMeta: [], dFlags: [HPrivate], dData: fields}), pos: c.pos});
 				for (cf in c.orderedStatics) {
 					if (!hxc.typing.Typer.atDisplayPos(cf.pos)) continue;
@@ -4353,7 +4354,7 @@ class Compiler {
 				var found = false;
 				for (dd in cfile.decls) switch (dd.decl) {
 					case EClass(cd) if (cd.dName.pos.min == c.namePos.min && cd.dName.pos.max == c.namePos.max):
-						ctx.declOfType.set(Context.pathKey(c.path), {decl: dd.decl, pos: dd.pos});
+						ctx.declSet(Context.pathKey(c.path), {decl: dd.decl, pos: dd.pos});
 						found = true;
 					case EAbstract(ad):
 						// For an abstract's impl class the check works off the ABSTRACT's fields, found by its name

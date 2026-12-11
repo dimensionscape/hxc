@@ -993,6 +993,7 @@ class Filters {
 	static var stageT0:Float = -1;
 	public static var stageTimes:Array<{n:String, t:Float}> = [];
 	public static function stageMark(tag:String):Void {
+		hxc.context.Context.declPhase = tag;
 		if (Sys.getEnv("HXC_DBG_STAGES") == null) return;
 		var now = haxe.Timer.stamp();
 		if (stageT0 >= 0) stageTimes.push({n: tag, t: now - stageT0});
