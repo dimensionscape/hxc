@@ -1388,10 +1388,12 @@ class Compiler {
 				if (platform == Cpp && ctx.defines.rawDefined("cppia"))
 					ModuleLoader.loadModule(ctx, {pack: ["cpp", "cppia"], name: "HostClasses"}, Position.nullPos);
 				tLoad();
+				hxc.filters.Filters.memProbe("parsed");
 				var tType = hxc.core.Timer.timer(["typing"]);
 				var tResolve = hxc.core.Timer.timer(["typing", "resolve"]);
 				TypeResolve.resolveAll(ctx);
 				tResolve();
+				hxc.filters.Filters.memProbe("resolved");
 				var tFields = hxc.core.Timer.timer(["typing", "fields"]);
 				TypeFields.typeAllModules(ctx);
 				tFields();

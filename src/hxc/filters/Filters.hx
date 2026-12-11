@@ -1006,7 +1006,23 @@ class Filters {
 		o.flush();
 	}
 
+	// HXC_DBG_MEM: the live heap after a forced collection, at named points of the build. On hxcpp
+	// "used" counts Immix lines that hold a live object, not the objects' bytes; on .NET it is the bytes.
+	// HXC_DBG_PAUSE=<tag>: stop at that point, print the process id and wait until the file named by
+	// HXC_DBG_PAUSE_FILE exists, so that a heap dump can be taken of exactly that moment.
 	public static function memProbe(tag:String):Void {
+		var pause = Sys.getEnv("HXC_DBG_PAUSE");
+		if (pause != null && pause == tag) {
+			var o = hxc.core.HostStdio.err();
+			#if cs
+			o.writeString("[pause] " + tag + " pid=" + cs.system.diagnostics.Process.GetCurrentProcess().Id + "\n");
+			#else
+			o.writeString("[pause] " + tag + "\n");
+			#end
+			o.flush();
+			var f = Sys.getEnv("HXC_DBG_PAUSE_FILE");
+			while (f != null && !sys.FileSystem.exists(f)) Sys.sleep(0.2);
+		}
 		if (Sys.getEnv("HXC_DBG_MEM") == null) return;
 		#if cpp
 		// Forced major collection first: separates LIVE heap from garbage-awaiting-collection.
@@ -1024,8 +1040,12 @@ class Filters {
 				+ Std.int(cpp.vm.Gc.memInfo64(cpp.vm.Gc.MEM_INFO_USAGE) / 1048576.0) + "MB in "
 				+ Std.int(ms) + "ms\n");
 		}
-		o.writeString("[mem] " + tag + " used=" + Std.string(Std.int(cpp.vm.Gc.memInfo64(cpp.vm.Gc.MEM_INFO_USAGE) / 1048576.0)) + "MB reserved=" + Std.string(Std.int(cpp.vm.Gc.memInfo64(cpp.vm.Gc.MEM_INFO_RESERVED) / 1048576.0)) + "MB
-");
+		o.writeString("[mem] " + tag + " used=" + Std.string(Std.int(cpp.vm.Gc.memInfo64(cpp.vm.Gc.MEM_INFO_USAGE) / 1048576.0)) + "MB reserved=" + Std.string(Std.int(cpp.vm.Gc.memInfo64(cpp.vm.Gc.MEM_INFO_RESERVED) / 1048576.0)) + "MB\n");
+		o.flush();
+		#elseif cs
+		var o = hxc.core.HostStdio.err();
+		var live:Float = cast cs.system.GC.GetTotalMemory(true);
+		o.writeString("[mem] " + tag + " live=" + Std.string(Std.int(live / 1048576.0)) + "MB\n");
 		o.flush();
 		#end
 	}
@@ -1086,6 +1106,9 @@ class Filters {
 			}
 		}
 		hxc.core.PerfCount.walk(com);
+		if (Sys.getEnv("HXC_DBG_DROPSYNTAX") != null) {
+			hxc.eval.EvalMacro.dbgDropSyntax(com);
+		}
 		stageMark("filters:start"); memProbe("filters:start");
 		// Inline from the original body on the next compilation, not the analyzer-transformed one.
 		if (reuse) for (t in newTypes) switch (t) {

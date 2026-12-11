@@ -584,8 +584,11 @@ class HlGenerate {
 		}
 		var code;
 		try {
+			hxc.filters.Filters.memProbe("hl:start");
 			addTypes(ctx, com.types);
+			hxc.filters.Filters.memProbe("hl:types");
 			code = buildCode(ctx, com.types, com.main);
+			hxc.filters.Filters.memProbe("hl:code");
 		} catch (e:Dynamic) {
 			// the TypingError path included: the handle is never leaked
 			if (ctx.dumpOut != null) ctx.dumpOut.close();
@@ -628,6 +631,7 @@ class HlGenerate {
 			tNative();
 		} else {
 			sys.io.File.saveBytes(com.file, HlWriter.write(code, !com.defines.rawDefined("hl_no_debug")));
+			hxc.filters.Filters.memProbe("hl:written");
 		}
 		tWrite();
 		if (com.defines.rawDefined("run")) {

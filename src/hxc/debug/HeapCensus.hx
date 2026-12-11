@@ -18,8 +18,16 @@ class HeapCensus {
 		bytes.set(k, (t == null ? 0.0 : t) + b);
 	}
 
-	static function push(v:Dynamic):Void {
+	// HXC_DBG_HEAPCENSUS_OWNERS: also count every array by its length (0, 1, more) and by the
+	// constructor argument or field that holds it, which is what says where the empty ones come from.
+	static var owners:Bool = false;
+
+	static function push(v:Dynamic, ?owner:String, ?slot:String):Void {
 		if (v == null) return;
+		if (owners && owner != null && Std.isOfType(v, Array) && !visited.exists(v)) {
+			var a:Array<Dynamic> = cast v;
+			tally("Array[" + (a.length == 0 ? "0" : a.length == 1 ? "1" : "n") + "] <- " + owner + "." + slot, 32 + a.length * 8);
+		}
 		switch (Type.typeof(v)) {
 			// Closures are objects too and hxc retains a lot of them (every lazy field type is
 			// one). They cannot be descended into - captured variables are not reflectable - but
@@ -137,6 +145,7 @@ class HeapCensus {
 		bytes = new haxe.ds.StringMap();
 		stack = [];
 		var trace_ = Sys.getEnv("HXC_DBG_HEAPCENSUS_TRACE") != null;
+		owners = Sys.getEnv("HXC_DBG_HEAPCENSUS_OWNERS") != null;
 		var t0 = haxe.Timer.stamp();
 		push(root);
 		var n = 0;
@@ -161,18 +170,22 @@ class HeapCensus {
 			switch (Type.typeof(o)) {
 				case TEnum(en):
 					var ps = Type.enumParameters(o);
-					tally("enum " + Type.getEnumName(en), objBytes(ps.length + 1));
-					for (p in ps) push(p);
+					var en_ = Type.getEnumName(en) + "." + Type.enumConstructor(o);
+					tally("enum " + en_, objBytes(ps.length + 1));
+					for (i in 0...ps.length) push(ps[i], en_, Std.string(i));
 					continue;
 				case TClass(c):
 					cl = c;
 				case _:
 					var nf = 0;
-					for (f in Reflect.fields(o)) {
+					var fs = Reflect.fields(o);
+					fs.sort(Reflect.compare);
+					var key = "{" + fs.join(",") + "}";
+					for (f in fs) {
 						nf++;
-						push(Reflect.field(o, f));
+						push(Reflect.field(o, f), key, f);
 					}
-					tally("{anon}", objBytes(nf));
+					tally(key, objBytes(nf));
 					continue;
 			}
 			var name = Type.getClassName(cl);
@@ -229,7 +242,7 @@ class HeapCensus {
 					continue;
 				}
 				nf++;
-				push(v);
+				push(v, name, f);
 			}
 			tally(name, objBytes(nf));
 		}
@@ -249,7 +262,7 @@ class HeapCensus {
 			+ (stack.length > 0 ? " TRUNCATED(budget)" : "") + " in " + Std.int(haxe.Timer.stamp() - t0) + "s\n");
 		var shown = 0;
 		for (r in rows) {
-			if (shown++ >= 26) break;
+			if (shown++ >= (owners ? 150 : 26)) break;
 			out.writeString("  " + StringTools.lpad(Std.string(Std.int(r.b / 1048576)), " ", 6) + "MB "
 				+ StringTools.lpad(Std.string(r.c), " ", 10) + "x  " + r.n + "\n");
 		}
