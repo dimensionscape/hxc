@@ -1043,7 +1043,15 @@ class TexprToIl {
 		if (EventToIl.isEventVar(cf)) EventToIl.checkValue(g, cls, c, cf);
 		var plan = g.ownerOf.get(cf);
 		if (plan == null || !g.fieldTokens.exists(cf)) throw "internal error: no field " + Globals.sTypePath(c.path) + "." + cf.name;
-		return {token: g.memberOf(plan, staticOwner(plan), cf), sig: g.fieldSigs.get(cf)};
+		// A static of a generic .NET class is one field an instantiation. gencs reaches every one through the
+		// object instantiation (staticOwner), which makes it one for all; a var marked @:hxcPerInstantiation is
+		// reached from an instance method of its class through the instantiation `this` is of, so it can hold
+		// what depends on the type arguments (the runtime Array's empty storage). It is typed without them.
+		// `thisSig` and not the plan's: a constructor's body is a static generic method (__hx_ctor_*), where
+		// the class's type arguments are the method's. Anywhere else (a static method, a closure's class) it is
+		// the object instantiation's field like any static, so such a var is for instance methods alone.
+		var own = thisSig != null && cls == c && TypeFunctions.hasMeta(":hxcPerInstantiation", cf.meta);
+		return {token: g.memberOf(plan, own ? thisSig : staticOwner(plan), cf), sig: g.fieldSigs.get(cf)};
 	}
 
 	// The type arguments of a static or instance field access's class (none for a static).

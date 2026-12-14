@@ -31813,3 +31813,156 @@ class P {
 [compile]
 P.hx:4: characters 27-31 : Unknown identifier : Open
 P.hx:4: characters 27-31 : ... For function argument 'v'
+
+# An array that has no storage yet shares its element type's one zero-length array (the runtime Array's
+# __hx_empty, a static of each instantiation), where hxcs gives each array its own. Nothing a program can do through
+# the Array shows it. @gencs.
+--- empty-array-storage @gencs
+class Box<T> {
+	public var items:Array<T> = [];
+	public function new() {}
+}
+
+class P {
+	static var early:Array<String> = [];
+
+	static function main() {
+		var a:Array<Int> = [], b:Array<Int> = new Array(), s:Array<String> = [], d:Array<Dynamic> = [], f:Array<Float> = [];
+		a.push(1);
+		a.push(2);
+		b.push(7);
+		s.push("x");
+		d.push(1.5);
+		d.push("y");
+		f.unshift(2.5);
+		early.push("e");
+		Sys.println([Std.string(a), Std.string(b), Std.string(s), Std.string(d), Std.string(f), Std.string(early)].join(" "));
+		var e1:Array<Int> = [], e2:Array<Int> = [];
+		Sys.println([Std.string(e1 == e2), Std.string(e1.concat(e2)), Std.string(e1.copy()), "<" + e1.join(",") + ">", Std.string(e1.pop()),
+			Std.string(e1.shift()), Std.string(e1.indexOf(3)), Std.string(e1.lastIndexOf(3)), Std.string(e1.slice(0)), Std.string(e1.splice(0, 1)),
+			Std.string(e1.contains(0)), Std.string(e1.remove(0))].join(" "));
+		e1.reverse();
+		e1.sort((x, y) -> x - y);
+		e1.insert(0, 5);
+		Sys.println([Std.string(e1), Std.string(e2), Std.string([for (x in e2) x]), Std.string(e2.map(x -> x + 1)), Std.string(e2.filter(x -> x > 0))].join(" "));
+		e2.resize(3);
+		e2[1] = 4;
+		var e3:Array<Int> = [];
+		e3[2] = 6;
+		Sys.println([Std.string(e1), Std.string(e2), Std.string(e3), Std.string(new Array<Int>()), Std.string(new Array<Int>().length)].join(" "));
+		var bi = new Box<Int>(), bs = new Box<String>(), bb = new Box<Bool>(), bn = new Box<Null<Int>>(), bx = new Box<Box<Int>>();
+		bi.items.push(3);
+		bs.items.push("s");
+		bb.items.push(true);
+		bn.items.push(null);
+		bx.items.push(bi);
+		Sys.println([Std.string(bi.items), Std.string(bs.items), Std.string(bb.items), Std.string(bn.items), Std.string(bx.items.length),
+			Std.string(new Box<Int>().items), Std.string(new Box<Float>().items.length)].join(" "));
+		var o:Dynamic = new Array<Int>();
+		o.push(1);
+		Sys.println([Std.string(o), Std.string((o : Array<Int>)[0]), Std.string(Std.isOfType(o, Array)),
+			Std.string(Type.getInstanceFields(Array).indexOf("__hx_empty")), Std.string(Reflect.fields(e1).indexOf("__hx_empty"))].join(" "));
+		var many = [for (i in 0...4) ([] : Array<Int>)];
+		for (i in 0...4) for (j in 0...i) many[i].push(j);
+		Sys.println(Std.string(many));
+	}
+}
+===
+[run]
+[1,2] [7] [x] [1.5,y] [2.5] [e]
+false [] [] <> null null -1 -1 [] [] false false
+[5] [] [] [] []
+[5] [0,4,0] [0,0,6] [] 0
+[3] [s] [true] [null] 1 [] 0
+[1] 1 true -1 -1
+[[],[0],[0,1],[0,1,2]]
+
+# What empty-array-storage cannot show: the storage itself. Two empty arrays of one element type hold the same
+# zero-length array, typed by the element; one that grows leaves the other's alone. An anonymous object's tables
+# without entries are DynamicObject's shared ones too (__hx_noHashes, __hx_noDynamics, __hx_noFloats): a String
+# field is in the first pair of tables, and an Int or a Float one would be in the second.
+--- empty-storage-is-shared
+class Box<T> {
+	public var items:Array<T> = [];
+	public function new() {}
+}
+
+class P {
+	static function same(x:Dynamic, y:Dynamic):Bool return cs.system.Object.ReferenceEquals(x, y);
+
+	static function main() {
+		var a:Array<Int> = [], b = new Array<Int>(), s:Array<String> = [], t:Array<String> = [], d:Array<Dynamic> = [];
+		@:privateAccess {
+			Sys.println(same(a.__a, b.__a) + " " + same(s.__a, t.__a) + " " + same(s.__a, d.__a) + " " + same(a.__a, new Box<Int>().items.__a));
+			Sys.println(Std.string(cs.Lib.getNativeType(a.__a)) + " " + cs.Lib.getNativeType(s.__a) + " " + cs.Lib.getNativeType(d.__a) + " "
+				+ cs.Lib.getNativeType(new Box<Float>().items.__a) + " " + cs.Lib.getNativeType(new Box<Bool>().items.__a));
+			a.push(1);
+			Sys.println(same(a.__a, b.__a) + " " + b.__a.Length + " " + a + b);
+			var o1:cs.internal.HxObject.DynamicObject = cast({} : Dynamic), o2:cs.internal.HxObject.DynamicObject = cast({a: "s"} : Dynamic);
+			Sys.println(same(o1.__hx_dynamics_f, o2.__hx_dynamics_f) + " " + same(o1.__hx_hashes, o2.__hx_hashes_f) + " "
+				+ same(o1.__hx_dynamics, o2.__hx_dynamics) + " " + same(o1.__hx_dynamics, new cs.internal.HxObject.DynamicObject().__hx_dynamics));
+		}
+	}
+}
+===
+[run]
+true true false true
+System.Int32[] System.String[] System.Object[] System.Double[] System.Boolean[]
+false 0 [1][]
+true true false true
+
+# Anonymous objects whose tables start empty (no field at all, no Float field, only Float fields) and then take,
+# change the kind of and lose fields: the shared zero-length tables are replaced on the first write. @gencs.
+--- anonymous-object-empty-tables @gencs
+typedef Pt = {x:Float, y:Float, ?name:String};
+
+class P {
+	static var first:Dynamic = {};
+
+	static function main() {
+		var e:Dynamic = {}, e2:Dynamic = {};
+		var f:Dynamic = {x: 1.5, y: 2.5};
+		var s:Dynamic = {name: "n", list: [1, 2]};
+		var m:Dynamic = {a: 1, b: 2.5, c: "c", d: null};
+		function names(o:Dynamic):String {
+			var l = Reflect.fields(o);
+			l.sort(Reflect.compare);
+			return "<" + l.join(",") + ">";
+		}
+		Sys.println([names(e), names(f), names(s), names(m), names(first)].join(" "));
+		e.a = 1;
+		e.b = 2.5;
+		Sys.println([names(e), names(e2), Std.string(Reflect.hasField(e2, "a")), Std.string(e.a), Std.string(e.b), Std.string(e2.a)].join(" "));
+		e2.z = 9.25;
+		e2.w = "w";
+		Reflect.setField(first, "k", 3.5);
+		Sys.println([names(e), names(e2), names(first), Std.string(e2.z), Std.string(e2.w), Std.string(first.k), Std.string(f.x + f.y)].join(" "));
+		Reflect.deleteField(e, "a");
+		Reflect.deleteField(e, "b");
+		Reflect.deleteField(f, "x");
+		f.y = "now a string";
+		s.name = 4.5;
+		m.d = 0.5;
+		Sys.println([names(e), names(f), Std.string(f.y), Std.string(s.name), Std.string(m.d), Std.string(m.b)].join(" "));
+		var p:Pt = {x: 1, y: 2};
+		p.x += 0.5;
+		p.name = "p";
+		var q:Pt = {x: 3, y: 4, name: "q"};
+		var c:Pt = Reflect.copy(p);
+		c.y = 8;
+		Sys.println([Std.string(p.x), Std.string(p.y), p.name, Std.string(q.x), q.name, Std.string(c.x), Std.string(c.y), c.name, names(Reflect.copy({}))].join(" "));
+		var objs = [for (i in 0...5) ({} : Dynamic)];
+		for (i in 0...5) Reflect.setField(objs[i], "f" + i, i % 2 == 0 ? (i : Dynamic) : (i + 0.5 : Dynamic));
+		Sys.println([for (o in objs) names(o) + Reflect.field(o, Reflect.fields(o)[0])].join(" "));
+		Sys.println([haxe.Json.stringify({}), names(haxe.Json.parse("{}")), haxe.Json.stringify(haxe.Json.parse('{"a":1.5,"b":{}}'))].join(" "));
+	}
+}
+===
+[run]
+<> <x,y> <list,name> <a,b,c,d> <>
+<a,b> <> false 1 2.5 null
+<a,b> <w,z> <k> 9.25 w 3.5 4
+<> <y> now a string 4.5 0.5 2.5
+1.5 2 p 3 q 1.5 8 p <>
+<f0>0 <f1>1.5 <f2>2 <f3>3.5 <f4>4
+{} <> {"a":1.5,"b":{}}

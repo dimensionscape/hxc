@@ -70,9 +70,17 @@ final class Array<T> implements ArrayAccess<T> {
 		return new Array(new NativeArray(size));
 	}
 
+	// hxc: the storage of an array that has none yet, one zero-length array an element type: the field is
+	// its instantiation's own (@:hxcPerInstantiation), and an instance method is what reads it. Nothing
+	// writes into a zero-length array, and every member that grows the storage replaces it.
+	@:skipReflection @:hxcPerInstantiation static var __hx_empty:Dynamic;
+
 	@:overload public function new():Void {
 		this.length = 0;
-		this.__a = new NativeArray(0);
+		var e:NativeArray<T> = __hx_empty;
+		if (e == null)
+			__hx_empty = e = new NativeArray(0);
+		this.__a = e;
 	}
 
 	#if erase_generics

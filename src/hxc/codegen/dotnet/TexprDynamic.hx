@@ -751,7 +751,13 @@ class TexprDynamic {
 		var ctor = null;
 		if (plan != null) for (m in plan.methods) if (m.name == ".ctor" && m.args.length == 4 && IlPaths.sigEq(m.args[0], LVector(LInt32))) ctor = m;
 		if (ctor == null) throw "internal error: haxe.lang.DynamicObject has no constructor from four arrays";
-		function array(elem:IlSigNorm, n:Int, push:Int->Void):Void {
+		function array(elem:IlSigNorm, n:Int, push:Int->Void, none:String):Void {
+			// A table without entries is the runtime's shared zero-length one, where gencs writes `new T[] {}`.
+			var shared = n == 0 ? c.statics.get(none) : null;
+			if (shared != null) {
+				code.opToken(IlOps.LDSFLD, tl.staticField(c, shared).token, 0, 1);
+				return;
+			}
 			var token = g.typeTokenOf(elem);
 			code.ldcI4(n);
 			code.opToken(IlOps.NEWARR, token, 1, 1);
@@ -762,10 +768,10 @@ class TexprDynamic {
 				code.opToken(IlOps.STELEM, token, 3, 0);
 			}
 		}
-		array(LInt32, dyns.length, i -> code.ldcI4(dyns[i].h));
-		array(LObject, dyns.length, i -> tl.texpr(RValue(LObject), dyns[i].v));
-		array(LInt32, floats.length, i -> code.ldcI4(floats[i].h));
-		array(LFloat64, floats.length, i -> tl.texpr(RValue(LFloat64), floats[i].v));
+		array(LInt32, dyns.length, i -> code.ldcI4(dyns[i].h), "__hx_noHashes");
+		array(LObject, dyns.length, i -> tl.texpr(RValue(LObject), dyns[i].v), "__hx_noDynamics");
+		array(LInt32, floats.length, i -> code.ldcI4(floats[i].h), "__hx_noHashes");
+		array(LFloat64, floats.length, i -> tl.texpr(RValue(LFloat64), floats[i].v), "__hx_noFloats");
 		code.opToken(IlOps.NEWOBJ, ctor.token, 4, 1);
 		tl.coerce(plan.thisSig, ret);
 	}

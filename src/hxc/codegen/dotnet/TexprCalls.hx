@@ -1961,6 +1961,17 @@ class TexprCalls {
 		var ctor = null;
 		for (m in plan.methods) if (m.name == ".ctor" && m.args.length == 1 && IlPaths.sigEq(m.args[0], LVector(LTypeParam(0)))) ctor = m;
 		if (ctor == null) throw "internal error: Array has no constructor from a native array";
+		if (el.length == 0) {
+			// `[]` is the constructor without arguments, where gencs writes `new Array<T>(new T[] {})`: the
+			// runtime's shares one zero-length storage an element type (Array.__hx_empty).
+			var empty = null;
+			for (m in plan.methods) if (m.name == ".ctor" && m.args.length == 0) empty = m;
+			if (empty != null) {
+				code.opToken(IlOps.NEWOBJ, g.mb.memberRef(g.typeTokenOf(owner), ".ctor", g.sigs.method(true, LVoid, [], 0)), 0, 1);
+				tl.coerce(owner, ret);
+				return;
+			}
+		}
 		var elemToken = g.typeTokenOf(elem);
 		code.ldcI4(el.length);
 		code.opToken(IlOps.NEWARR, elemToken, 1, 1);

@@ -119,11 +119,18 @@ class DynamicObject extends HxObject {
 
 	@:skipReflection static var __hx_toString_depth = 0;
 
+	// hxc: the tables of an object with no field of a kind, one zero-length array each for every object:
+	// almost none has a Float field, and a table grows into a new array (FieldLookup.__insert). The
+	// generator loads them for an object declaration's empty tables too (TexprDynamic.objectDecl).
+	@:keep @:skipReflection static final __hx_noHashes:NativeArray<Int> = new NativeArray(0);
+	@:keep @:skipReflection static final __hx_noDynamics:NativeArray<Dynamic> = new NativeArray(0);
+	@:keep @:skipReflection static final __hx_noFloats:NativeArray<Float> = new NativeArray(0);
+
 	@:overload public function new() {
-		this.__hx_hashes = new NativeArray(0);
-		this.__hx_dynamics = new NativeArray(0);
-		this.__hx_hashes_f = new NativeArray(0);
-		this.__hx_dynamics_f = new NativeArray(0);
+		this.__hx_hashes = __hx_noHashes;
+		this.__hx_dynamics = __hx_noDynamics;
+		this.__hx_hashes_f = __hx_noHashes;
+		this.__hx_dynamics_f = __hx_noFloats;
 		this.__hx_conflicts = null;
 	}
 
