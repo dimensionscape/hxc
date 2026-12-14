@@ -291,3 +291,62 @@ on the result under `HXC_DBG_DECLREADS`, and the .NET host builds itself to the 
 `MetadataEntry` became a class, hxc printed nothing, left the method without a body and the .NET
 generator stopped at "internal error: no method hxc.typing.Typeload.specializeGenericClass". Haxe
 reports the line. Not looked into.
+
+Fixed since, in 1dbc5cf7: a body typed on demand took on the state of the body that asked for it
+(own cases `body-typed-on-demand`).
+
+## Done: the rest of the empty arrays
+
+Three of the items left above, 2026-12-14.
+
+**Metadata lists.** `Metadata` is `Fixed<MetadataEntry>`, and every list without entries is
+`MetadataEntry.none`: what the parser returns for no metadata, and what `mkField`, `mkClass`,
+`mkTypedef` and a new `TVar` start with. Adding an entry assigns a new list
+(`x.meta = x.meta.after([entry])`); the two places that pushed onto a list through another reference to
+it (a global `@:build`-style metadata applied to a type, in `ModuleLoader`) assign too. A variable whose
+only metadata is its `:realPath` shares that one-entry list with every variable of the same name.
+
+**The .NET runtime's `Array`.** An array without storage holds its element type's one zero-length
+array: `Array.__hx_empty`, a static marked `@:hxcPerInstantiation`. A static of a generic .NET class is
+a field of each instantiation; hxc, like gencs, reaches every static through the `object`
+instantiation, which makes it one for all, and a var with that mark is reached from an instance method
+through the instantiation `this` is of (`TexprToIl.staticField`). `[]` now calls the constructor
+without arguments where gencs writes `new Array<T>(new T[] {})`. No reference assembly is involved, so
+the Mono ones the host is typed against are enough.
+
+**The .NET runtime's anonymous object.** A table without entries is one of three shared zero-length
+arrays on `DynamicObject` (`__hx_noHashes`, `__hx_noDynamics`, `__hx_noFloats`), in its constructor
+without arguments and in an object declaration's code. An Int field is in the second pair of tables
+with the Floats, so "empty for almost every object" above overstated it: about 1 MB here.
+
+Cases: `empty-array-storage`, `empty-storage-is-shared` and `anonymous-object-empty-tables` in
+`tests/dotnet`; the second reads the storage itself and fails on the compiler before the change.
+
+| | Heaps only, before | after | HaxeUI on Heaps, `--debug`, before | after |
+| --- | --- | --- | --- | --- |
+| .NET live at `filters:start` | 192 MB | 183 MB | 305 MB | 290 MB |
+| .NET live at `destruction:done` | 179 MB | 169 MB | 289 MB | 274 MB |
+| .NET live at `hl:types` | 207 MB | 198 MB | 330 MB | 315 MB |
+| .NET peak committed | 592 MB | 583 MB | 843 MB | 817 MB |
+| Native lines at `filters:start` | 401 MB | 396 MB | 640 MB | 632 MB |
+| Native lines at `hl:types` | 498 MB | 493 MB | 754 MB | 744 MB |
+| Native peak working set | 1,000 MB | 1,000 MB | 1,390 MB | 1,374 MB |
+
+One run each, pinned to the big cores. On .NET the metadata lists are 3 to 4 MB of the Heaps-only
+gain, the arrays 5 MB and the objects 1 MB; the native compiler gains from the metadata lists alone.
+Each `.hl` is the same file from both hosts before and after. Own cases and the conformance suite on
+both hosts, `tests/hl` (`hl-output`, `hl-opt`, `hlc-output`) and `tests/dotnet` pass, and the .NET host builds itself to
+the same `hxc.dll` twice.
+
+**Still left.**
+
+- Type arguments as `Fixed<T>`: as above, not worth it.
+- An empty array that a member returns (`copy`, `filter`, `map`, `slice`, `concat` with no elements)
+  still gets its own zero-length storage on .NET.
+- hxcpp's enum value and its constructor's name. Not a change to hxcpp alone: every enum header that
+  Haxe 4.3.7's C++ generator writes, and hxc's to match it, reads the field by name
+  (`__ToString() const { return "Binop." + _hx_tag; }`), so removing it needs either a `#define` of
+  that name or a generator that no longer writes what Haxe writes. The name could come from the class
+  (`__GetClass()->mStatics[index]`; the list is in index order). The native compiler is also built
+  with the machine's haxelib hxcpp (`Options.txt` in the build's `obj` names it), which every C++
+  build on the machine uses, not with a checkout of its own.
