@@ -168,8 +168,13 @@ class MetadataEntry {
 		this.params = params;
 		this.pos = pos;
 	}
+
+	// The metadata of everything that has none: one array.
+	public static final none:Metadata = [];
 }
-typedef Metadata = Array<MetadataEntry>;
+// Nothing writes to a metadata list: to add an entry, assign a new list (`x.meta = x.meta.after([entry])`).
+// Most are empty, and the empty ones are one array (MetadataEntry.none).
+typedef Metadata = hxc.core.Fixed<MetadataEntry>;
 
 @:structInit
 class TypeParam {
@@ -1366,7 +1371,7 @@ class Printer {
 
 	static function sClassField(tabs:String, f:ClassField):String {
 		var doc = f.cffDoc == null ? "" : "/**\n\t" + tabs + Ast.genDocText(f.cffDoc) + "\n**/\n";
-		var sMeta = function(ml:Metadata) return sSeparated(function(m) return sMetadata(tabs, m), "\n" + tabs, ml);
+		var sMeta = function(ml:Metadata) return sSeparated(function(m) return sMetadata(tabs, m), "\n" + tabs, ml.copy());
 		var sAccessList = function(al:Array<PlacedAccess>) return sSeparated(Ast.sPlacedAccess, " ", al);
 		return switch f.cffKind {
 			case FVar(t, e):

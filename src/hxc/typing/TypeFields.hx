@@ -1898,7 +1898,7 @@ class TypeFields {
 			// @:this is prepended to the abstract this argument. LocalDce's `keep` tests exactly that meta,
 			// so without it a store to the abstract this in an impl body reads as a dead store and is
 			// removed.
-			v.meta = [({name: ":this", params: [], pos: hxc.ast.Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(v.meta);
+			v.meta = v.meta.after([({name: ":this", params: [], pos: hxc.ast.Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 			result.push({v: v, c: null});
 		}
 		// Per argument the name is checked, the default value types and then the variable is allocated.

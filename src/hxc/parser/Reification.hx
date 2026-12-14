@@ -159,7 +159,7 @@ class Reification {
 				{name: "params", e: toExprArray(m.params, m.pos)},
 				{name: "pos", e: toPos(m.pos)},
 			], m.pos);
-		}, meta, p);
+		}, meta.copy(), p);
 	}
 
 	public function toExpr(e:Expr):Expr {

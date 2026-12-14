@@ -877,7 +877,7 @@ class TypeResolve {
 		if (ctx.defines.rawDefined("haxe_next")) meta.reverse();
 		for (m in meta) if (m.name == ":autoBuild") {
 			var pos = new Position(c.pos.file, c.pos.min, c.pos.min);
-			c.meta = [new MetadataEntry(":build", m.params, pos), m].concat(c.meta);
+			c.meta = c.meta.after([new MetadataEntry(":build", m.params, pos), m]);
 		}
 	}
 
@@ -1115,7 +1115,7 @@ class TypeResolve {
 							// is emitted under the
 							// same runtime name.
 							if (!TypeFunctions.hasMeta(":native", target.meta) && TypeFunctions.hasMeta(":native", parent.meta))
-								target.meta = [TypeFunctions.getMeta(":native", parent.meta)].concat(target.meta);
+								target.meta = target.meta.after([TypeFunctions.getMeta(":native", parent.meta)]);
 						}
 					} else if (!explicitVis) {
 						var parent = getParentField(c, cff.cffName.name);
@@ -1906,7 +1906,7 @@ class TypeResolve {
 			// implementation class, so no storage or dispatch is generated for it.
 			switch (cff.cffKind) {
 				case FFun(fd) if ((fd.fExpr == null || hostBodiless) && allowsNoExpr):
-					cf.meta.unshift({name: ":noExpr", params: [], pos: hxc.ast.Position.nullPos});
+					cf.meta = cf.meta.after([{name: ":noExpr", params: [], pos: hxc.ast.Position.nullPos}]);
 					if (!TypeFunctions.hasMeta(":coreType", a.meta)) {
 						c.orderedStatics.remove(cf);
 						if (c.statics.get(cf.name) == cf) c.statics.remove(cf.name);
@@ -2440,7 +2440,7 @@ class TypeResolve {
 		}
 		// An enum whose every constructor takes no argument is FLAT, and carries the meta that unification
 		// tests for a haxe.FlatEnum constraint.
-		if (isFlat) e.meta = [({name: hxc.core.TypeUnification.Meta.FlatEnum, params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(e.meta);
+		if (isFlat) e.meta = e.meta.after([({name: hxc.core.TypeUnification.Meta.FlatEnum, params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 	}
 
 	// Field-type resolution: the part of creating a variable, method or property field that
@@ -2460,12 +2460,12 @@ class TypeResolve {
 				// copies its
 				// :value.
 				dropGeneratedMeta(cf);
-				if (eo != null) cf.meta = [({name: ":value", params: [valueExpr(eo)], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cf.meta);
+				if (eo != null) cf.meta = cf.meta.after([({name: ":value", params: [valueExpr(eo)], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 			case FProp(_, _, th, eo):
 				// A property's hint loads as a type hint as well.
 				if (th != null) cf.type = Typeload.loadTypeHint(ctx, typeParams, th);
 				dropGeneratedMeta(cf);
-				if (eo != null) cf.meta = [({name: ":value", params: [valueExpr(eo)], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cf.meta);
+				if (eo != null) cf.meta = cf.meta.after([({name: ":value", params: [valueExpr(eo)], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 			case FFun(fd):
 				// Method -> TFun(args, ret). Faithful: optional arg -> Null<T>; missing hint
 				// > fresh mono (the typer infers it).
@@ -2591,7 +2591,7 @@ class TypeResolve {
 				// The argument metadata is generated at field CREATION, so a body-less function (an extern
 				// declaration) records its defaults too.
 				dropGeneratedMeta(cf);
-				Typeload.generateArgsMeta(fd.fArgs, m -> cf.meta = [m].concat(cf.meta));
+				Typeload.generateArgsMeta(fd.fArgs, m -> cf.meta = cf.meta.after([m]));
 				// Build a TFun signature from each
 				// `@:overload(function(args):ret {})` meta and store it in overloads. This is
 				// `(fd,data:Dynamic,?position)` / `(fd,data,position,encoding)` alternates) be
@@ -2628,7 +2628,7 @@ class TypeResolve {
 		// dropped from the field's own metadata (a bare @:overload, which marks native platform
 		// overloading,
 		// is kept).
-		var keptMeta:Metadata = [];
+		var keptMeta:Array<hxc.ast.Ast.MetadataEntry> = [];
 		for (m in cf.meta) {
 			var converted = false;
 			if (m.name != ":overload") { keptMeta.push(m); continue; }
@@ -2699,7 +2699,7 @@ class TypeResolve {
 					// Drop the @:overload/@:value metas from the clone.
 					ocf.meta = [for (mm in cf.meta) if (mm.name != ":overload" && mm.name != ":value") mm];
 					// The overload's own defaults and argument metadata.
-					Typeload.generateArgsMeta(f.fArgs, m -> ocf.meta = [m].concat(ocf.meta));
+					Typeload.generateArgsMeta(f.fArgs, m -> ocf.meta = ocf.meta.after([m]));
 					overloads.push(ocf);
 					converted = true;
 				case _:

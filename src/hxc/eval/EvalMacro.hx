@@ -5741,11 +5741,9 @@ class EvalMacro {
 		fields.set(EvalNames.hAdd(), VFunction(function(a) {
 			var k = strOf(a[0]);
 			var params = (a.length > 1 && a[1] != VNull) ? [for (pv in arrOf(a[1])) decodeExpr(ec, pv, Position.nullPos)] : [];
-			var meta = getMeta();
 			// The entry prepends with the caller's position.
 			var p = a.length > 2 ? posOf(ec, a[2], Position.nullPos) : Position.nullPos;
-			meta.unshift({name: k, params: params, pos: p});
-			setMeta(meta);
+			setMeta(getMeta().after([{name: k, params: params, pos: p}]));
 			return VNull;
 		}, true));
 		fields.set(EvalNames.hExtract(), VFunction(function(a) { var k = strOf(a[0]); return encodeArray([for (m in getMeta()) if (m.name == k) encodeMetadataEntry(ec, m)]); }, true));

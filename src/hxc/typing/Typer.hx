@@ -1853,7 +1853,7 @@ class Typer {
 			ctx.typeParams = savedTypeParams;
 			var fnExpr = TypeFunctions.mk(TFunction(tf), ft, p);
 			if (namedVar != null)
-				Typeload.generateArgsMeta(f.fArgs, m -> namedVar.meta = [m].concat(namedVar.meta == null ? [] : namedVar.meta));
+				Typeload.generateArgsMeta(f.fArgs, m -> namedVar.meta = namedVar.meta == null ? [m] : namedVar.meta.after([m]));
 			// The cursor on a named local function's name answers with the variable it binds, so the answer
 			// is the name's own range and not the whole function.
 			if (namedVar != null && ctx.inDisplay && atDisplayPos(namedVar.pos)) displayVariable(ctx, namedVar, namedVar.pos);
@@ -7514,7 +7514,7 @@ class Typer {
 			var at = opt ? ctx.com.basic.tnull(cf.type) : cf.type;
 			var v = TypeFunctions.allocVar(VGenerated, cf.name, at, cf.namePos);
 			// What a @:structInit subclass reads back as this constructor's arguments.
-			if (opt && !TypeFunctions.hasMeta(":optional", v.meta)) v.meta = [({name: ":optional", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(v.meta);
+			if (opt && !TypeFunctions.hasMeta(":optional", v.meta)) v.meta = v.meta.after([({name: ":optional", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 			args.unshift({v: v});
 			sigArgs.unshift({name: cf.name, opt: opt, t: at});
 			// The synthesized assignments all carry the class position, not each field's own position.

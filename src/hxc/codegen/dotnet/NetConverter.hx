@@ -440,7 +440,7 @@ class NetConverter {
 	static function percentName(name:String, meta:Metadata, p:Position):{name:String, meta:Metadata} {
 		if (name.charAt(0) != "%") return {name: name, meta: meta};
 		var n = name.substr(1);
-		return {name: "_" + n, meta: [nativeMeta(n, p)].concat(meta)};
+		return {name: "_" + n, meta: meta.after([nativeMeta(n, p)])};
 	}
 
 	static function hxPrefixed(name:String):Bool return name.length > 5 && name.substr(0, 5) == "__hx_";
@@ -468,7 +468,7 @@ class NetConverter {
 		if (debug(com))
 			Sys.println("\t" + (Lambda.exists(access, a -> a.access == AStatic) ? "static " : "") + "field " + cffName + " : "
 				+ IlMetaTools.ilsigS(field.fsig.ssig));
-		var meta:Metadata = [];
+		var meta:Array<hxc.ast.Ast.MetadataEntry> = [];
 		var kind = if (readonly) {
 			meta.unshift(mkMeta(":readOnly", p));
 			FProp(placed("default"), placed("never"), hint(convertSignature(ctx, p, field.fsig.snorm)), null);
@@ -527,7 +527,7 @@ class NetConverter {
 			case name if (hxPrefixed(name)): throw Exit; // Haxe's own generated members
 			case name: name;
 		}
-		var meta:Metadata = [];
+		var meta:Array<hxc.ast.Ast.MetadataEntry> = [];
 		var access:Array<PlacedAccess> = switch (m.mflags.access) {
 			case FAFamily | FAFamOrAssem:
 				meta.unshift(mkMeta(":protected", p));

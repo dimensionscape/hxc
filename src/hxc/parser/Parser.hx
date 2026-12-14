@@ -1130,7 +1130,7 @@ class Parser {
 	}
 
 	function parseMeta():Metadata {
-		var acc:Metadata = [];
+		var acc:Array<MetadataEntry> = [];
 		// Metadata is an entry followed by more metadata, or nothing. The first alternative is headed by a
 		// NON-TERMINAL, so a soft failure raised inside it is absorbed and the empty one is taken instead.
 		// That is what lets a caller like the function-parameter parse carry on after an #if whose
@@ -1140,7 +1140,7 @@ class Parser {
 		while (try tokEq(peek(), At) catch (c:CondFailure) false) {
 			acc.push(parseMetaEntry());
 		}
-		return acc;
+		return acc.length == 0 ? MetadataEntry.none : acc;
 	}
 
 	function parseTypeHint():TypeHint {
@@ -1753,18 +1753,18 @@ class Parser {
 			case EConst(CIdent(n)) if (n == "true" || n == "false" || n == "null" || n == "this" || n == "super"):
 				err("Invalid argument name");
 			case EConst(CIdent(n)):
-				{name: {name: n, pos: e.pos}, opt: false, meta: [], type: null, value: null};
+				{name: {name: n, pos: e.pos}, opt: false, meta: MetadataEntry.none, type: null, value: null};
 			case EBinop(OpAssign, e1, e2):
 				var r = arrowIdentCheckType(e1);
-				{name: r.np, opt: true, meta: [], type: r.t, value: e2};
+				{name: r.np, opt: true, meta: MetadataEntry.none, type: r.t, value: e2};
 			case EParenthesis(inner):
 				switch (inner.expr) {
 					case EBinop(OpAssign, e1, e2):
 						var r = arrowIdentCheckType(e1);
-						{name: r.np, opt: true, meta: [], type: r.t, value: e2};
+						{name: r.np, opt: true, meta: MetadataEntry.none, type: r.t, value: e2};
 					case _:
 						var r = arrowIdentCheckType(inner);
-						{name: r.np, opt: false, meta: [], type: r.t, value: null};
+						{name: r.np, opt: false, meta: MetadataEntry.none, type: r.t, value: null};
 				}
 			case _: serror();
 		}
@@ -2718,7 +2718,7 @@ class Parser {
 			// assertion.)
 			junk();
 			var al = psepTrailing(parseFunParam);
-			if (al.length > 0) al[0] = {name: al[0].name, opt: true, meta: [], type: al[0].type, value: al[0].value};
+			if (al.length > 0) al[0] = {name: al[0].name, opt: true, meta: MetadataEntry.none, type: al[0].type, value: al[0].value};
 			if (!tokEq(peek(), PClose)) serror();
 			expect(PClose);
 			var er = arrowExpr();
@@ -2755,7 +2755,7 @@ class Parser {
 						expect(PClose);
 						var er = arrowExpr();
 						var r = arrowIdentCheckType(e);
-						var first:FunctionArg = {name: r.np, opt: false, meta: [], type: t, value: null};
+						var first:FunctionArg = {name: r.np, opt: false, meta: MetadataEntry.none, type: t, value: null};
 						return arrowFunction(p1, [first].concat(al), er);
 					case TBinop(OpAssign):
 						junk();
@@ -2778,7 +2778,7 @@ class Parser {
 						var er = arrowExpr();
 						switch (e.expr) {
 							case EConst(CIdent(n)):
-								var first:FunctionArg = {name: {name: n, pos: e.pos}, opt: true, meta: [], type: t, value: ea1};
+								var first:FunctionArg = {name: {name: n, pos: e.pos}, opt: true, meta: MetadataEntry.none, type: t, value: ea1};
 								return arrowFunction(p1, [first].concat(al2), er);
 							case _: return serror();
 						}
@@ -3980,7 +3980,7 @@ class Parser {
 				if (cc == null) return serror();
 				name = {name: cc.name == null ? "" : cc.name, pos: cc.pos};
 				kind = FFun({fParams: [], fArgs: [], fType: null, fExpr: null});
-				meta = [({name: ":displayOverride", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(meta);
+				meta = meta.after([({name: ":displayOverride", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 				fpos = Position.union(last.pos, cc.pos);
 		}
 
@@ -3992,7 +3992,7 @@ class Parser {
 	}
 
 	static function optionalMeta(meta:Metadata):Metadata {
-		return [({name: ":optional", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(meta);
+		return meta.after([({name: ":optional", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 	}
 
 	function parseFunctionField(doc:Documentation, meta:Metadata, al:Array<PlacedAccess>):{name:PlacedName, kind:ClassFieldKind, meta:Metadata, al:Array<PlacedAccess>, pos:Position} {

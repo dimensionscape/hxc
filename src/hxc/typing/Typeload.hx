@@ -43,7 +43,7 @@ class Typeload {
 		var c = TypeFunctions.mkClass(pmod, {pack: declPath.pack.concat([declPath.name]), name: n}, tp.tpName.pos, tp.tpName.pos);
 		c.kind = KTypeParameter([]);
 		c.meta = tp.tpMeta;
-		if (host == TPHEnumConstructor) c.meta = [({name: ":enumConstructorParam", params: [], pos: pNull} : hxc.ast.Ast.MetadataEntry)].concat(c.meta);
+		if (host == TPHEnumConstructor) c.meta = c.meta.after([({name: ":enumConstructorParam", params: [], pos: pNull} : hxc.ast.Ast.MetadataEntry)]);
 		var t = TInst(c, []);
 		var p = tp.tpName.pos;
 		// A parameter whose name holds the cursor in the display file answers with its type. A type's
@@ -1859,7 +1859,7 @@ class Typeload {
 		// Without this a target that derives file names from the type name can exceed the platform path
 		// limit.
 		if (cg.path.name.length > 254)
-			cg.meta = [({name: ":native", params: [new Expr(EConst(CString(getShortName(), SDoubleQuotes)), p)], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cg.meta);
+			cg.meta = cg.meta.after([({name: ":native", params: [new Expr(EConst(CString(getShortName(), SDoubleQuotes)), p)], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 		mg.types = [TClassDecl(cg)];
 		ctx.modules.push(mg);
 		ctx.types.push(TClassDecl(cg));

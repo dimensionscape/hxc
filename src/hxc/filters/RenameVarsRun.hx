@@ -217,6 +217,18 @@ class RenameVarsRun {
 		return e;
 	}
 
+	// The metadata of a variable that had none: the list of its one entry, also one a name.
+	static var realPathLists:StringMap<Metadata> = new StringMap();
+
+	static function realPathOnly(name:String):Metadata {
+		var l = realPathLists.get(name);
+		if (l == null) {
+			l = [realPathEntry(name)];
+			realPathLists.set(name, l);
+		}
+		return l;
+	}
+
 	function maybeRenameVar(reserved:StringMap<Bool>, entry:OwnVar):Void {
 		var v = entry.v;
 		var overlaps = entry.overlaps.get();
@@ -225,7 +237,7 @@ class RenameVarsRun {
 		// shows the source name (HX_STACK_ARG / HX_VARI_NAME) rather than the renamed one. An unchanged
 		// var gets :realPath == name (HX_VAR/HX_VARI), a renamed one gets the original.
 		inline function commit(newName:String):Void {
-			v.meta = [realPathEntry(v.name)].concat(v.meta);
+			v.meta = v.meta.length == 0 ? realPathOnly(v.name) : v.meta.after([realPathEntry(v.name)]);
 			v.name = newName;
 		}
 

@@ -118,7 +118,7 @@ class Filters {
 				return;
 			}
 			var cf = TypeFunctions.mkField(name, v.type, v.pos, v.pos, true, true);
-			cf.meta = [({name: ":noCompletion", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(v.meta);
+			cf.meta = v.meta.after([({name: ":noCompletion", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 			TypeFunctions.addClassFieldFlag(cf, CfNoLookup);
 			if (eo != null) {
 				function check(e:TExpr):Void {
@@ -515,7 +515,7 @@ class Filters {
 					var r = getRealName(cf.meta, cf.name);
 					if (r == null) return false;
 					cf.name = r.name;
-					cf.meta = [r.meta].concat(cf.meta);
+					cf.meta = cf.meta.after([r.meta]);
 					for (o in cf.overloads) o.name = r.name;
 					return true;
 				}
@@ -531,7 +531,7 @@ class Filters {
 				c.statics = fields(c.orderedStatics, c.statics);
 				var r = getRealPath(c.meta, c.path);
 				if (r != null) {
-					c.meta = [r.meta].concat(c.meta);
+					c.meta = c.meta.after([r.meta]);
 					c.path = r.path;
 				}
 			case TEnumDecl(en):
@@ -542,7 +542,7 @@ class Filters {
 					var r = getRealName(ef.meta, ef.name);
 					if (r != null) {
 						ef.name = r.name;
-						ef.meta = [r.meta].concat(ef.meta);
+						ef.meta = ef.meta.after([r.meta]);
 						didChange = true;
 					}
 				}
@@ -561,7 +561,7 @@ class Filters {
 				}
 				var r = getRealPath(en.meta, en.path);
 				if (r != null) {
-					en.meta = [r.meta].concat(en.meta);
+					en.meta = en.meta.after([r.meta]);
 					en.path = r.path;
 				}
 			case _:
@@ -660,7 +660,7 @@ class Filters {
 					var ncls = TypeFunctions.mkClass(c.module, path, c.pos, Position.nullPos);
 					ncls.orderedStatics.unshift(cf);
 					ncls.statics.set(cf.name, cf);
-					c.meta.unshift({name: ":hasMetadata", params: [], pos: e.pos});
+					c.meta = c.meta.after([{name: ":hasMetadata", params: [], pos: e.pos}]);
 					return ncls;
 				}
 				c.orderedStatics.unshift(cf);
@@ -1343,7 +1343,7 @@ class Filters {
 				var path = en.path;
 				en.restore = function() {
 					// The :realPath meta records a native-path rewrite; restoring pops it back.
-					var acc:Metadata = [];
+					var acc:Array<hxc.ast.Ast.MetadataEntry> = [];
 					var rest = en.meta;
 					var done = false;
 					for (i in 0...rest.length) {

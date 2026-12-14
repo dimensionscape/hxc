@@ -230,7 +230,7 @@ class Exceptions {
 
 	static function setNeedsExceptionStack(v:TVar):Void {
 		if (!TypeFunctions.hasMeta(":needsExceptionStack", v.meta))
-			v.meta = [({name: ":needsExceptionStack", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(v.meta);
+			v.meta = v.meta.after([({name: ":needsExceptionStack", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 	}
 
 	static function catchesToIfs(ctx:ExcContext, catches:Array<TCatch>, t:T, p:Position):Array<TCatch> {

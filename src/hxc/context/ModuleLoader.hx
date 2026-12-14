@@ -975,7 +975,7 @@ class ModuleLoader {
 						var implPath:Path = {pack: m.path.pack.concat(["_" + m.path.name]), name: implName};
 						// Copy whitelisted metadata in reverse order, including injected :enum. Keep @:keep on the
 						// abstract so unused implementation classes can be removed.
-						var implMeta:Metadata = [for (mm in a.meta)
+						var implMeta:Array<hxc.ast.Ast.MetadataEntry> = [for (mm in a.meta)
 							if (mm.name == ":using" || mm.name == ":build" || mm.name == ":coreApi"
 								|| mm.name == ":allow" || mm.name == ":access" || mm.name == ":enum"
 								|| mm.name == ":dce" || mm.name == ":native" || mm.name == ":hlNative"
@@ -1090,12 +1090,17 @@ class ModuleLoader {
 			var info = TypeFunctions.tInfos(mt);
 			var sl1 = hxc.ast.Ast.fullDotPath2(m.path, info.path);
 			for (g in ctx.globalMetadata)
-				if (g.toTypes && hxc.ast.Ast.matchPath(g.recursive, sl1, g.filter)) info.meta.unshift(g.meta);
+				if (g.toTypes && hxc.ast.Ast.matchPath(g.recursive, sl1, g.filter)) switch (mt) {
+					case TClassDecl(c): c.meta = c.meta.after([g.meta]);
+					case TEnumDecl(e): e.meta = e.meta.after([g.meta]);
+					case TTypeDecl(t): t.meta = t.meta.after([g.meta]);
+					case TAbstractDecl(a): a.meta = a.meta.after([g.meta]);
+				}
 			switch (mt) {
 				case TClassDecl(c):
 					function applyField(cf:TClassField):Void {
 						for (g in ctx.globalMetadata)
-							if (g.toFields && hxc.ast.Ast.matchPath(g.recursive, sl1.concat([cf.name]), g.filter)) cf.meta.unshift(g.meta);
+							if (g.toFields && hxc.ast.Ast.matchPath(g.recursive, sl1.concat([cf.name]), g.filter)) cf.meta = cf.meta.after([g.meta]);
 					}
 					for (cf in c.orderedFields) applyField(cf);
 					for (cf in c.orderedStatics) applyField(cf);
@@ -2049,7 +2054,7 @@ class ModuleLoader {
 	// The first type declared (imports and usings skipped) and its metadata.
 	static function hasNoPackageRestrict(decls:Array<hxc.ast.Ast.TypeDecl>):Bool {
 		for (d in decls) {
-			var meta:Array<hxc.ast.Ast.MetadataEntry> = switch (d.decl) {
+			var meta:hxc.ast.Ast.Metadata = switch (d.decl) {
 				case EClass(def): def.dMeta;
 				case EEnum(def): def.dMeta;
 				case EAbstract(def): def.dMeta;
@@ -2802,7 +2807,7 @@ class ModuleLoader {
 				};
 				var fu2:Func = {fParams: fu.fParams, fArgs: fu.fArgs, fType: aT, fExpr: newExpr};
 				// The injected entry gets the null position, not the field's own.
-				var meta = [({name: ":noCompletion", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(f.cffMeta);
+				var meta = f.cffMeta.after([({name: ":noCompletion", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 				// Renamed to `_new` and otherwise as declared: not being static is what makes it an
 				// abstract member.
 				var cff:ClassField = {

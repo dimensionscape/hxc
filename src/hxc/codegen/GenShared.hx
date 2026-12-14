@@ -286,11 +286,11 @@ class InfoContext {
 			implicitCtors: new StringMap()
 		};
 		classInfos.push(infos);
-		c.meta = [({
+		c.meta = c.meta.after([({
 			name: ":jvm.classInfo",
 			params: [new Expr(EConst(CInt(Std.string(index), null)), Position.nullPos)],
 			pos: Position.nullPos
-		} : hxc.ast.Ast.MetadataEntry)].concat(c.meta);
+		} : hxc.ast.Ast.MetadataEntry)]);
 		return infos;
 	}
 }
@@ -309,11 +309,11 @@ class Preprocessor {
 	}
 
 	static function makeNative(cf:TClassField) {
-		cf.meta = [({name: ":nativeGen", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cf.meta);
+		cf.meta = cf.meta.after([({name: ":nativeGen", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 	}
 
 	static function makeHaxe(cf:TClassField) {
-		cf.meta = [({name: ":hxGen", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(cf.meta);
+		cf.meta = cf.meta.after([({name: ":hxGen", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 	}
 
 	static function getConstructor(c:TClass):TClassField {
@@ -449,11 +449,11 @@ class Preprocessor {
 							var info = preprocessConstructorExpr(c, cf, e);
 							var index = fieldInfos.length;
 							fieldInfos.push(info);
-							cf.meta = [({
+							cf.meta = cf.meta.after([({
 								name: ":jvm.fieldInfo",
 								params: [new Expr(EConst(CInt(Std.string(index), null)), Position.nullPos)],
 								pos: Position.nullPos
-							} : hxc.ast.Ast.MetadataEntry)].concat(cf.meta);
+							} : hxc.ast.Ast.MetadataEntry)]);
 							if (!TypeFunctions.hasMeta(":hxGen", cf.meta)) {
 								function loop(next:TClass->Void, c:TClass) {
 									if (TypeFunctions.hasClassFlag(c, CExtern)) makeNative(cf);

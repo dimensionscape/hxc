@@ -431,7 +431,7 @@ class RecordPrinter {
 	}
 
 	static function sMetadata(ml:Metadata):String {
-		return sList(" ", sMetadataEntry, ml);
+		return sList(" ", sMetadataEntry, ml.copy());
 	}
 
 	static function sTypeParam(tp:TypedTypeParam):String {

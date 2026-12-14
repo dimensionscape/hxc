@@ -114,13 +114,13 @@ class TypeFunctions {
 		};
 		var seg = varCapture ? varSegments[Par.tid()] : null;
 		if (seg != null) {
-			var v = new TVar(_uid + seg.length + 1, n, t, kind, null, [], flags, p);
+			var v = new TVar(_uid + seg.length + 1, n, t, kind, null, MetadataEntry.none, flags, p);
 			seg.push(v);
 			return v;
 		}
 		_uid++;
 		if (traceVars) traceVar(n);
-		return new TVar(_uid, n, t, kind, null, [], flags, p);
+		return new TVar(_uid, n, t, kind, null, MetadataEntry.none, flags, p);
 	}
 
 	// A parallel phase's variables. While `varCapture` is on, a thread that has begun a segment gets its
@@ -156,7 +156,7 @@ class TypeFunctions {
 			case VUser(TVOLocalFunction): intOfVarFlag(VFinal);
 			case _: 0;
 		};
-		return new TVar(0, n, t, kind, null, [], flags, p);
+		return new TVar(0, n, t, kind, null, MetadataEntry.none, flags, p);
 	}
 
 	public static function giveVarId(v:TVar):Void {
@@ -228,7 +228,7 @@ class TypeFunctions {
 			pos: pos,
 			namePos: namePos,
 			doc: null,
-			meta: [],
+			meta: MetadataEntry.none,
 			isPrivate: false,
 			kind: KNormal,
 			flags: 0,
@@ -258,7 +258,7 @@ class TypeFunctions {
 			namePos: namePos,
 			isPrivate: false,
 			doc: null,
-			meta: [],
+			meta: MetadataEntry.none,
 			params: TypedTypeParam.none,
 			usings: [],
 			type: t,
@@ -298,7 +298,7 @@ class TypeFunctions {
 			pos: p,
 			namePos: namePos,
 			doc: null,
-			meta: [],
+			meta: MetadataEntry.none,
 			kind: Var({read: AccNormal, write: AccNormal}),
 			expr: null,
 			exprUnoptimized: null,
@@ -352,7 +352,7 @@ class TypeFunctions {
 				namePos: Position.nullPos,
 				isPrivate: true,
 				doc: null,
-				meta: [],
+				meta: MetadataEntry.none,
 				params: TypedTypeParam.none,
 				usings: [],
 				restore: function() {},
@@ -1321,8 +1321,7 @@ class TypeFunctions {
 
 		function coreAbstract(name:String, notNull:Bool):TAbstract {
 			var a = nullAbstractCopy({pack: [], name: name}, stdMod);
-			a.meta = [{name: ":coreType", params: [], pos: p}];
-			if (notNull) a.meta.push({name: ":notNull", params: [], pos: p});
+			a.meta = notNull ? [{name: ":coreType", params: [], pos: p}, {name: ":notNull", params: [], pos: p}] : [{name: ":coreType", params: [], pos: p}];
 			return a;
 		}
 
@@ -1385,7 +1384,7 @@ class TypeFunctions {
 		var p = Position.nullPos;
 		return {
 			path: path, module: m, pos: p, namePos: p, isPrivate: false,
-			doc: null, meta: [], params: TypedTypeParam.none, usings: [], restore: function() {},
+			doc: null, meta: MetadataEntry.none, params: TypedTypeParam.none, usings: [], restore: function() {},
 			ops: [], unops: [], impl: null, thisType: tDynamic, from: [],
 			fromField: [], to: [], toField: [], array: [], read: null,
 			write: null, call: null, isEnum: false
