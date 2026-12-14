@@ -1,6 +1,7 @@
 // OvlLib: a class whose constructors mirror those of .NET 10's System.IO.FileStream, with the library's own types in
 // place of the framework's: Mode, Acc, Share and Opt for FileMode, FileAccess, FileShare and FileOptions, Handle for
-// SafeFileHandle and Opts for FileStreamOptions. Each constructor sets Which to its own parameter list.
+// SafeFileHandle and Opts for FileStreamOptions. Each constructor sets Which to its own parameter list. Span.FromMs mirrors
+// .NET 10's TimeSpan.FromMilliseconds overloads, each returning its own parameter list.
 using System;
 namespace ovllib {
 	public enum Mode { Open, Create }
@@ -25,5 +26,9 @@ namespace ovllib {
 		public Fs(string path, Mode m, Acc a, Share s, int size) { Which = "string, Mode, Acc, Share, int"; }
 		public Fs(string path, Mode m, Acc a, Share s, int size, bool async) { Which = "string, Mode, Acc, Share, int, bool"; }
 		public Fs(string path, Mode m, Acc a, Share s, int size, Opt o) { Which = "string, Mode, Acc, Share, int, Opt"; }
+	}	public static class Span {
+		public static string FromMs(double value) { return "double"; }
+		public static string FromMs(long milliseconds) { return "long"; }
+		public static string FromMs(long milliseconds, long microseconds = 0) { return "long, long"; }
 	}
 }

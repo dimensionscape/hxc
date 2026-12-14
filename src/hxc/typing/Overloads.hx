@@ -253,6 +253,8 @@ class Overloads {
 
 	static inline function lt(x:{a:Int, b:Int}, y:{a:Int, b:Int}):Bool return x.a < y.a || (x.a == y.a && x.b < y.b);
 
+	static inline function worse(x:{a:Int, b:Int}, y:{a:Int, b:Int}):{a:Int, b:Int} return lt(x, y) ? y : x;
+
 	// isBest: no worse anywhere (lists of unequal length never are) and better somewhere.
 	static function isBest(arg1:Array<{a:Int, b:Int}>, arg2:Array<{a:Int, b:Int}>):Bool {
 		if (arg1.length != arg2.length) return false;
@@ -277,7 +279,12 @@ class Overloads {
 
 	// reduceCompatible. The candidate lists keep the order prepending gives them, which decides the
 	// first of several equally good candidates.
-	public static function reduceCompatible<P>(compatible:Array<OverloadCandidate<P>>):Array<OverloadCandidate<P>> {
+	// `branches` (not Haxe's: Calls asks for it on a .NET build, once the candidates tie) rates a conditional
+	// argument (`c ? a : b`, a `switch` with a value) by its worst branch, as each branch would rate passed
+	// alone. Typed against a candidate's parameter, the conditional takes that type, with any implicit cast
+	// moved into its branches, so it rates as an exact match for every candidate: `f(c ? 1 : i)` ties
+	// `f(Float)` with `f(Int64)` where `f(i)` picks `f(Float)`, `Int64`'s `@:from` being the worse conversion.
+	public static function reduceCompatible<P>(compatible:Array<OverloadCandidate<P>>, branches = false):Array<OverloadCandidate<P>> {
 		// Remove duplicates: a candidate whose type equals one already kept is dropped.
 		var unique:Array<OverloadCandidate<P>> = [];
 		for (fcc in compatible) {
@@ -301,6 +308,12 @@ class Overloads {
 				// If the argument is an implicit cast, we need to start with a penalty higher than any other
 				// implicit cast - other than Dynamic, which is MAX_INT
 				case TMeta({name: ":implicitCast"}, _): {a: MAX_INT - 1, b: 0};
+				case TParenthesis(e1) | TMeta(_, e1) if (branches): rateArg(t, e1);
+				case TIf(_, e1, e2) if (branches && e2 != null): worse(rateArg(t, e1), rateArg(t, e2));
+				case TSwitch(_, cases, edef) if (branches && edef != null):
+					var r = rateArg(t, edef);
+					for (c in cases) r = worse(r, rateArg(t, c.expr));
+					r;
 				case _: rateConv(0, t, e.type);
 			};
 		}

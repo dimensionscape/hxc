@@ -1521,6 +1521,12 @@ class Calls {
 		// (Overloads.reduceCompatible); with several equally good, each is reported and the first is
 		// kept.
 		var reduced = Overloads.reduceCompatible(successes);
+		// On .NET, whose reference pack overloads a method on Double and Int64 alike (TimeSpan.FromMilliseconds),
+		// a conditional argument that ties them is rated by its branches.
+		if (reduced.length > 1 && ctx.com.platform == Cs && ctx.com.defines.rawDefined("dotnet")) {
+			var byBranches = Overloads.reduceCompatible(reduced, true);
+			if (byBranches.length == 1) reduced = byBranches;
+		}
 		if (reduced.length > 0) hxc.filters.DeprecationCheck.restorePendingProperties(reduced[0].payload.props);
 		if (reduced.length == 1) {
 			maybeCheckAccess(reduced[0].cf);

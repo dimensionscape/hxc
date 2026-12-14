@@ -9316,7 +9316,7 @@ class P {
 		var f10 = sInline; Sys.println("inline " + f10(1));
 		var f11 = sOpt; Sys.println("optional " + f11(1));
 		var f12 = sDefault; Sys.println("default " + f12());
-		var f13 = sRest; try Sys.println("rest " + f13(1)) catch (e:cs.system.ArgumentException) Sys.println("rest by-name, which throws");
+		var f13 = sRest; Sys.println("rest " + f13(1));
 		var f14 = sSix; Sys.println("six " + f14(1, 2, 3, 4, 5, 6));
 		var f15:Int->String = sGeneric; Sys.println("generic " + f15(1));
 		var f16 = sNull; Sys.println("null int " + f16(1));
@@ -9345,7 +9345,7 @@ void direct
 inline direct
 optional by-name
 default by-name
-rest by-name, which throws
+rest by-name
 six by-name
 generic by-name
 null int by-name
@@ -31966,3 +31966,94 @@ class P {
 1.5 2 p 3 q 1.5 8 p <>
 <f0>0 <f1>1.5 <f2>2 <f3>3.5 <f4>4
 {} <> {"a":1.5,"b":{}}
+
+# .NET 10 overloads TimeSpan.FromMilliseconds on double and on long (and on long, long = 0, which a one-argument call
+# leaves out as the candidate with more optional arguments), mirrored by OvlLib's Span.FromMs. An Int reaches the long
+# only through haxe.Int64's @:from, so FromMs(ms) takes the double. A conditional typed against each parameter takes its
+# type, the @:from moving into its branches, and rated as a whole it ties the two, where Haxe 4.3.7 reports an
+# ambiguous overload; on .NET hxc rates it by its worst branch instead, so it binds as each branch would alone.
+--- dotnet-overload-conditional-argument @dotnet-flag @netlib=OvlLib
+import ovllib.Span;
+class P {
+	static function main() {
+		var ms = 7;
+		var big:haxe.Int64 = 5;
+		Sys.println(Span.FromMs(ms));
+		Sys.println(Span.FromMs(ms < 1 ? 1 : ms));
+		Sys.println(Span.FromMs((ms < 1 ? 1 : ms)));
+		Sys.println(Span.FromMs(switch (ms) { case 0: 1; case _: ms; }));
+		Sys.println(Span.FromMs(2.5));
+		Sys.println(Span.FromMs(big));
+		Sys.println(Span.FromMs(ms < 1 ? big : big));
+		Sys.println(Span.FromMs(big, 3));
+	}
+}
+===
+[run]
+double
+double
+double
+double
+double
+long
+long
+long, long
+# A haxe.Rest parameter is a params array: the typer leaves a call's rest arguments apart, as on any target with native
+# rest arguments, and the call packs them into a new array, as C#'s expanded form does; a lone spread passes its array.
+# Static, instance, generic, constructor, super, interface and function-value calls.
+--- rest-arguments @gencs
+interface Summer {
+	function total(...xs:Int):Int;
+}
+class Base implements Summer {
+	public var got:String;
+	public function new(tag:String, ...xs:Int) got = tag + ":" + xs.toArray().join("+");
+	public function total(...xs:Int):Int { var s = 0; for (x in xs) s += x; return s; }
+}
+class Sub extends Base {
+	public function new(...xs:Int) super("sub", ...xs);
+}
+class P {
+	static function sum(...xs:Int):Int { var s = 0; for (x in xs) s += x; return s; }
+	static function count<T>(...xs:T):Int return xs.length;
+	static function forward(...xs:Int):Int return sum(...xs);
+	function new() {}
+	function join(sep:String, ...parts:Dynamic):String return [for (p in parts) Std.string(p)].join(sep);
+	static function main() {
+		Sys.println(sum());
+		Sys.println(sum(1));
+		Sys.println(sum(1, 2, 3));
+		Sys.println(sum(...[4, 5]));
+		Sys.println(forward(6, 7));
+		Sys.println(count("a", "b"));
+		var p = new P();
+		Sys.println(p.join(","));
+		Sys.println(p.join(",", "a", 2, null));
+		Sys.println(new Base("b", 1, 2).got);
+		Sys.println(new Sub(3, 4).got);
+		Sys.println(new Sub().got);
+		var s:Summer = new Base("i");
+		Sys.println(s.total(1, 2, 3, 4));
+		var f = sum;
+		Sys.println(f(1, 2));
+		Sys.println(f(...[3, 4]));
+		Sys.println(f(1, 2, 3, 4, 5, 6, 7));
+	}
+}
+===
+[run]
+0
+1
+6
+9
+13
+2
+
+a,2,null
+b:1+2
+sub:3+4
+sub:
+10
+3
+7
+28

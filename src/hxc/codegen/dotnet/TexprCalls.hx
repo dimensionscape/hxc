@@ -1,6 +1,7 @@
 package hxc.codegen.dotnet;
 
 import hxc.ast.Ast;
+import hxc.ast.Position;
 import hxc.core.Globals;
 import hxc.core.TexprTools;
 import hxc.core.Type;
@@ -452,7 +453,40 @@ class TexprCalls {
 
 	// Pushes the arguments as the parameters' types `slots`. `targets`, the parameters' Haxe types where the
 	// call knows them, decides a cast between instantiations of a generic Haxe class (TexprToIl.texprTo).
-	function pushArgs(args:Array<TExpr>, slots:Array<IlSigNorm>, ?targets:Array<T>):Void {
+	// `rest`: the last parameter is a haxe.Rest, which C# has as a `params T[]` (the typer leaves a call's rest
+	// arguments apart, the C# target having native rest arguments): the arguments from there on go into a new
+	// array, as C#'s expanded form of the call passes them, and a lone spread `...a` passes its array itself.
+	// Returns the number of values pushed, the parameters'.
+	function pushArgs(args:Array<TExpr>, slots:Array<IlSigNorm>, ?targets:Array<T>, rest = false):Int {
+		if (rest && slots.length > 0) {
+			var fixed = slots.length - 1;
+			if (args.length < fixed) throw new Unsupported("calls that leave out arguments", true);
+			pushArgs(args.slice(0, fixed), slots.slice(0, fixed), targets == null ? null : targets.slice(0, fixed));
+			var tail = args.slice(fixed), slot = slots[fixed];
+			var spread = tail.length == 1 ? switch (strip(tail[0]).expr) {
+				case TUnop(Spread, _, inner): inner;
+				case _: null;
+			} : null;
+			if (spread != null) {
+				tl.texprTo(slot, null, spread);
+				return slots.length;
+			}
+			var elem = switch (slot) {
+				case LVector(t): t;
+				case _: throw "internal error: a rest parameter that is not an array";
+			}
+			var elemToken = g.typeTokenOf(elem);
+			code.ldcI4(tail.length);
+			code.opToken(IlOps.NEWARR, elemToken, 1, 1);
+			for (i in 0...tail.length) {
+				if (strip(tail[i]).expr.match(TUnop(Spread, _, _))) throw new Unsupported("the spread operator", false);
+				code.op(IlOps.DUP, 1, 2);
+				code.ldcI4(i);
+				tl.texpr(RValue(elem), tail[i]);
+				code.stelem(elem, () -> elemToken);
+			}
+			return slots.length;
+		}
 		if (args.length != slots.length) throw new Unsupported("calls that leave out arguments", true);
 		if (targets != null && targets.length != args.length) targets = null;
 		for (i in 0...args.length) switch (slots[i]) {
@@ -463,6 +497,42 @@ class TexprCalls {
 					throw new Unsupported("by-reference arguments that are not variables of the parameter's type", true);
 			case s:
 				tl.texprTo(s, targets == null ? null : targets[i], args[i]);
+		}
+		return slots.length;
+	}
+
+	// The arguments of a call of a function value of the type `t`, whose last parameter is a haxe.Rest<T>, with
+	// the rest arguments packed into one `cs.NativeArray.make(...)` (newVector, a `new T[]{...}`), as gencs's C#
+	// passes them to `__hx_invoke<N>`; a lone spread `...a` gives its array itself.
+	function packRest(t:T, args:Array<TExpr>, p:Position):Array<TExpr> {
+		var types = argTypes(t);
+		var fixed = types.length - 1;
+		if (args.length < fixed) return args;
+		var tail = args.slice(fixed);
+		if (tail.length == 1) switch (strip(tail[0]).expr) {
+			case TUnop(Spread, _, inner): return args.slice(0, fixed).concat([inner]);
+			case _:
+		}
+		var elem = switch (TypeFunctions.follow(types[fixed])) {
+			case TAbstract(_, [t]): t;
+			case _: throw "internal error: a rest parameter without its type";
+		}
+		var na = g.runtimeClass("cs.NativeArray");
+		var make = na == null ? null : na.statics.get("make");
+		if (make == null) throw new Unsupported("rest arguments to a function value without cs.NativeArray.make", false);
+		var callee = TypeFunctions.mk(TField(TypeFunctions.mk(TTypeExpr(TClassDecl(na)), TypeFunctions.tDynamic, p), FStatic(na, make)), make.type, p);
+		return args.slice(0, fixed).concat([TypeFunctions.mk(TCall(callee, tail), TInst(na, [elem]), p)]);
+	}
+
+	// Whether the function type `t`'s last parameter is a haxe.Rest (pushArgs's `rest`).
+	static function hasRest(t:Null<T>):Bool return lastIsRest(t == null ? null : argTypes(t));
+
+	// Whether the last of the parameter types `targets` is a haxe.Rest.
+	static function lastIsRest(targets:Null<Array<T>>):Bool {
+		if (targets == null || targets.length == 0) return false;
+		return switch (TypeFunctions.follow(targets[targets.length - 1])) {
+			case TAbstract(a, [_]): a.path.pack.length == 1 && a.path.pack[0] == "haxe" && a.path.name == "Rest";
+			case _: false;
 		}
 	}
 
@@ -556,8 +626,8 @@ class TexprCalls {
 				var plan = g.ownerOf.get(target);
 				if (plan == null || !g.methodTokens.exists(target)) throw "internal error: no method " + Globals.sTypePath(c.path) + "." + cf.name;
 				var m = methodRef(plan, staticOwner(plan), [], target, target.type, callee.type, receiverArgs(c, target, args));
-				pushArgs(args, m.args, argTypes(callee.type));
-				code.opToken(IlOps.CALL, m.token, args.length, m.ret.match(LVoid) ? 0 : 1);
+				var argc = pushArgs(args, m.args, argTypes(callee.type), hasRest(callee.type));
+				code.opToken(IlOps.CALL, m.token, argc, m.ret.match(LVoid) ? 0 : 1);
 				tl.coerce(m.ret, ret);
 			case TField(_, FStatic(c, cf)) if (isExtern(c) && (cf.name == "op_Addition" || cf.name == "op_Subtraction") && args.length == 2
 				&& g.externs.isDelegate(c)):
@@ -592,7 +662,7 @@ class TexprCalls {
 				// `base.m()` in a static method, does not compile either).
 				if (isSuper && tl.splitCtor) throw new Unsupported("super.method() calls in constructors", true);
 				if (isSuper) code.ldarg(0) else receiver(obj, m.owner);
-				pushArgs(args, m.args, argTypes(callee.type));
+				var argc = pushArgs(args, m.args, argTypes(callee.type), hasRest(callee.type));
 				var op = isSuper || DotnetTypes.isValueType(m.owner) ? IlOps.CALL : IlOps.CALLVIRT;
 				if (m.isSetter) {
 					// A property's set_X is its setter, and the call's value is the argument (ruling 7), as
@@ -600,7 +670,7 @@ class TexprCalls {
 					tl.storeKeeping(ret, m.args[0], () -> code.opToken(op, m.token, 2, 0));
 					return;
 				}
-				code.opToken(op, m.token, args.length + 1, m.ret.match(LVoid) ? 0 : 1);
+				code.opToken(op, m.token, argc + 1, m.ret.match(LVoid) ? 0 : 1);
 				tl.coerce(m.ret, ret);
 			case TField(_, FEnum(en, ef)) if (EnumToIl.isHxGenEnum(en)):
 				enumFactoryCall(ret, en, ef, args, callee.type);
@@ -627,8 +697,8 @@ class TexprCalls {
 		var token = margs.length > 0 ? g.mb.methodSpec(decl.token, g.sigs.methodSpec(margs)) : decl.token;
 		var retSig = DotnetTypes.substitute(decl.ret, [], margs);
 		tl.texpr(RValue(CompanionToIl.companionSig(member.c)), obj);
-		pushArgs(args, [for (a in decl.args) DotnetTypes.substitute(a, [], margs)], argTypes(calleeType));
-		code.opToken(IlOps.CALLVIRT, token, args.length + 1, retSig.match(LVoid) ? 0 : 1);
+		var argc = pushArgs(args, [for (a in decl.args) DotnetTypes.substitute(a, [], margs)], argTypes(calleeType), hasRest(calleeType));
+		code.opToken(IlOps.CALLVIRT, token, argc + 1, retSig.match(LVoid) ? 0 : 1);
 		tl.coerce(retSig, ret);
 	}
 
@@ -652,6 +722,7 @@ class TexprCalls {
 			tl.castTo(fnSig);
 		}
 		var own = tl.sig(e.type);
+		if (hasRest(callee.type)) args = packRest(callee.type, args, e.pos);
 		if (args.length >= 6) {
 			tl.dyn.pushObjects(args);
 			code.opToken(IlOps.CALLVIRT, functionMethod(fc, "__hx_invokeDynamic"), 2, 1);
@@ -1511,8 +1582,9 @@ class TexprCalls {
 			var stat = TclassToIl.ctorOf(plan, r.cf).stat;
 			var margs = g.types.classArgs(s.c, s.params);
 			code.ldarg(0);
-			pushArgs(args, [for (i in 1...stat.args.length) DotnetTypes.substitute(stat.args[i], [], margs)], ctorTargets(s.c, s.params, args));
-			code.opToken(IlOps.CALL, TclassToIl.staticCtorRef(g, plan, stat, margs), args.length + 1, 0);
+			var targets = ctorTargets(s.c, s.params, args);
+			var argc = pushArgs(args, [for (i in 1...stat.args.length) DotnetTypes.substitute(stat.args[i], [], margs)], targets, lastIsRest(targets));
+			code.opToken(IlOps.CALL, TclassToIl.staticCtorRef(g, plan, stat, margs), argc + 1, 0);
 			return;
 		}
 		if (isExtern(s.c)) {
@@ -1524,8 +1596,9 @@ class TexprCalls {
 		var ctor = haxeCtor(s.c, s.params, args);
 		if (ctor.token == 0) throw "internal error: no constructor of " + Globals.sTypePath(s.c.path);
 		code.ldarg(0);
-		pushArgs(args, ctor.args, ctorTargets(s.c, s.params, args));
-		code.opToken(IlOps.CALL, ctor.token, args.length + 1, 0);
+		var targets = ctorTargets(s.c, s.params, args);
+		var argc = pushArgs(args, ctor.args, targets, lastIsRest(targets));
+		code.opToken(IlOps.CALL, ctor.token, argc + 1, 0);
 	}
 
 	function construct(ret:Ret, c:TClass, params:TParams, args:Array<TExpr>):Void {
@@ -1575,8 +1648,9 @@ class TexprCalls {
 			if (!DotnetTypes.isValueType(t) || args.length > 0) throw "internal error: no constructor of " + Globals.sTypePath(c.path);
 			zeroed(t);
 		} else {
-			pushArgs(args, ctor.args, ctorTargets(c, params, args));
-			code.opToken(IlOps.NEWOBJ, ctor.token, args.length, 1);
+			var targets = ctorTargets(c, params, args);
+			var argc = pushArgs(args, ctor.args, targets, lastIsRest(targets));
+			code.opToken(IlOps.NEWOBJ, ctor.token, argc, 1);
 		}
 		tl.coerce(t, ret);
 	}
