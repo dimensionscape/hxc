@@ -1,0 +1,9 @@
+{
+	"name": "eval-date-range",
+	"oracle": "haxe",
+	"kind": "run",
+	"cost": "quick",
+	"module": "P",
+	"args": ["-cp", ".", "--main", "$module", "--interp"],
+	"live": ["dates-around-the-c-library-limits"]
+}
