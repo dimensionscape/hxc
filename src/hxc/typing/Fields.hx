@@ -663,8 +663,12 @@ class Fields {
 						case CTypes(tl):
 							var res:AccessKind = null;
 							var err:Dynamic = null;
+							// The receiver is wrapped in an unsafe cast to the constraint type, not retyped in
+							// place: the cast keeps the monomorph-typed local intact underneath, and C++ casts
+							// the receiver to the CONSTRAINT (`(Comp)(c)->tb`), not to the class that declares
+							// the field.
 							for (tc in tl) {
-								try { res = typeField(ctx, TypeFunctions.mk(e.expr, tc.t, e.pos), i, p, mode, withType, true, true); break; }
+								try { res = typeField(ctx, TypeFunctions.mkCast(e, tc.t, e.pos), i, p, mode, withType, true, true); break; }
 								catch (ex:NotFound) err = ex
 								catch (ex:TypingError) err = ex;
 							}

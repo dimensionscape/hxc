@@ -347,3 +347,66 @@ class P {
 	// hxc's own tests (tests/cases against tests/expected) run on windows-x64 only (.github/workflows/ci.yml).
 	// The note sits below main so that the line numbers in the recorded C++ stay as they are.
 }
+
+--- field-on-constrained-monomorph + --macro Dump.after('cppout/src/P.cpp')
+// The receiver of a field read through a monomorph whose constraint is a class (a type parameter
+// left unresolved at the call) casts to that constraint, Comp, not to Base, the class that declares
+// the field. haxeui's `findComponent("x", "style").targetBounds` is this shape.
+class Base {
+	public var tb:Int = 1;
+	public function new() {}
+	public function find<T:Comp>(name:String = null, ?type:Class<T>):Null<T> return null;
+	public function find2<T:Comp & I>(?type:Class<T>):T return null;
+	public function m():Int return 2;
+}
+interface I { function im():Int; }
+class Comp extends Base {}
+class P {
+	static function g<T:Comp>(t:T):Int return t.tb + t.m();
+	static function main() {
+		var b = new Base();
+		var c = b.find("x");
+		if (c != null) Sys.println(c.tb + c.m());
+		var d = b.find2();
+		Sys.println(d.tb + d.im());
+		Sys.println(g(new Comp()));
+		var e = b.find("y");
+		var f = e.m;
+		e.tb = 3;
+	}
+}
+
+--- inline-unused-body-locals + --macro Dump.after('cppout/src/P.cpp')
+// A local the inlined body declares with a constant initializer and never uses is dropped from the
+// inlined copy (s1, s2, s6, s8, s9, u), as an argument bind is; one without an initializer, with a
+// non-constant one, or that is written later stays. nme's setChildIndex inlining nmeSetChildIndex
+// (`var s:DisplayObject = null`) is this shape. The non-inlined copy of a() keeps them all.
+class P {
+	static var k = 0;
+	static function side():Int return k++;
+	inline static function a(x:Int):Void {
+		var s1:String = null;
+		var s2 = 5;
+		var s3:String;
+		var s4 = side();
+		var s5 = x;
+		var s6 = "str";
+		var s7:String = null;
+		s7 = "w";
+		var s8:Dynamic = null;
+		var s9 = null;
+		k += x;
+	}
+	inline static function b(x:Int):Int {
+		var u:String = null;
+		return x + 1;
+	}
+	static function main() {
+		a(k);
+		var r = b(k);
+		Sys.println(r);
+		a(3);
+		var cl = function() { var w = 1.5; return b(2); };
+		Sys.println(cl());
+	}
+}

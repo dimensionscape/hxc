@@ -847,14 +847,16 @@ class Inline {
 		// A constant-initialized local this inline bound, with no remaining use, drops to an empty block
 		// (expression reduction's no-op filter strips it from block element lists). Covers the null
 		// receiver a multiType @:to cast is called with (the `var t = null` of Map's toIntMap).
-		// Eligibility is restricted to the binds; body-declared clones live in subst values
-		// indistinguishably from substituted caller locals, so they stay exempt.
+		// Eligible are the binds and every local the inlined body itself declares (inlinerLocals, scoped to
+		// this inline), never a caller local an argument substituted in: an unread `var s:T = null` in the
+		// body drops too, as nme's setChildIndex inlining nmeSetChildIndex shows.
 		var inlineVars = new Map<Int, Bool>();
 		for (b in binds) switch (b.expr) {
 			case TVarExpr(v, _): inlineVars.set(v.id, true);
 			case _:
 		}
 		if (vthis != null) inlineVars.set(vthis.id, true);
+		for (id in inlinerLocals.keys()) inlineVars.set(id, true);
 		var used = new Map<Int, Bool>();
 		function countLocals(e:TExpr):Void {
 			switch (e.expr) {
