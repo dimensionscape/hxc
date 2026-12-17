@@ -13,8 +13,17 @@ import hxc.ast.Ast.Metadata;
 // the same walk drives the Build.xml <depend> list and the canInlineConstructor check. Provides
 // createSuperDependencies, createConstructorDependencies, findReferencedTypesFlags and genForwardDecl.
 class CppReferenced {
-	static inline function key(p:Path):String {
-		return CppTypeOf.joinClassPath(p, ".");
+	// The referenced-type walk asks for a type's key at every expression it visits; a class's path object
+	// is the same for the whole generation, so its key is joined once. CppGen.generate clears this.
+	public static var keyCache = new haxe.ds.ObjectMap<Path, String>();
+
+	static function key(p:Path):String {
+		var k = keyCache.get(p);
+		if (k == null) {
+			k = CppTypeOf.joinClassPath(p, ".");
+			keyCache.set(p, k);
+		}
+		return k;
 	}
 
 	// Each non-extern class maps to the paths of its non-extern super and (real, non-native) interfaces; a

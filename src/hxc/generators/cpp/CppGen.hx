@@ -48,6 +48,7 @@ class CppGen {
 				case _:
 			}
 		}
+		CppReferenced.keyCache = new haxe.ds.ObjectMap();
 		var base = com.file;
 		var prefix = com.defines.rawDefinedValueSafe("include_prefix", "");
 		CppGenClass.includePrefix = prefix == "" ? "" : prefix + "/";
@@ -312,9 +313,9 @@ class CppGen {
 			var isPlatformSpecific = haxe.io.Path.extension(k) == "hx"
 				&& noExt.length > platformExt.length && noExt.substr(noExt.length - platformExt.length) == platformExt;
 			var resolved = k;
-			if (!isPlatformSpecific) for (dir in com.classPath) {
-				var candidate = (dir == "" ? "" : (StringTools.endsWith(dir, "/") || StringTools.endsWith(dir, "\\") ? dir : dir + "/")) + k;
-				if (sys.FileSystem.exists(candidate) && !sys.FileSystem.isDirectory(candidate)) { resolved = candidate; break; }
+			if (!isPlatformSpecific) {
+				var found = hxc.context.ModuleLoader.findFileOpt(com, k);
+				if (found != null) resolved = found;
 			}
 			var full = hxc.core.PathKey.fullPath(resolved);
 			b.add(CppGenClass.constCharStar(full) + ",\n");
@@ -332,6 +333,9 @@ class CppGen {
 		b.add("void __files__boot() { __hxcpp_set_debugger_info(::hx::__hxcpp_all_classes, ::hx::__hxcpp_all_files_fullpath); }\n");
 		writeSourceFile(com, base + "/src/__files__" + sourceExtension, b.toString());
 	}
+
+	// "0,", "1,", ... "255,": a resource byte's text in its data blob.
+	static final byteTexts = [for (b in 0...256) b + ","];
 
 	// Each embedded resource becomes a src/resources/__res_N.cpp byte blob (a 4-byte header then the data
 	// then a null), and __resources__.cpp declares them extern and lists them in the __Resources table
@@ -354,7 +358,7 @@ class CppGen {
 			rb.add("unsigned char " + id + "[] = {\n");
 			rb.add("0x80, 0x00, 0x00, 0x80,\n");
 			for (i in 0...data.length) {
-				rb.add(data.get(i) + ",");
+				rb.add(byteTexts[data.get(i)]);
 				if (i % 10 == 9) rb.add("\n");
 			}
 			rb.add("0x00 };\n");
@@ -512,13 +516,38 @@ class CppGen {
 
 	static function writeFile(path:String, content:String):Void {
 		// Generated sources use the platform's text line ending: on Windows every "\n" the writer emits
-		// becomes "\r\n". The emitter only ever writes "\n", so a blanket split/join produces no double-CR.
-		if (Sys.systemName() == "Windows") content = content.split("\n").join("\r\n");
+		// becomes "\r\n". The emitter only ever writes "\n". The text is compared with the file on disk as
+		// bytes, a "\n" matching "\r\n", and written in text mode, where the C runtime adds the "\r" as
+		// Haxe's own output does: a split/join of every file built a string per line, a million for
+		// Simplified's NME build.
+		var crlf = Sys.systemName() == "Windows";
+		var data = haxe.io.Bytes.ofString(content);
 		// As Haxe's generator does: a file whose text is unchanged is not written again. Rewriting all of
 		// a large project's sources (2,600 files, 43 MB for Simplified's NME build) cost 5-14 s a build on
 		// Windows, and kept every file's timestamp new for hxcpp.
-		if (sys.FileSystem.exists(path) && sys.io.File.getContent(path) == content) return;
-		sys.io.File.saveContent(path, content);
+		if (sys.FileSystem.exists(path) && sameText(sys.io.File.getBytes(path), data, crlf)) return;
+		var out = sys.io.File.write(path, !crlf);
+		out.writeFullBytes(data, 0, data.length);
+		out.close();
+	}
+
+	// Whether `disk` holds `text`, each "\n" of which is "\r\n" on disk when `crlf`.
+	static function sameText(disk:haxe.io.Bytes, text:haxe.io.Bytes, crlf:Bool):Bool {
+		var n = text.length, d = disk.length;
+		if (!crlf) return n == d && disk.compare(text) == 0;
+		if (d < n) return false;
+		var i = 0, j = 0;
+		while (i < n) {
+			var c = text.get(i++);
+			if (c == "\n".code) {
+				if (j + 1 >= d || disk.get(j) != "\r".code || disk.get(j + 1) != "\n".code) return false;
+				j += 2;
+			} else {
+				if (j >= d || disk.get(j) != c) return false;
+				j++;
+			}
+		}
+		return j == d;
 	}
 
 	static function writeSourceFile(com:Context, path:String, content:String):Void {

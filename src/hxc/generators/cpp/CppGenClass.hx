@@ -709,7 +709,15 @@ class CppGenClass {
 	// The ctor body is simple (no TReturn / no non-empty array literal) and constructs only this class or a
 	// superclass (approximating the referenced-type walk at the TExpr level via TNew targets; those are the
 	// types that would need a full definition in the header).
+	// The header and the cpp both ask; the answer is the same, and the referenced-type walk is not cheap.
+	var inlineConstructorAnswer:Null<Bool> = null;
+
 	function canInlineConstructor():Bool {
+		if (inlineConstructorAnswer == null) inlineConstructorAnswer = computeCanInlineConstructor();
+		return inlineConstructorAnswer;
+	}
+
+	function computeCanInlineConstructor():Bool {
 		var tf = ctorFuncDef();
 		// A class with no constructor (or none with a body) is trivially inlinable.
 		if (tf == null) return true;
