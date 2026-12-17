@@ -214,8 +214,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/hxcpp-src" && cd "$RUNNER_TEMP/hxcpp-src"
-          git init -q && git remote add origin https://github.com/openfl/libhxcpp.git
-          git fetch -q --depth 1 origin 1d90a2a86facf23ee3f9cee3abf33c704338988b && git checkout -q FETCH_HEAD
+          git init -q && git remote add origin https://github.com/hoseyjoe/libhxcpp.git
+          git fetch -q --depth 1 origin fd246c3779f7c1a58c16e3f2864d96182c6c893b && git checkout -q FETCH_HEAD
           echo "HXCPP=$(cygpath -m "$RUNNER_TEMP/hxcpp-src")" >> "$GITHUB_ENV"
 
       - name: Build hxc for .NET

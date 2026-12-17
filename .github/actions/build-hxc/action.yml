@@ -11,9 +11,9 @@ inputs:
   haxe-version:
     default: "4.3.7"
   hxcpp-repo:
-    default: https://github.com/openfl/libhxcpp.git
+    default: https://github.com/hoseyjoe/libhxcpp.git
   hxcpp-commit:
-    default: 1d90a2a86facf23ee3f9cee3abf33c704338988b
+    default: fd246c3779f7c1a58c16e3f2864d96182c6c893b
   aedifex-repo:
     default: https://github.com/DimensionscapeOrg/aedifex.git
   aedifex-commit:
