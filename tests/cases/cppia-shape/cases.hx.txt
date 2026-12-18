@@ -1,10 +1,12 @@
 # The cppia text that -debug writes, which must be the text Haxe 4.3.7 writes: each === block is
-# Haxe 4.3.7's output for its case.
+# Haxe 4.3.7's output for its case. The family passes -D no-cppia-call-types, as Haxe writes no
+# call types.
 #
-# The fixture's export_classes.info makes Box_Int and haxe.iterators.ArrayIterator host classes, so
-# neither is written into the script, as a host's dll_import list does. Without it the iterator's
-# file name would put the machine's std path into the output. The fixture's Mode.hx is the enum
-# abstract that enum-abstract-switch-types-every-static loads from main.
+# The fixture's export_classes.info makes Box_Int, haxe.iterators.ArrayIterator and haxe.Log host
+# classes, so none is written into the script, as a host's dll_import list does. Without it the
+# std classes' file names would put the machine's std path into the output. The fixture's Mode.hx
+# is the enum abstract that enum-abstract-switch-types-every-static loads from main, and its
+# Traced.hx the class whose inline report trace-position-names-take-ids-method-first inlines.
 
 # A method of a @:generic class's specialization keeps its TLazy type, as Haxe's does, so the
 # generator takes its return type as Dynamic and converts the result to Array<Int> (TODATAARRAY).
@@ -192,5 +194,64 @@ FUNCTION 1 0 12  7 0
 
 MAIN 
 16	1	CALLSTATIC 6  12 0 
+
+RESOURCES 0
+
+# The position given to trace (POSINFO): Haxe gives the method's name its string id first, then the
+# class's, then the file's, as gencpp's ^ chain is evaluated right to left. Traced.report is inlined
+# into main, so its names are new when its POSINFO is written, before class Traced is.
+--- trace-position-names-take-ids-method-first
+class P {
+	static function main() {
+		var a = 1;
+		Traced.report();
+	}
+}
+===
+CPPIA
+10
+0 
+4 main
+4 P.hx
+1 a
+5 trace
+8 reported
+6 report
+6 Traced
+9 Traced.hx
+1 ?
+6
+0 
+1 P
+4 void
+3 int
+8 haxe.Log
+6 Traced
+2
+CLASS 1 0 0 
+1
+FUNCTION 1 0 1  2 0 
+2	2	FUN 2 0
+2	2		BLOCK  2
+2	3			TVARS 1
+					VARDECLI 3 5775 0 3  3 
+2	3				i 1 
+2	4			CALL 2 
+2	4				FSTATIC 4  4 
+2	4				s 5 
+2	4				POSINFO 8 3 7  6 
+
+CLASS 5 0 0 
+1
+FUNCTION 1 0 6  2 0 
+8	3	FUN 2 0
+8	3		BLOCK  1
+8	3			CALL 2 
+8	3				FSTATIC 4  4 
+8	3				s 5 
+8	3				POSINFO 8 3 7  6 
+
+MAIN 
+9	1	CALLSTATIC 1  1 0 
 
 RESOURCES 0

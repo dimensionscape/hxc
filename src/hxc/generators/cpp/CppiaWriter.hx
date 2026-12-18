@@ -395,6 +395,16 @@ class CppiaWriter {
 
 	public function writeOpLine(o:CppiaOp):Void write(op(o) + "\n");
 
+	// The position a call such as trace is given. gencpp writes it as one ^ chain, which OCaml
+	// evaluates right to left, so the method's name takes its string id first, then the class's,
+	// then the file's.
+	function writePosInfo(file:String, line:Int, className:String, meth:String):Void {
+		var methText = stringText(meth);
+		var classText = stringText(className);
+		var fileText = stringText(file);
+		write(op(IaPosInfo) + fileText + line + " " + classText + " " + methText);
+	}
+
 	public function close():Void {
 		var out = sys.io.File.write(filename, true);
 		out.writeString(asciiOut ? "CPPIA\n" : "CPPIB\n");
@@ -806,7 +816,7 @@ class CppiaWriter {
 				{key: {name: "className"}, expr: {expr: TConst(TString(className))}},
 				{key: {name: "methodName"}, expr: {expr: TConst(TString(meth))}}
 			]):
-				write(op(IaPosInfo) + stringText(file) + line + " " + stringText(className) + " " + stringText(meth));
+				writePosInfo(file, line, className, meth);
 			case TObjectDecl(values):
 				write(op(IaObjDef) + values.length);
 				write(" ");
@@ -1095,7 +1105,7 @@ class CppiaWriter {
 						throw new TypingError("Can't create template function closure", expression.pos);
 				}
 			case CppPosition(file, line, className, meth):
-				write(op(IaPosInfo) + stringText(file) + line + " " + stringText(className) + " " + stringText(meth));
+				writePosInfo(file, line, className, meth);
 			case CppNullCompare("IsNull", e):
 				writeOpLine(IaIsNull);
 				genTreeExpr(e);
