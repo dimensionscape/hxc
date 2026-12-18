@@ -1,2 +1,3 @@
 class Box_Int
 class haxe.iterators.ArrayIterator
+class haxe.Log
