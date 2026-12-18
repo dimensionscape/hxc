@@ -193,7 +193,7 @@ class TypeloadCheck {
 				case Var(_): ctx.addDiagnostic("A variable named '" + o.cf.name + "' was already declared in a superclass", f.pos);
 				case _:
 			}
-			for (f in [f].concat(f.overloads))
+			for (f in f.overloads.after([f]))
 				// Find the exact field being overridden
 				checkField(f, function(csup:TClass, _:String) {
 					for (o in overloads)

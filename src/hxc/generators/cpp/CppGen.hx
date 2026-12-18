@@ -10,6 +10,29 @@ import hxc.generators.cpp.CppType;
 // non-internal, non-extern class, plus __boot__, __main__/__lib__, __files__, __resources__, Build.xml and
 // Options.txt.
 class CppGen {
+	// HXC_DBG_CPPGEN: time per generation step, the slowest types and file writes, to stderr.
+	static var genProf:Bool = Sys.getEnv("HXC_DBG_CPPGEN") != null;
+	static var genTimes:Map<String, Float> = new Map();
+	static var typeTimes:Array<{n:String, t:Float}> = [];
+	static inline function gt<T>(name:String, f:Void->T):T {
+		if (!genProf) return f();
+		var t0 = haxe.Timer.stamp();
+		var r = f();
+		var prev = genTimes.get(name);
+		genTimes.set(name, (prev == null ? 0.0 : prev) + (haxe.Timer.stamp() - t0));
+		return r;
+	}
+	static function dumpGenTimes():Void {
+		if (!genProf) return;
+		var o = hxc.core.HostStdio.err();
+		var rows = [for (k in genTimes.keys()) {n: k, t: genTimes.get(k)}];
+		rows.sort(function(a, b) return a.t < b.t ? 1 : -1);
+		for (r in rows) o.writeString("[cppgen] " + StringTools.lpad(Std.string(Math.round(r.t * 1000)), " ", 7) + "ms  " + r.n + "\n");
+		typeTimes.sort(function(a, b) return a.t < b.t ? 1 : -1);
+		for (r in typeTimes.slice(0, 15)) o.writeString("[cpptype] " + StringTools.lpad(Std.string(Math.round(r.t * 1000)), " ", 7) + "ms  " + r.n + "\n");
+		o.flush();
+	}
+
 	public static function generate(com:Context):Void {
 		// The interface-slot map is per-generation state; reset it before the class pass fills it.
 		CppScriptable.resetInterfaceSlots();
@@ -25,7 +48,10 @@ class CppGen {
 				case _:
 			}
 		}
+		CppReferenced.keyCache = new haxe.ds.ObjectMap();
 		var base = com.file;
+		var prefix = com.defines.rawDefinedValueSafe("include_prefix", "");
+		CppGenClass.includePrefix = prefix == "" ? "" : prefix + "/";
 		var sourceExtension = sourceFileExtension(com);
 		ensureDir(base);
 		ensureDir(base + "/src");
@@ -36,13 +62,12 @@ class CppGen {
 		// Fix overrides (Cpp only): rewrite each override method's signature to match its overridden base
 		// (return type + arg types) so C++ virtual overrides are covariant-clean; must run before
 		// generation.
-		for (mt in com.types) CppFixOverrides.fixOverrides(com, mt);
+		gt("fixOverrides", () -> { for (mt in com.types) hxc.codegen.FixOverrides.fixOverrides(com, mt); return 0; });
 		// Constructor synthesis (the forwarding/inherited/compiler-generated constructors) is done at typer
 		// time by Filters.run -> Typer.ensureInheritedCtor for every platform, so no cpp-gen pass is needed.
-		CppGenClass.buildTypeIds(com);
-		CppGenClass.createMemberTypes(com);
-		CppGenClass.superDeps = CppReferenced.createSuperDependencies(com);
-		CppGenClass.constructorDeps = CppReferenced.createConstructorDependencies(com);
+		gt("buildTypeIds", () -> { CppGenClass.buildTypeIds(com); return 0; });
+		gt("createMemberTypes", () -> { CppGenClass.createMemberTypes(com); return 0; });
+		gt("superAndCtorDeps", () -> { CppGenClass.superDeps = CppReferenced.createSuperDependencies(com); CppGenClass.constructorDeps = CppReferenced.createConstructorDependencies(com); return 0; });
 		CppGenClass.fileInfo = new Map();
 
 		// exeClasses: (path, deps) in reverse com.types order (prepended). The deps are the class/enum
@@ -50,6 +75,7 @@ class CppGen {
 		// before any file is generated (the jobs run after).
 		var scriptable = com.defines.rawDefined("scriptable");
 		var typeDeps = new Map<String, Array<Path>>();
+		var tDeps0 = haxe.Timer.stamp();
 		for (mt in com.types) switch (mt) {
 			case TClassDecl(c) if (shouldEmit(c)):
 				typeDeps.set(Context.pathKey(c.path), CppReferenced.findReferencedTypesFlags(com, mt, "*", CppGenClass.superDeps,
@@ -59,39 +85,42 @@ class CppGen {
 					new Map(), false, false, true).deps);
 			case _:
 		}
+		if (genProf) genTimes.set("typeDeps", haxe.Timer.stamp() - tDeps0);
 		var exeClasses:Array<{path:Path, deps:Array<Path>, mt:ModuleType}> = [];
 		// -D cppgen-trace: log each type to stderr (flushed) right before it is emitted, so a hard crash
 		// during generation names the culprit as the last line printed instead of failing silently.
 		var trace = com.defines.rawDefined("cppgen-trace");
 		inline function traceType(kind:String, path:Path):Void {
-			if (trace) { Sys.stderr().writeString("[cppgen] " + kind + " " + CppGenClass.joinPath(path, ".") + "\n"); Sys.stderr().flush(); }
+			if (trace) { hxc.core.HostStdio.err().writeString("[cppgen] " + kind + " " + CppGenClass.joinPath(path, ".") + "\n"); hxc.core.HostStdio.err().flush(); }
 		}
 		for (mt in com.types) switch (mt) {
 			case TClassDecl(c) if (shouldEmit(c)):
 				traceType("class", c.path);
-				var gc = new CppGenClass(com, c);
+				var tType0 = haxe.Timer.stamp();
+				var gc = gt("newGenClass", () -> new CppGenClass(com, c));
 				var p = CppGenClass.joinPath(c.path, "/");
-				ensureDir(base + "/include/" + dirOf(p));
+				ensureDir(base + "/include/" + CppGenClass.includePrefix + dirOf(p));
 				ensureDir(base + "/src/" + dirOf(p));
 				var nativeGen = TypeFunctions.hasMeta(":nativeGen", c.meta);
 				// The cpp is generated before the header so interface-glue forwarders accumulated during
 				// the cpp pass are available when the header is emitted. A @:nativeGen interface writes
 				// only a header, no cpp.
 				var isNativeGenInterface = nativeGen && TypeFunctions.hasClassFlag(c, CInterface);
-				var cppText = isNativeGenInterface ? null : (nativeGen ? gc.genNativeGenCpp() : gc.genCpp());
-				writeSourceFile(com, base + "/include/" + p + ".h", nativeGen ? gc.genNativeGenHeader() : gc.genHeader());
-				if (!isNativeGenInterface)
-					writeSourceFile(com, base + "/src/" + p + sourceExtension, cppText);
+				var cppText = gt("classCpp", () -> isNativeGenInterface ? null : (nativeGen ? gc.genNativeGenCpp() : gc.genCpp()));
+				var hText = gt("classHeader", () -> nativeGen ? gc.genNativeGenHeader() : gc.genHeader());
+				gt("write", () -> { writeSourceFile(com, base + "/include/" + CppGenClass.includePrefix + p + ".h", hText); if (!isNativeGenInterface) writeSourceFile(com, base + "/src/" + p + sourceExtension, cppText); return 0; });
+				if (genProf) typeTimes.push({n: p, t: haxe.Timer.stamp() - tType0});
 				if (!(TypeFunctions.hasClassFlag(c, CInterface) && CppTypeOf.isNativeGenClass(c)))
 					exeClasses.unshift({path: c.path, deps: typeDeps.get(Context.pathKey(c.path)), mt: mt});
 			case TEnumDecl(e) if (shouldEmitEnum(e)):
 				traceType("enum", e.path);
 				var ge = new CppGenEnum(com, e);
 				var p = CppGenClass.joinPath(e.path, "/");
-				ensureDir(base + "/include/" + dirOf(p));
+				ensureDir(base + "/include/" + CppGenClass.includePrefix + dirOf(p));
 				ensureDir(base + "/src/" + dirOf(p));
-				writeSourceFile(com, base + "/include/" + p + ".h", ge.genHeader());
-				writeSourceFile(com, base + "/src/" + p + sourceExtension, ge.genCpp());
+				var eh = gt("enumHeader", () -> ge.genHeader());
+				var ec = gt("enumCpp", () -> ge.genCpp());
+				gt("write", () -> { writeSourceFile(com, base + "/include/" + CppGenClass.includePrefix + p + ".h", eh); writeSourceFile(com, base + "/src/" + p + sourceExtension, ec); return 0; });
 				exeClasses.unshift({path: e.path, deps: typeDeps.get(Context.pathKey(e.path)), mt: mt});
 			case _:
 		}
@@ -106,13 +135,14 @@ class CppGen {
 			case _:
 		}
 
-		genBoot(com, base, sourceExtension);
-		genMain(com, base, sourceExtension);
-		genFiles(com, base, sourceExtension);
-		genResources(com, base, sourceExtension);
-		genExportClassesInfo(com, exeClasses);
-		genBuildXml(com, base, exeClasses, sourceExtension, externSrc);
-		genOptions(com, base);
+		gt("genBoot", () -> { genBoot(com, base, sourceExtension); return 0; });
+		gt("genMain", () -> { genMain(com, base, sourceExtension); return 0; });
+		gt("genFiles", () -> { genFiles(com, base, sourceExtension); return 0; });
+		gt("genResources", () -> { genResources(com, base, sourceExtension); return 0; });
+		gt("genExportClassesInfo", () -> { genExportClassesInfo(com, exeClasses); return 0; });
+		gt("genBuildXml", () -> { genBuildXml(com, base, exeClasses, sourceExtension, externSrc); return 0; });
+		gt("genOptions", () -> { genOptions(com, base); return 0; });
+		dumpGenTimes();
 		if (!com.defines.rawDefined("no_compilation")) compileNative(com, base);
 	}
 
@@ -160,7 +190,7 @@ class CppGen {
 
 	static function guardedInclude(path:Path):String {
 		var guard = CppGenClass.joinPath(path, "_");
-		var inc = CppGenClass.joinPath(path, "/");
+		var inc = CppGenClass.includePrefix + CppGenClass.joinPath(path, "/");
 		return "#ifndef INCLUDED_" + guard + "\n#include <" + inc + ".h>\n#endif\n";
 	}
 
@@ -283,9 +313,9 @@ class CppGen {
 			var isPlatformSpecific = haxe.io.Path.extension(k) == "hx"
 				&& noExt.length > platformExt.length && noExt.substr(noExt.length - platformExt.length) == platformExt;
 			var resolved = k;
-			if (!isPlatformSpecific) for (dir in com.classPath) {
-				var candidate = (dir == "" ? "" : (StringTools.endsWith(dir, "/") || StringTools.endsWith(dir, "\\") ? dir : dir + "/")) + k;
-				if (sys.FileSystem.exists(candidate) && !sys.FileSystem.isDirectory(candidate)) { resolved = candidate; break; }
+			if (!isPlatformSpecific) {
+				var found = hxc.context.ModuleLoader.findFileOpt(com, k);
+				if (found != null) resolved = found;
 			}
 			var full = hxc.core.PathKey.fullPath(resolved);
 			b.add(CppGenClass.constCharStar(full) + ",\n");
@@ -303,6 +333,9 @@ class CppGen {
 		b.add("void __files__boot() { __hxcpp_set_debugger_info(::hx::__hxcpp_all_classes, ::hx::__hxcpp_all_files_fullpath); }\n");
 		writeSourceFile(com, base + "/src/__files__" + sourceExtension, b.toString());
 	}
+
+	// "0,", "1,", ... "255,": a resource byte's text in its data blob.
+	static final byteTexts = [for (b in 0...256) b + ","];
 
 	// Each embedded resource becomes a src/resources/__res_N.cpp byte blob (a 4-byte header then the data
 	// then a null), and __resources__.cpp declares them extern and lists them in the __Resources table
@@ -325,7 +358,7 @@ class CppGen {
 			rb.add("unsigned char " + id + "[] = {\n");
 			rb.add("0x80, 0x00, 0x00, 0x80,\n");
 			for (i in 0...data.length) {
-				rb.add(data.get(i) + ",");
+				rb.add(byteTexts[data.get(i)]);
 				if (i % 10 == 9) rb.add("\n");
 			}
 			rb.add("0x00 };\n");
@@ -393,7 +426,7 @@ class CppGen {
 			for (p in deps)
 				if (!CppTypeOf.isInternalClass(p))
 					b.add("   <depend name=\"" + (p.pack.length == 1 && p.pack[0] == "@verbatim" ? p.name
-						: "include/" + CppGenClass.joinPath(p, "/") + ".h") + "\"/>\n");
+						: "include/" + CppGenClass.includePrefix + CppGenClass.joinPath(p, "/") + ".h") + "\"/>\n");
 			b.add("  </file>\n");
 		}
 		b.add("<xml>\n<set name=\"HXCPP_API_LEVEL\" value=\"" + api + "\" />\n");
@@ -483,9 +516,38 @@ class CppGen {
 
 	static function writeFile(path:String, content:String):Void {
 		// Generated sources use the platform's text line ending: on Windows every "\n" the writer emits
-		// becomes "\r\n". The emitter only ever writes "\n", so a blanket split/join produces no double-CR.
-		if (Sys.systemName() == "Windows") content = content.split("\n").join("\r\n");
-		sys.io.File.saveContent(path, content);
+		// becomes "\r\n". The emitter only ever writes "\n". The text is compared with the file on disk as
+		// bytes, a "\n" matching "\r\n", and written in text mode, where the C runtime adds the "\r" as
+		// Haxe's own output does: a split/join of every file built a string per line, a million for
+		// Simplified's NME build.
+		var crlf = Sys.systemName() == "Windows";
+		var data = haxe.io.Bytes.ofString(content);
+		// As Haxe's generator does: a file whose text is unchanged is not written again. Rewriting all of
+		// a large project's sources (2,600 files, 43 MB for Simplified's NME build) cost 5-14 s a build on
+		// Windows, and kept every file's timestamp new for hxcpp.
+		if (sys.FileSystem.exists(path) && sameText(sys.io.File.getBytes(path), data, crlf)) return;
+		var out = sys.io.File.write(path, !crlf);
+		out.writeFullBytes(data, 0, data.length);
+		out.close();
+	}
+
+	// Whether `disk` holds `text`, each "\n" of which is "\r\n" on disk when `crlf`.
+	static function sameText(disk:haxe.io.Bytes, text:haxe.io.Bytes, crlf:Bool):Bool {
+		var n = text.length, d = disk.length;
+		if (!crlf) return n == d && disk.compare(text) == 0;
+		if (d < n) return false;
+		var i = 0, j = 0;
+		while (i < n) {
+			var c = text.get(i++);
+			if (c == "\n".code) {
+				if (j + 1 >= d || disk.get(j) != "\r".code || disk.get(j + 1) != "\n".code) return false;
+				j += 2;
+			} else {
+				if (j >= d || disk.get(j) != c) return false;
+				j++;
+			}
+		}
+		return j == d;
 	}
 
 	static function writeSourceFile(com:Context, path:String, content:String):Void {

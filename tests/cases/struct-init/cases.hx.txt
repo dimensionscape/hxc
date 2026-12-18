@@ -1,0 +1,223 @@
+--- literal-against-abstract-from-class
+abstract Color(ColorImpl) from ColorImpl to ColorImpl {
+	@:from static function fromInt(v:Int):Color {
+		return {value: v, opacity: 1};
+	}
+}
+
+@:structInit
+class ColorImpl {
+	@:optional public var value:Null<Int> = null;
+	@:optional public var opacity:Null<Float> = null;
+	public var inherit:Bool = false;
+}
+
+class P {
+	static function take(c:Color) return (c : ColorImpl).value;
+	static function make():Color return {value: 4};
+	static function main() {
+		var a:Color = {value: 3};
+		var b:Null<Color> = {inherit: true};
+		var c:Color = 5;
+		var d:Color = {};
+		$type(a);
+		trace((a : ColorImpl).value, (a : ColorImpl).opacity, (a : ColorImpl).inherit);
+		trace((b : ColorImpl).value, (b : ColorImpl).inherit);
+		trace((c : ColorImpl).value, (c : ColorImpl).opacity);
+		trace((d : ColorImpl).value, (d : ColorImpl).inherit);
+		trace(take({value: 9, opacity: 0.5}));
+		trace((make() : ColorImpl).value);
+		trace(Std.isOfType(a, ColorImpl));
+	}
+}
+
+--- field-default-against-abstract-from-class
+abstract Color(ColorImpl) from ColorImpl to ColorImpl {}
+
+@:structInit
+class ColorImpl {
+	public var value:Int = 1;
+}
+
+abstract Part(PartImpl) from PartImpl to PartImpl {}
+
+@:structInit
+class PartImpl {
+	public var color:Color = {};
+	public var size:Int = 0;
+}
+
+class P {
+	static function main() {
+		var p:Part = {};
+		var q:Part = {color: {value: 7}, size: 2};
+		var pi:PartImpl = p;
+		var qi:PartImpl = q;
+		trace((pi.color : ColorImpl).value, pi.size);
+		trace((qi.color : ColorImpl).value, qi.size);
+	}
+}
+
+--- literal-against-abstract-over-abstract
+@:structInit
+class Impl {
+	public var x:Int;
+	public var y:Int = 2;
+}
+
+abstract Inner(Impl) from Impl to Impl {}
+
+abstract Outer(Inner) from Inner to Inner {
+	public function sum():Int {
+		var i:Impl = (this : Inner);
+		return i.x + i.y;
+	}
+}
+
+class P {
+	static function main() {
+		var o:Outer = {x: 5};
+		$type(o);
+		trace(o.sum());
+	}
+}
+
+--- literal-against-generic-abstract-from-class
+@:structInit
+class Box<T> {
+	public var v:T;
+	public var tag:String = "t";
+}
+
+abstract Wrap<T>(Box<T>) from Box<T> to Box<T> {
+	public function get():T return this.v;
+}
+
+class P {
+	static function main() {
+		var w:Wrap<Int> = {v: 3};
+		var s:Wrap<String> = {v: "s", tag: "u"};
+		$type(w.get());
+		$type(s.get());
+		trace(w.get(), s.get(), (s : Box<String>).tag);
+	}
+}
+
+--- side-effects-keep-source-order
+@:structInit
+class Impl {
+	public var a:Int;
+	public var b:Int;
+}
+
+abstract A(Impl) from Impl to Impl {}
+
+class P {
+	static var log:Array<String> = [];
+	static function f(n:String, v:Int):Int { log.push(n); return v; }
+	static function main() {
+		var x:A = {b: f("b", 2), a: f("a", 1)};
+		var i:Impl = x;
+		trace(log.join(","), i.a, i.b);
+	}
+}
+
+--- missing-field-against-abstract-from-class
+@:structInit
+class Impl {
+	public var a:Int;
+	public var b:Int;
+}
+
+abstract A(Impl) from Impl to Impl {}
+
+class P {
+	static function main() {
+		var x:A = {a: 1};
+	}
+}
+
+--- extra-field-against-abstract-from-class
+@:structInit
+class Impl {
+	public var a:Int;
+}
+
+abstract A(Impl) from Impl to Impl {}
+
+class P {
+	static function main() {
+		var x:A = {a: 1, zz: 2};
+	}
+}
+
+--- wrong-field-type-against-abstract-from-class
+@:structInit
+class Impl {
+	public var a:Int;
+}
+
+abstract A(Impl) from Impl to Impl {}
+
+class P {
+	static function main() {
+		var x:A = {a: "s"};
+	}
+}
+
+--- two-class-candidates-type-plainly
+@:structInit
+class One {
+	public var a:Int;
+}
+
+@:structInit
+class Two {
+	public var a:Int;
+}
+
+abstract A(One) from One {
+	@:from static function fromTwo(t:Two):A return ({a: t.a + 100} : One);
+}
+
+class P {
+	static function main() {
+		var x:A = {a: 1};
+	}
+}
+
+--- class-and-structure-candidates-type-plainly
+@:structInit
+class One {
+	public var a:Int;
+}
+
+abstract A(One) from One {
+	@:from static function fromObj(o:{a:Int}):A return ({a: o.a + 100} : One);
+	public function get():Int return this.a;
+}
+
+class P {
+	static function main() {
+		var x:A = {a: 1};
+		trace(x.get());
+	}
+}
+
+--- from-function-taking-the-class
+@:structInit
+class Impl {
+	public var a:Int;
+}
+
+abstract A(Int) {
+	@:from static function fromImpl(i:Impl):A return cast i.a * 2;
+	public function get():Int return this;
+}
+
+class P {
+	static function main() {
+		var x:A = {a: 21};
+		trace(x.get());
+	}
+}

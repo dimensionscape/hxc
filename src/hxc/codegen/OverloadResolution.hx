@@ -74,7 +74,7 @@ class OverloadResolution {
 
 	public static function findOverload(mapType:T->T, c:TClass, cf:TClassField, el:Array<TExpr>):Array<OverloadCandidate> {
 		var acc = [];
-		for (cf2 in [cf].concat(cf.overloads)) {
+		for (cf2 in cf.overloads.after([cf])) {
 			var fcc = unifyCf(mapType, c, cf2, el);
 			if (fcc != null) acc.push(fcc);
 		}

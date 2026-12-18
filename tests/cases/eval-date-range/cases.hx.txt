@@ -1,0 +1,33 @@
+--- dates-around-the-c-library-limits
+// A Date in the interpreter is the C library's mktime, localtime and gmtime, and Haxe on Windows is linked
+// with msvcrt.dll: its mktime and localtime take a clock up to 32535244799 and its gmtime up to 32535291599,
+// where the Universal C runtime takes 32536799999 and 32536850399, and it refuses a year 3002 whose other
+// fields carry it back. The answers depend on the machine's time zone, so the case is compared with the
+// Haxe on PATH (family.json's "live") and has no recording.
+class P {
+	static function t(n:String, f:() -> Dynamic) {
+		try Sys.println(n + " = " + f()) catch (e:Dynamic) Sys.println(n + " EXC " + e);
+	}
+	static function main() {
+		for (y in [3000, 3001, 3002, 3003]) for (d in [1, 18, 19, 20])
+			t('new Date $y-01-$d', () -> new Date(y, 0, d, 0, 0, 0).getTime());
+		t("new Date 3000-12-31 12h", () -> new Date(3000, 11, 31, 12, 0, 0).getTime());
+		t("new Date 3000-12-31 23:59:59", () -> new Date(3000, 11, 31, 23, 59, 59).getTime());
+		t("new Date 3000 month 12", () -> new Date(3000, 12, 1, 0, 0, 0).getTime());
+		t("new Date 3001 month 12 day -400", () -> new Date(3001, 12, -400, 0, 0, 0).getTime());
+		t("new Date 3002 day -400", () -> new Date(3002, 0, -400, 0, 0, 0).getTime());
+		t("new Date 3002 month -1 day -400", () -> new Date(3002, -1, -400, 0, 0, 0).getTime());
+		t("fromString 3001-01-01", () -> Date.fromString("3001-01-01").getTime());
+		t("fromString 3001-01-01 00:00:00", () -> Date.fromString("3001-01-01 00:00:00").getTime());
+		// Each library's last clock for localtime and for gmtime, and the second after it.
+		for (c in [32535216000.0, 32535244799.0, 32535244800.0, 32535291599.0, 32535291600.0, 32536799999.0, 32536800000.0, 32536850399.0, 32536850400.0]) {
+			var d = Date.fromTime(c * 1000);
+			t('getFullYear $c', () -> d.getFullYear());
+			t('getHours $c', () -> d.getHours());
+			t('getUTCFullYear $c', () -> d.getUTCFullYear());
+			t('getUTCHours $c', () -> d.getUTCHours());
+			t('getTimezoneOffset $c', () -> d.getTimezoneOffset());
+			t('toString $c', () -> d.toString());
+		}
+	}
+}

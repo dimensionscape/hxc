@@ -1,0 +1,5 @@
+common.hxml
+--macro include('sys', true, ['sys.db'])
+--macro include('cs', true, ['cs._std', 'cs.db'])
+-D unsafe
+--dotnet out/dotnet

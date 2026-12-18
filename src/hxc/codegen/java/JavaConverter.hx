@@ -183,7 +183,7 @@ class Converter {
 
 	public static function convertEnum(jc:JClass, file:String):TypeDecl {
 		var p = mkPos(file);
-		var meta:Metadata = [];
+		var meta:Array<hxc.ast.Ast.MetadataEntry> = [];
 		var data:Array<EnumConstructor> = [];
 		for (jf in jc.jcFields) switch (jf.jfDescriptor) {
 			case TObject(path, []) if (samePath(path, jc.jcPath) && AF.hasFlag(jf.jfFlags, AF.MStatic)
@@ -231,7 +231,7 @@ class Converter {
 		p = new Position(p.file + "@" + jf.jfName, p.min, p.max);
 		var isStatic = AF.hasFlag(jf.jfFlags, AF.MStatic);
 		var access:Array<PlacedAccess> = [];
-		var meta:Metadata = [];
+		var meta:Array<hxc.ast.Ast.MetadataEntry> = [];
 		inline function addAccess(a:Access, ap:Position) access.unshift({access: a, pos: ap});
 		if (isStatic) addAccess(AStatic, p);
 		for (attr in jf.jfAttributes) switch (attr) {
@@ -328,7 +328,7 @@ class Converter {
 	public static function convertClass(ctx:JavaLibCtx, jc:JClass, file:String):TypeDecl {
 		var p = mkPos(file);
 		var flags:Array<ClassFlag> = [HExtern];
-		var meta:Metadata = [];
+		var meta:Array<hxc.ast.Ast.MetadataEntry> = [];
 		inline function addFlag(f:ClassFlag) flags.unshift(f);
 		meta.unshift({name: ":libType", params: [], pos: p});
 		var isInterface = AF.hasFlag(jc.jcFlags, AF.MInterface);
@@ -341,7 +341,7 @@ class Converter {
 				addFlag(HExtends({path: getTypePath(SignatureConverter.convertSignature(ctx, p, jsig)), pos: p}));
 		}
 		for (jsig in jc.jcInterfaces) {
-			var path = {path: getTypePath(SignatureConverter.convertSignature(ctx, p, jsig)), pos: p};
+			var path:PlacedTypePath = {path: getTypePath(SignatureConverter.convertSignature(ctx, p, jsig)), pos: p};
 			addFlag(isInterface ? HExtends(path) : HImplements(path));
 		}
 		var fields:Array<ClassField> = [];

@@ -88,7 +88,7 @@ class CapturedVars {
 					var expr = wrap(used, expr);
 					TypeFunctions.mk(TFor(vtmp, it, TypeFunctions.concat(mkInit(v, vtmp, e.pos), expr)), e.type, e.pos);
 				case TTry(expr, catches):
-					var catches2 = [for (c in catches) {
+					var catches2:Array<TCatch> = [for (c in catches) {
 						var ce = wrap(used, c.expr);
 						if (used.exists(c.v.id)) {
 							var vtmp = mkVar(c.v, used);
@@ -121,7 +121,7 @@ class CapturedVars {
 
 					// In case the variable has been marked as used in a parallel scope
 					var fexpr = wrap(used, f.expr);
-					var fargs = [for (a in f.args) {
+					var fargs:Array<TFuncArg> = [for (a in f.args) {
 						if (used.exists(a.v.id)) {
 							var vtmp = mkVar(a.v, used);
 							fexpr = TypeFunctions.concat(mkInit(a.v, vtmp, e.pos), fexpr);

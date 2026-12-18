@@ -1,0 +1,13 @@
+{
+	"literal-against-abstract-from-class": "P.hx:23: 3,null,false\nP.hx:24: null,true\nP.hx:25: 5,1\nP.hx:26: null,false\nP.hx:27: 9\nP.hx:28: 4\nP.hx:29: true\nP.hx:22: characters 9-10 : Warning : Color",
+	"field-default-against-abstract-from-class": "P.hx:22: 1,0\nP.hx:23: 7,2",
+	"literal-against-abstract-over-abstract": "P.hx:18: characters 3-24 : Impl should be Outer\nP.hx:19: characters 9-10 : Warning : Outer",
+	"literal-against-generic-abstract-from-class": "P.hx:17: 3,s,u\nP.hx:15: characters 9-16 : Warning : Int\nP.hx:16: characters 9-16 : Warning : String",
+	"side-effects-keep-source-order": "P.hx:15: b,a,1,2",
+	"missing-field-against-abstract-from-class": "P.hx:11: characters 13-19 : Object requires field b",
+	"extra-field-against-abstract-from-class": "P.hx:10: characters 20-22 : { zz : Int, a : Int } has extra field zz",
+	"wrong-field-type-against-abstract-from-class": "P.hx:10: characters 17-20 : String should be Int",
+	"two-class-candidates-type-plainly": "P.hx:17: characters 3-20 : { a : Int } should be A",
+	"class-and-structure-candidates-type-plainly": "P.hx:14: 101",
+	"from-function-taking-the-class": "P.hx:14: 42"
+}

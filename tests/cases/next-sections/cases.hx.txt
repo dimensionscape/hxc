@@ -1,0 +1,5 @@
+--- each-section-compiles-in-turn
+// Two sections, each saying which it is ($type warns at compile time). hxc compiles every section but
+// the last in a child process (Compiler.runInner), which it starts as itself: on .NET that is the
+// running executable, not the assembly Sys.programPath names.
+class P { static function main() { #if second $type("second"); #else $type(1); #end } }

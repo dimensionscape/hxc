@@ -1,0 +1,5 @@
+common.hxml
+--macro include('sys', true, ['sys.db'])
+--macro include('cpp', true, ['cpp._std', 'cpp.cppia', 'cpp.objc'])
+-D no-compilation
+--cpp out/cpp

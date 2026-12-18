@@ -431,7 +431,7 @@ class RecordPrinter {
 	}
 
 	static function sMetadata(ml:Metadata):String {
-		return sList(" ", sMetadataEntry, ml);
+		return sList(" ", sMetadataEntry, ml.copy());
 	}
 
 	static function sTypeParam(tp:TypedTypeParam):String {
@@ -448,7 +448,7 @@ class RecordPrinter {
 	}
 
 	static function sTypeParams(tl:TypeParams):String {
-		return sList(", ", sTypeParam, tl);
+		return sList(", ", sTypeParam, tl.copy());
 	}
 
 	// A name per set bit, prepended, so the highest bit comes first.

@@ -25,6 +25,7 @@ private class ExcContext {
 	public var valueExceptionType:T;
 	public var nativeThrows:Array<String>;
 	public var nativeCatches:Array<String>;
+	public var specialThrow:Null<String>;
 
 	public function new() {}
 }
@@ -210,6 +211,10 @@ class Exceptions {
 
 	static function requiresWrappedThrow(ctx:ExcContext, e:TExpr):Bool {
 		if (ctx.throwsAnything || isWrappedException(e)) return false;
+		switch (e.expr) {
+			case TIdent(s) if (s == ctx.specialThrow): return false;
+			case _:
+		}
 		// A value of haxe.Exception type itself (not new) delegates the decision to Exception.thrown,
 		// since it may wrap a wildcard catch
 		var isStoredHaxeException = isHaxeException(e.type, false) && !e.expr.match(TNew(_, _, _));
@@ -225,7 +230,7 @@ class Exceptions {
 
 	static function setNeedsExceptionStack(v:TVar):Void {
 		if (!TypeFunctions.hasMeta(":needsExceptionStack", v.meta))
-			v.meta = [({name: ":needsExceptionStack", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)].concat(v.meta);
+			v.meta = v.meta.after([({name: ":needsExceptionStack", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
 	}
 
 	static function catchesToIfs(ctx:ExcContext, catches:Array<TCatch>, t:T, p:Position):Array<TCatch> {
@@ -381,7 +386,7 @@ class Exceptions {
 		// Java, catch(e:Dynamic) keeps its Dynamic type and the JVM generator emits a catch on
 		// java.lang.Object, which the verifier rejects.
 		switch (com.platform) {
-			case Js | Eval | Cpp | Java:
+			case Js | Eval | Cpp | Java | Cs | Hl:
 			case _: return function(e) return e;
 		}
 		var cfg = com.platformConfig;
@@ -428,6 +433,7 @@ class Exceptions {
 		ctx.basic = com.basic;
 		ctx.nativeThrows = cfg.nativeThrows;
 		ctx.nativeCatches = cfg.nativeCatches;
+		ctx.specialThrow = cfg.specialThrow;
 		ctx.wildcardCatchType = loadType(cfg.wildcardCatch);
 		ctx.baseThrowType = loadType(cfg.baseThrow);
 		var isDynPath = function(dotted:String) return dotted == "Dynamic" || dotted == "StdTypes.Dynamic";
@@ -497,7 +503,7 @@ class Exceptions {
 				case TTry(e1, catches):
 					// Only the TRY body recurses; catch bodies are used as-is, so a nested try inside a catch gets
 					// no stack save.
-					var nc = [for (c in catches) {
+					var nc:Array<TCatch> = [for (c in catches) {
 						var body = c.expr;
 						if (TypeFunctions.hasMeta(":needsExceptionStack", c.v.meta)) {
 							var stmts = switch (body.expr) {

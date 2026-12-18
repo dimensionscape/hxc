@@ -178,7 +178,8 @@ class TexprToExpr {
 			case TParenthesis(e1):
 				EParenthesis(convertExpr(e1));
 			case TObjectDecl(fl):
-				EObjectDecl([for (f in fl) {name: f.key.name, expr: convertExpr(f.expr), quotes: f.key.quotes, pos: f.key.pos}]);
+				EObjectDecl([for (f in fl) {name: f.key.name, expr: convertExpr(f.expr), quotes: f.key.quotes, pos: f.key.pos,
+					nameOrigin: TexprTools.objectKeyNameOrigin(f.key)}]);
 			case TArrayDecl(el):
 				EArrayDecl([for (x in el) convertExpr(x)]);
 			case TCall(e1, el):
@@ -232,7 +233,7 @@ class TexprToExpr {
 				exit();
 			case TTry(e1, catches):
 				ETry(convertExpr(e1), [for (c in catches) {
-					var ct = {ct: convertType(c.v.type), pos: Position.nullPos};
+					var ct:TypeHint = {ct: convertType(c.v.type), pos: Position.nullPos};
 					var ce = convertExpr(c.expr);
 					({name: {name: c.v.name, pos: c.v.pos}, type: ct, expr: ce, pos: ce.pos} : Catch);
 				}]);

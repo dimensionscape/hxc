@@ -159,7 +159,7 @@ class Reification {
 				{name: "params", e: toExprArray(m.params, m.pos)},
 				{name: "pos", e: toPos(m.pos)},
 			], m.pos);
-		}, meta, p);
+		}, meta.copy(), p);
 	}
 
 	public function toExpr(e:Expr):Expr {
@@ -398,7 +398,7 @@ class Reification {
 				]);
 			case CTOptional(t): ce("TOptional", [toTypeHint(t)]);
 			case CTNamed(n, t): ce("TNamed", [toString(n.name, n.pos), toTypeHint(t)]);
-			case CTIntersection(tl): ce("TIntersection", [toArray(function(a, pp) return toCType(a.ct, a.pos), tl, p)]);
+			case CTIntersection(tl): ce("TIntersection", [toArray(function(a:TypeHint, pp) return toCType(a.ct, a.pos), tl, p)]);
 		}
 	}
 

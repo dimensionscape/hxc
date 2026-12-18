@@ -243,7 +243,7 @@ class StrictMeta {
 		var ret:Array<MetadataEntry> = [];
 		for (m in metas) {
 			var target = switch (m.name) {
-				case ":assemblyStrict": ":assemblyMeta";
+				case ":cs.assemblyStrict": ":cs.assemblyMeta";
 				case ":strict": ":meta";
 				case _: null;
 			};
@@ -271,10 +271,10 @@ class StrictMeta {
 		var savedMod = com.currentModule;
 		com.currentModule = c.module;
 		var metas = checkStrictMeta(ctx, c.meta);
-		if (metas.length > 0) c.meta = metas.concat(c.meta);
+		if (metas.length > 0) c.meta = c.meta.after(metas);
 		function runField(cf:TClassField):Void {
 			var fmetas = checkStrictMeta(ctx, cf.meta);
-			if (fmetas.length > 0) cf.meta = fmetas.concat(cf.meta);
+			if (fmetas.length > 0) cf.meta = cf.meta.after(fmetas);
 			for (cf2 in cf.overloads) runField(cf2);
 		}
 		for (cf in c.orderedStatics) runField(cf);
@@ -288,11 +288,11 @@ class StrictMeta {
 		ctx.typeParams = e.params;
 		var savedMod = com.currentModule;
 		com.currentModule = e.module;
-		e.meta = checkStrictMeta(ctx, e.meta).concat(e.meta);
+		e.meta = e.meta.after(checkStrictMeta(ctx, e.meta));
 		for (name in e.constrs.keys()) {
 			var ef = e.constrs.get(name);
 			var metas = checkStrictMeta(ctx, ef.meta);
-			if (metas.length > 0) ef.meta = metas.concat(ef.meta);
+			if (metas.length > 0) ef.meta = ef.meta.after(metas);
 		}
 		com.currentModule = savedMod;
 	}
