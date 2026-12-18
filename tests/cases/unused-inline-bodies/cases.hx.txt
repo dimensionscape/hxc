@@ -1,0 +1,83 @@
+# The body of an inline method that nothing calls is typed all the same, as Haxe types it, so a type
+# error in it is reported.
+--- instance-inline-method-of-a-class
+class P {
+	static function main() {}
+	inline function unused():Int return "x";
+}
+===
+P.hx:3: characters 31-41 : String should be Int
+
+--- static-inline-method-of-a-class
+class P {
+	static function main() {}
+	static inline function unused():Int return "x";
+}
+===
+P.hx:3: characters 38-48 : String should be Int
+
+--- inline-method-of-an-enum-abstract
+enum abstract E(Int) {
+	var A = 0;
+	public inline function unused():Int return "x";
+}
+class P {
+	static function main() { var e = E.A; }
+}
+===
+P.hx:3: characters 38-48 : String should be Int
+
+--- inline-method-and-operator-of-an-abstract
+abstract A(Int) {
+	public function new(i:Int) this = i;
+	public inline function unused():Int return "x";
+	@:op(A > B) static inline function gt(a:A, b:A):Bool return "y";
+}
+class P {
+	static function main() { var a = new A(1); }
+}
+===
+P.hx:3: characters 38-48 : String should be Int
+P.hx:4: characters 55-65 : String should be Bool
+
+--- inline-method-of-a-second-class-in-the-module
+class P {
+	static function main() { Other.f(); }
+}
+class Other {
+	public static function f() {}
+	static inline function unused():Int return "x";
+}
+===
+P.hx:6: characters 38-48 : String should be Int
+
+# A switch on an enum abstract types every static of its implementation, as Haxe's matcher does, so the
+# error in next, which nothing calls, is reported there, before the error that follows the switch.
+--- error-in-an-unused-body-comes-before-a-later-one
+class P {
+	static function main() {
+		var s = Mode.On.label();
+		var n:Int = s;
+	}
+}
+
+enum abstract Mode(Int) {
+	var Off = 0;
+	var On = 1;
+
+	public inline function next():Mode {
+		var s:String = this;
+		return cast this;
+	}
+
+	public inline function label():String {
+		return switch (cast this : Mode) {
+			case Off: "off";
+			default: "on";
+		}
+	}
+}
+===
+P.hx:13: characters 3-23 : Int should be String
+P.hx:4: characters 3-17 : String should be Int
+

@@ -1,0 +1,13 @@
+{
+	"name": "unused-inline-bodies",
+	"oracle": "expected",
+	"kind": "compile-diff",
+	"cost": "quick",
+	"module": "P",
+	"args": [
+		"-cp",
+		".",
+		"$module",
+		"--no-output"
+	]
+}
