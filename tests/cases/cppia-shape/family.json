@@ -9,6 +9,8 @@
 		".",
 		"-main",
 		"$module",
+		"-D",
+		"no-cppia-call-types",
 		"-debug",
 		"-cppia",
 		"$out"
