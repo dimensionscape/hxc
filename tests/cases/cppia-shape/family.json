@@ -1,0 +1,16 @@
+{
+	"name": "cppia-shape",
+	"oracle": "expected",
+	"kind": "emit-diff",
+	"cost": "quick",
+	"module": "P",
+	"args": [
+		"-cp",
+		".",
+		"-main",
+		"$module",
+		"-debug",
+		"-cppia",
+		"$out"
+	]
+}
