@@ -1662,7 +1662,9 @@ class Typeload {
 			var t = subst(f.type);
 			computed = t;
 			lr.set(LProcessing(function() return t));
-			cf.type = t;
+			// cf.type stays the TLazy, as Haxe's cf_type does (generic.ml). The generators read a member's
+			// return type from cf.type without following it, so a call to a specialized method is typed
+			// Dynamic there and its result is converted where it is used.
 			if (f.expr != null) {
 				var savedGCtx = genericBuildCtx;
 				var savedGMod = genericBuildModule;

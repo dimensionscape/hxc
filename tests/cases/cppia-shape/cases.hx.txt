@@ -1,0 +1,67 @@
+# The cppia text that -debug writes, which must be the text Haxe 4.3.7 writes: each === block is
+# Haxe 4.3.7's output for its case.
+#
+# The fixture's export_classes.info makes Box_Int and haxe.iterators.ArrayIterator host classes, so
+# neither is written into the script, as a host's dll_import list does. Without it the iterator's
+# file name would put the machine's std path into the output.
+
+# A method of a @:generic class's specialization keeps its TLazy type, as Haxe's does, so the
+# generator takes its return type as Dynamic and converts the result to Array<Int> (TODATAARRAY).
+--- generic-specialization-call-converts-its-result
+@:generic
+extern class Box<T> {
+	public var value:T;
+	public function new(value:T);
+	public function pair(other:T):Array<T>;
+}
+
+class P {
+	static function main() {
+		var box = new Box<Int>(3);
+		var pair = box.pair(4);
+		var n = pair.length;
+	}
+}
+===
+CPPIA
+8
+0 
+4 main
+4 P.hx
+3 box
+4 pair
+1 n
+6 length
+1 ?
+6
+0 
+1 P
+4 void
+7 Box_Int
+9 Array.int
+3 int
+1
+CLASS 1 0 0 
+1
+FUNCTION 1 0 1  2 0 
+2	9	FUN 2 0
+2	9		BLOCK  3
+2	10			TVARS 1
+					VARDECLI 3 5775 0 3  3 
+2	10				NEW 3 1 
+2	10					i 3 
+2	11			TVARS 1
+					VARDECLI 4 5776 0 4  4 
+2	11				TODATAARRAY 4 
+2	11					CALLMEMBER 3  4 1 
+2	11						VAR 5775
+2	11						i 4 
+2	12			TVARS 1
+					VARDECLI 5 5777 0 5  5 
+2	12				FLINK 4  6 
+2	12					VAR 5776
+
+MAIN 
+7	1	CALLSTATIC 1  1 0 
+
+RESOURCES 0
