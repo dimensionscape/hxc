@@ -3,7 +3,8 @@
 #
 # The fixture's export_classes.info makes Box_Int and haxe.iterators.ArrayIterator host classes, so
 # neither is written into the script, as a host's dll_import list does. Without it the iterator's
-# file name would put the machine's std path into the output.
+# file name would put the machine's std path into the output. The fixture's Mode.hx is the enum
+# abstract that enum-abstract-switch-types-every-static loads from main.
 
 # A method of a @:generic class's specialization keeps its TLazy type, as Haxe's does, so the
 # generator takes its return type as Dynamic and converts the result to Array<Int> (TODATAARRAY).
@@ -63,5 +64,133 @@ FUNCTION 1 0 1  2 0
 
 MAIN 
 7	1	CALLSTATIC 1  1 0 
+
+RESOURCES 0
+
+# A switch on an enum abstract forces every static of its implementation, as Haxe's matcher does, so
+# the bodies of gt and next, which nothing calls, are typed there and their variables take their ids
+# before b's.
+--- enum-abstract-switch-types-every-static
+class P {
+	static function main() {
+		var a = 1;
+		var mode = Mode.Auto;
+		var s = mode.label();
+		var b = 2;
+	}
+}
+===
+CPPIA
+17
+0 
+2 gt
+1 a
+1 b
+7 Mode.hx
+4 next
+4 this
+5 this1
+5 label
+3 off
+2 on
+4 auto
+4 main
+4 P.hx
+4 mode
+1 s
+1 ?
+8
+0 
+16 _Mode.Mode_Impl_
+4 bool
+3 int
+6 String
+4 null
+1 P
+4 void
+2
+CLASS 1 0 0 
+6
+INLINE 
+INLINE 
+INLINE 
+FUNCTION 1 0 1  2 2 2 0 3  3 0 3  
+4	7	FUN 2 2
+		2 5779 0 3 0
+		3 5780 0 3 0
+4	7		BLOCK  1
+4	7			RETVAL 2 
+4	7				> 
+4	7					VAR 5779
+4	7					VAR 5780
+FUNCTION 1 0 5  3 1 6 0 3  
+4	11	FUN 3 1
+		7 5781 0 3 0
+4	11		BLOCK  1
+4	11			RETVAL 3 
+4	11				% 
+4	11					+ 
+4	11						VAR 5781
+4	11						i 1 
+4	11					i 3 
+FUNCTION 1 0 8  4 1 6 0 3  
+4	15	FUN 4 1
+		7 5777 0 3 0
+4	15		BLOCK  2
+4	15			SWITCH 2 1
+4	15				VAR 5777
+						 1
+4	16				i 0 
+4	16				BLOCK  1
+4	16					RETVAL 4 
+4	16						s 9 
+						 1
+4	17				i 1 
+4	17				BLOCK  1
+4	17					RETVAL 4 
+4	17						s 10 
+4	18				BLOCK  1
+4	18					RETVAL 4 
+4	18						s 11 
+4	15			RETVAL 5 
+4	15				NULL 
+
+CLASS 6 0 0 
+1
+FUNCTION 1 0 12  7 0 
+13	2	FUN 7 0
+13	2		BLOCK  5
+13	3			TVARS 1
+					VARDECLI 2 5775 0 3  3 
+13	3				i 1 
+13	4			TVARS 1
+					VARDECLI 14 5776 0 3  3 
+13	4				i 2 
+13	5			TVARS 1
+					VARDECL 15 5787 0 4 
+13	5			SWITCH 2 1
+13	5				VAR 5776
+						 1
+13	5				i 0 
+13	5				BLOCK  1
+13	5					SET 
+13	5						VAR 5787
+13	5						s 9 
+						 1
+13	5				i 1 
+13	5				BLOCK  1
+13	5					SET 
+13	5						VAR 5787
+13	5						s 10 
+13	5				BLOCK  1
+13	5					SET 
+13	5						VAR 5787
+13	5						s 11 
+13	6			TVARS 1
+					VARDECLI 3 5788 0 3  3 
+13	6				i 2 
+
+MAIN 
+16	1	CALLSTATIC 6  12 0 
 
 RESOURCES 0

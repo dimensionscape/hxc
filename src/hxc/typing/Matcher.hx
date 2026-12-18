@@ -1862,10 +1862,13 @@ class TexprConverter {
 				}
 				var total = 0;
 				var missing:Array<String> = [];
-				for (cf in a.impl.statics) if (TypeFunctions.hasClassFieldFlag(cf, CfEnum)) {
-					total++;
-					// Force the member so its inline value is present before extraction.
+				for (cf in a.impl.orderedStatics) {
+					// Every static of the implementation is forced, in declaration order, and not only the
+					// enum values, as Haxe's all_ctors does. So the body of an inline method that nothing
+					// calls is typed here, and its variables take their ids here.
 					TypeFunctions.follow(cf.type);
+					if (!TypeFunctions.hasClassFieldFlag(cf, CfEnum)) continue;
+					total++;
 					if (cf.expr == null) hxc.typing.TypeFields.forceFieldBody(com, a.impl, cf);
 					var ct = fieldConst(cf);
 					if (!found.exists(cf.name) && (ct == null || !foundConst.exists(constKey(ct))))
@@ -2027,14 +2030,18 @@ class TexprConverter {
 						// C(Postfix): ..;` would read as leaving C(_) unmatched even though {Prefix,
 						// Postfix} exhausts the argument.
 						var subT = effectiveSubjectType(sub, subCases);
-						var subUnmatched = unmatchedFiniteCoverage(ctx.com, subT, subCases);
-						var subComplete = subUnmatched != null && subUnmatched.length == 0;
 						var subRuntimeFinite = switch (TypeFunctions.follow(subT)) {
 							case TEnum(_, _): true;
 							case TAbstract(a, _) if (a.path.pack.length == 0 && a.path.name == "Bool"): true;
 							case _: false;
 						};
-						(subComplete && subRuntimeFinite) ? false : hasFail(dflt);
+						// Coverage is asked only where the answer counts. For an enum abstract it would force
+						// the implementation's statics here, before Haxe's conversion reaches that switch.
+						var subComplete = subRuntimeFinite && {
+							var subUnmatched = unmatchedFiniteCoverage(ctx.com, subT, subCases);
+							subUnmatched != null && subUnmatched.length == 0;
+						};
+						subComplete ? false : hasFail(dflt);
 					case Leaf(_): false;
 				};
 				var enumParamRoot = switch (subject.expr) {
