@@ -380,7 +380,7 @@ import cs.system.Object;
 			if (prop.PropertyType.ToString().StartsWith("haxe.lang.Null")) {
 				value = mkNullable(value, prop.PropertyType);
 			}
-			if (Object.ReferenceEquals(Lib.toNativeType(cs.system.Double), Lib.getNativeType(value))
+			if (value != null && Object.ReferenceEquals(Lib.toNativeType(cs.system.Double), Lib.getNativeType(value))
 				&& !Object.ReferenceEquals(t, prop.PropertyType)) {
 				var ic = Lib.as(value, IConvertible);
 				value = ic.ToType(prop.PropertyType, null);
@@ -479,7 +479,7 @@ import cs.system.Object;
 				if (arg == null) {
 					if (param.IsValueType)
 						oargs[i] = Activator.CreateInstance(param);
-				} else if (!cs.Lib.getNativeType(arg).IsAssignableFrom(param)) {
+				} else if (!cs.Lib.getNativeType(arg).IsAssignableFrom(param)) { // hxcs's order
 					oargs[i] = cast(arg, IConvertible).ToType(param, null);
 				}
 			} else if (castInstances && arg != null && param.IsGenericType && !param.ContainsGenericParameters && Std.isOfType(arg, cs.internal.HxObject.IGenericObject) && !param.IsAssignableFrom(cs.Lib.getNativeType(arg))) {

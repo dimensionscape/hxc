@@ -14,6 +14,8 @@ import hxia.cppia.OpTree;
 // exist). The one no-pos expression is a FUN argument's inline scalar default, which the
 // writer emits via genExpressionOnly (CppiaWriter genFuncArgs).
 class Decoder {
+	static inline var MAX_DEPTH = 256;
+	var depth:Int = 0;
 	final br:Null<BinReader>;
 	final tr:Null<TextReader>;
 
@@ -40,7 +42,19 @@ class Decoder {
 	inline function at():Int
 		return br != null ? br.pos : tr.pos;
 
+	inline function remaining():Int
+		return br != null ? br.remaining() : tr.remaining();
+
+	inline function readCount(what:String):Int {
+		var n = readInt();
+		if (n < 0 || n > remaining())
+			throw new DecodeError("invalid " + what + " count " + n + " at " + at());
+		return n;
+	}
+
 	function module(classCount:Int):ModuleTree {
+		if (classCount < 0 || classCount > remaining())
+			throw new DecodeError("invalid class count " + classCount + " at " + at());
 		var m = new ModuleTree();
 		for (_ in 0...classCount)
 			m.decls.push(decl());
@@ -57,14 +71,18 @@ class Decoder {
 			throw new DecodeError("op stream did not end at RESOURCES; got " + after + " at " + at());
 		// RESOURCES <count>, then <count> RESO <nameId> <len> headers, then the raw data blocks
 		// back to back (CppiaGen writes all headers first, then all data). Names are string ids.
-		var count = readInt();
+		var count = readCount("resource");
 		var lens = [];
+		var seenRes = new Map<Int, Bool>();
 		for (_ in 0...count) {
 			var head = readOp();
 			if (head != "RESO")
 				throw new DecodeError("expected RESO in resource table, got " + head + " at " + at());
 			var nameId = readInt();
-			var len = readInt();
+			var len = readCount("resource bytes");
+			if (seenRes.exists(nameId))
+				throw new DecodeError("duplicate resource id " + nameId + " at " + at());
+			seenRes.set(nameId, true);
 			m.resources.push({nameId: nameId, data: null});
 			lens.push(len);
 		}
@@ -88,11 +106,11 @@ class Decoder {
 		var d = new DeclNode(isInterface ? "interface" : "class");
 		var instId = readInt();
 		var superId = readInt();
-		var nIfaces = readInt();
+		var nIfaces = readCount("interface");
 		d.ints = [instId, superId, nIfaces];
 		for (_ in 0...nIfaces)
 			d.ints.push(readInt());
-		var fieldCount = readInt();
+		var fieldCount = readCount("field");
 		for (_ in 0...fieldCount)
 			d.fields.push(field(isInterface));
 		return d;
@@ -103,12 +121,15 @@ class Decoder {
 		return switch (head) {
 			case "FUNCTION":
 				var f = new FieldNode("function");
-				var isStatic = readInt(), isDyn = readInt(), nameId = readInt(), retType = readInt(), nArgs = readInt();
+				var isStatic = readInt(), isDyn = readInt(), nameId = readInt(), retType = readInt(), nArgs = readCount("arg");
 				f.ints = [isStatic, isDyn, nameId, retType, nArgs];
 				for (_ in 0...nArgs)
 					f.args.push([readInt(), readInt(), readInt()]);
-				if (!isInterface)
+				if (!isInterface) {
 					f.body = expr();
+					if (f.body.op != "FUN")
+						throw new DecodeError("expected FUN body for FUNCTION field, got " + f.body.op + " at " + at());
+				}
 				f;
 			case "VAR":
 				var f = new FieldNode("var");
@@ -147,11 +168,11 @@ class Decoder {
 	function enumDecl():DeclNode {
 		var d = new DeclNode("enum");
 		var enumId = readInt();
-		var nCtors = readInt();
+		var nCtors = readCount("enum ctor");
 		d.ints = [enumId, nCtors];
 		for (_ in 0...nCtors) {
 			var nameId = readInt();
-			var nArgs = readInt();
+			var nArgs = readCount("enum ctor arg");
 			var ctor = [nameId, nArgs];
 			for (_ in 0...nArgs) {
 				ctor.push(readInt()); // Arg name id
@@ -166,6 +187,8 @@ class Decoder {
 	}
 
 	function expr():OpNode {
+		if (++depth > MAX_DEPTH)
+			throw new DecodeError("expression nesting exceeds max depth (" + MAX_DEPTH + ") at " + at());
 		// Text modules prefix every expression with `fileId line` (the writer's expression
 		// emission, genTreeExpr: beginExpr + writePos + op). Binary modules carry no positions.
 		var pfile = 0, pline = 0;
@@ -174,6 +197,7 @@ class Decoder {
 			pline = tr.readInt();
 		}
 		var n = exprBody();
+		depth--;
 		n.file = pfile;
 		n.line = pline;
 		return n;
@@ -186,13 +210,13 @@ class Decoder {
 		return switch (name) {
 			// Receiver-then-args calls
 			case "CALLMEMBER":
-				var t = readInt(), n = readInt(), argc = readInt();
+				var t = readInt(), n = readInt(), argc = readCount("CALLMEMBER arg");
 				var kids = [expr()]; // Receiver
 				for (_ in 0...argc)
 					kids.push(expr());
 				new OpNode(name, [t, n, argc], kids);
 			case "CALL":
-				var argc = readInt();
+				var argc = readCount("CALL arg");
 				var kids = [expr()]; // Func
 				for (_ in 0...argc)
 					kids.push(expr());
@@ -204,7 +228,7 @@ class Decoder {
 			case "SWITCH":
 				switchOp();
 			case "OBJDEF":
-				var count = readInt();
+				var count = readCount("OBJDEF field");
 				var ints = [count];
 				for (_ in 0...count)
 					ints.push(readInt()); // Field name ids
@@ -223,6 +247,8 @@ class Decoder {
 			throw new DecodeError("no grammar for op '" + name + "' at " + at());
 		var ints = [for (_ in 0...spec.ints) readInt()];
 		var nKids = spec.from >= 0 ? ints[spec.from] : spec.fixed;
+		if (nKids < 0 || nKids > remaining())
+			throw new DecodeError("invalid child count " + nKids + " for op '" + name + "' at " + at());
 		// TVARS children are the other bare emission: the writer prints each VARDECL/
 		// VARDECLI line directly (writeOp + writeVar), not through the expression emission, so they
 		// carry no position prefix - while a VARDECLI's init kid does (genTreeExpr).
@@ -233,7 +259,7 @@ class Decoder {
 
 	// FUN <type> <argc> [per arg: nameId id captured type initMarker (+const if 1)] body
 	function fun():OpNode {
-		var type = readInt(), argc = readInt();
+		var type = readInt(), argc = readCount("FUN arg");
 		var ints = [type, argc];
 		var kids = [];
 		for (_ in 0...argc) {
@@ -250,7 +276,7 @@ class Decoder {
 
 	// TRY <count> block [per catch: nameId id captured type catchBody]
 	function tryOp():OpNode {
-		var count = readInt();
+		var count = readCount("TRY catch");
 		var ints = [count];
 		var kids = [expr()]; // Guarded block
 		for (_ in 0...count) {
@@ -263,11 +289,11 @@ class Decoder {
 
 	// SWITCH <caseCount> <hasDefault> cond [per case: <nValues> values... body] [default]
 	function switchOp():OpNode {
-		var caseCount = readInt(), hasDefault = readInt();
+		var caseCount = readCount("SWITCH case"), hasDefault = readInt();
 		var ints = [caseCount, hasDefault];
 		var kids = [expr()]; // Condition
 		for (_ in 0...caseCount) {
-			var nValues = readInt();
+			var nValues = readCount("SWITCH values");
 			ints.push(nValues);
 			for (_ in 0...nValues)
 				kids.push(expr());

@@ -633,6 +633,7 @@ class Filters {
 					var e = cf.expr;
 					if (renameLocals != null) hxc.filters.RenameVarsRun.run(renameLocals, e);
 					cf.expr = Optimizer.sanitize(com, tctx, e);
+					if (com.platform == Js) cf.expr = markSwitchBreakLoops(cf.expr);
 				}
 				c.constructor = cf;
 			case _:

@@ -577,7 +577,8 @@ class GenJS {
 		function arrayItems(x:TExpr):Null<Array<TExpr>> {
 			return switch (x.expr) {
 				case TArrayDecl(items): items;
-				case TCall(_, [inner]): arrayItems(TexprTools.skip(inner));
+				case TCall({expr: TField(_, FStatic(c, cf))}, [inner]) if (cf.name == "of" && c.path.pack.length == 2 && c.path.pack[0] == "haxe" && c.path.pack[1] == "_Rest"):
+					arrayItems(TexprTools.skip(inner));
 				case TCast(inner, _) | TMeta(_, inner) | TParenthesis(inner): arrayItems(inner);
 				case _: null;
 			};
@@ -1033,7 +1034,7 @@ class GenJS {
 				spr("try ");
 				genExpr(etry);
 				checkVarDeclaration(c.v);
-				print(" catch( " + c.v.name + " ) ");
+				print(" catch( " + ident(c.v.name) + " ) ");
 				catchVars.unshift(TypeFunctions.mk(TLocal(c.v), c.v.type, c.v.pos));
 				genExpr(c.expr);
 				catchVars.shift();

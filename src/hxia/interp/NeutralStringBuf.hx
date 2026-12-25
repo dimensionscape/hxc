@@ -58,8 +58,14 @@ class NeutralStringBuf {
 
 	// StringBuf exposes `var length(get, never)`; the cppia reads it as a get_length call. The shim
 	// keeps content in b/charBuf rather than a running counter, so derive it from the assembled string.
-	public function get_length():Int
-		return toString().length;
+	public function get_length():Int {
+		var n = 0;
+		if (b != null)
+			for (s in b) n += s.length;
+		if (charBuf != null)
+			n += charBuf.length;
+		return n;
+	}
 
 	public function toString():String {
 		if (charBuf != null)

@@ -132,6 +132,9 @@ class NetRefs {
 	// beside the referencing one, else the reference pack's.
 	function locate(name:String, dir:String):Null<NetLibrary> {
 		var lower = name.toLowerCase();
+		if (name == null || name == "" || name == "." || name.indexOf("/") >= 0 || name.indexOf("\\") >= 0
+			|| name.indexOf(":") >= 0 || name.indexOf("..") >= 0 || name.indexOf("\x00") >= 0)
+			return null;
 		var key = dir + "\n" + lower;
 		if (located.exists(key)) return located.get(key);
 		var r:Null<NetLibrary> = null;

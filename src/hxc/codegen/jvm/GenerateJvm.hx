@@ -416,8 +416,14 @@ class GenerateJvm {
 		}
 		// resources go into the jar in hash-table bucket order (see HashTableOrder), not in the order they
 		// were added
-		for (name in com.resourceFoldOrder())
-			gctx.out.addEntry(com.resources.get(name), escapeResName(name, true));
+		for (name in com.resourceFoldOrder()) {
+			var escaped = escapeResName(name, true);
+			var segs = escaped.split("/");
+			for (seg in segs) if (seg == "..")
+				throw new hxc.core.TypingError("Invalid resource path: " + name, Position.nullPos);
+			while (StringTools.startsWith(escaped, "/")) escaped = escaped.substr(1);
+			gctx.out.addEntry(com.resources.get(name), escaped);
+		}
 		JvmPreprocessor.preprocess(gctx);
 		for (mt in com.types) generateModuleType(gctx, mt);
 		for (c in typedefInterfaceClasses(gctx)) generateModuleType(gctx, TClassDecl(c));

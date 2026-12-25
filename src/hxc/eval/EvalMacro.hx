@@ -1102,6 +1102,8 @@ class EvalMacro {
 		try {
 			v = applyFn(ec, f, []);
 		} catch (_:hxc.eval.EvalExceptions.MacroAbort) {
+			// As in Haxe, the aborted call's frames stay on the stack.
+			if (prev != null) EvalContext.setCtx(prev);
 			return VNull;
 		} catch (rte:EvalExceptions.EvalRunTimeException) {
 			if (env != null) eval.exceptionStack = EvalExceptions.buildExceptionStack(rte, env);
@@ -1831,6 +1833,7 @@ class EvalMacro {
 		var eval = EvalContext.getEval(ec);
 		var env = EvalContext.pushEnvironment(ec, EvalContext.createEnvInfo(true, p, EKEntrypoint, 0, 0));
 		EvalExceptions.setLeavePosition(env, p);
+		// As in Haxe, only a runtime exception takes the frame off; a compile error leaves it.
 		var v = try fn(values) catch (rte:EvalExceptions.EvalRunTimeException) {
 			eval.env = env.parent;
 			throw rte;

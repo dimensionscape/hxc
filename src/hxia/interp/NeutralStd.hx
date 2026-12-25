@@ -19,6 +19,8 @@ class NeutralStd {
 	// readBytes into a shim buffer: read into a host Bytes, then copy into the shim's array. Returns
 	// the number of bytes actually read (the host Input may read fewer than requested at EOF).
 	static function ioReadBytes(input:Dynamic, buf:NeutralBytes, pos:Int, len:Int):Int {
+		if (pos < 0 || len < 0 || pos > buf.length - len)
+			throw haxe.io.Error.OutsideBounds;
 		var tmp = haxe.io.Bytes.alloc(len);
 		var got = (input : haxe.io.Input).readBytes(tmp, 0, len);
 		for (i in 0...got)
@@ -30,18 +32,26 @@ class NeutralStd {
 		// Authority-free std classes: their statics resolve reflectively when not explicitly
 		// bound (the explicit bindings above keep priority and stay DCE-safe on every host).
 		// Passing the Class handle also pins it through the host's DCE.
+		// Reflect, Type, and haxe.Log are NOT marked neutralStatic: Reflect/Type must stay
+		// mediated/allowlisted and haxe.Log.trace must not be globally mutable across modules.
 		reg.markNeutralStatic("Math", Math);
 		reg.markNeutralStatic("Std", Std);
 		reg.markNeutralStatic("Lambda", Lambda);
 		reg.markNeutralStatic("StringTools", StringTools);
-		reg.markNeutralStatic("Reflect", Reflect);
-		reg.markNeutralStatic("Type", Type);
+		reg.knowType("Reflect");
+		reg.knowType("Type");
+		reg.bindStatic("haxe.Log", "trace", function(a) {
+			var v = a.length > 0 ? a[0] : null;
+			var infos:Dynamic = a.length > 1 ? a[1] : null;
+			var str = haxe.Log.formatOutput(v, infos);
+			logSink(str);
+			return null;
+		});
 		reg.markNeutralStatic("Date", Date);
 		reg.markNeutralStatic("Xml", Xml);
 		reg.markNeutralStatic("haxe.Json", haxe.Json);
 		reg.markNeutralStatic("haxe.format.JsonPrinter", haxe.format.JsonPrinter);
 		reg.markNeutralStatic("haxe.format.JsonParser", haxe.format.JsonParser);
-		reg.markNeutralStatic("haxe.Log", haxe.Log);
 		reg.markNeutralStatic("haxe.ds.ArraySort", haxe.ds.ArraySort);
 		reg.markNeutralStatic("haxe.xml.Parser", haxe.xml.Parser);
 		reg.markNeutralStatic("haxe.NativeStackTrace", haxe.NativeStackTrace);
@@ -288,12 +298,14 @@ class NeutralStd {
 			return (a.length > 1 && a[1] != null) ? s.substring(start, a[1]) : s.substring(start);
 		});
 
-		// Statics: the owned sinks + pure compute
+		// Statics: the owned sinks + pure compute (Sys.getEnv / Sys.systemName are capability-gated in Host.makeRegistry)
 		reg.bindStatic("Sys", "println", function(a) { logSink(Std.string(a[0])); return null; });
 		reg.bindStatic("Sys", "print", function(a) { logSink(Std.string(a[0])); return null; });
-		reg.bindStatic("Sys", "systemName", function(_) return Sys.systemName());
+		#if sys
 		reg.bindStatic("Sys", "time", function(_) return Sys.time());
-		reg.bindStatic("Sys", "getEnv", function(a) return Sys.getEnv(a[0]));
+		#else
+		reg.bindStatic("Sys", "time", function(_) return haxe.Timer.stamp());
+		#end
 		reg.bindStatic("Std", "string", function(a) return Std.string(a[0]));
 		reg.bindStatic("Std", "isOfType", function(a) return Std.isOfType(a[0], a[1]));
 		reg.bindStatic("String", "fromCharCode", function(a) return String.fromCharCode(a[0]));

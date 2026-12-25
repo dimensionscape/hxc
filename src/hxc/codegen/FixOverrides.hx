@@ -44,6 +44,10 @@ class FixOverrides {
 			var nargs:Array<TFuncArg> = [];
 			for (i in 0...fd.args.length) {
 				var cur = fd.args[i];
+				if (i >= targs.length) {
+					nargs.push(cur);
+					continue;
+				}
 				var t2 = targs[i].t;
 				// Keep the argument when its type (with class + method params monomorphed) equals the base's.
 				var same = try {

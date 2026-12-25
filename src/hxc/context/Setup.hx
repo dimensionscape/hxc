@@ -13,7 +13,7 @@ class Setup {
 			for (p in splitDriveAware(env)) r.push(addTrailingSlash(p));
 			return r;
 		}
-		var base = getRealPath(executablePath());
+		var base = haxe.io.Path.directory(getRealPath(executablePath()));
 		if (Sys.systemName() != "Windows") {
 			var prefix = haxe.io.Path.directory(base);
 			var lib = prefix + "/lib";

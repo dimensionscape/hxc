@@ -83,14 +83,12 @@ class NeutralSerializer extends haxe.Serializer {
 	}
 
 	// Wire the script-aware serialization pair into a registry against the given world - shared by
-	// every tier (the interpreter's installSerialization and the T1 runner both call this).
-	public static function install(reg:HostRegistry, world:ScriptWorld):Void {
+	// every tier. Does NOT mark haxe.Serializer/Unserializer as neutralStatic, preventing scripts
+	// from mutating global haxe.Unserializer.DEFAULT_RESOLVER or Serializer flags across modules.
+	public static function install(reg:HostRegistry, world:ScriptWorld, ?allowHostType:String->Bool):Void {
 		reg.bindStatic("haxe.Serializer", "run", function(a) return run(a[0], world));
 		reg.bindNew("haxe.Serializer", function(_) return new NeutralSerializer(world));
-		reg.bindStatic("haxe.Unserializer", "run", function(a) return NeutralUnserializer.run(a[0], world));
-		reg.bindNew("haxe.Unserializer", function(a) return new NeutralUnserializer(a[0], world));
-		// USE_ENUM_INDEX / USE_CACHE static reads/writes still resolve to the host class.
-		reg.markNeutralStatic("haxe.Serializer", haxe.Serializer);
-		reg.markNeutralStatic("haxe.Unserializer", haxe.Unserializer);
+		reg.bindStatic("haxe.Unserializer", "run", function(a) return NeutralUnserializer.run(a[0], world, allowHostType));
+		reg.bindNew("haxe.Unserializer", function(a) return new NeutralUnserializer(a[0], world, allowHostType));
 	}
 }

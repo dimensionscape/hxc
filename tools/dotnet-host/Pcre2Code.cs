@@ -36,6 +36,7 @@ namespace hxchost {
 		// The first `length` bytes of `pattern` compiled under `options`, with no character tables. Null when
 		// the pattern is bad: error[0] is then PCRE2's error code and error[1] the offset it stopped at.
 		public static Pcre2Code Compile(byte[] pattern, int length, int options, int[] error) {
+			if (length < 0 || length > pattern.Length) throw new ArgumentOutOfRangeException(nameof(length));
 			int err = 0;
 			UIntPtr off = UIntPtr.Zero;
 			byte empty = 0;
@@ -55,19 +56,26 @@ namespace hxchost {
 		// negative error code. On success `ovector` takes the start and end of each pair set, -1 for a group
 		// that took no part.
 		public int Match(byte[] subject, int length, int pos, int options, int[] ovector, int pairs) {
+			if (length < 0 || length > subject.Length) throw new ArgumentOutOfRangeException(nameof(length));
+			if (pos < 0 || pos > length) throw new ArgumentOutOfRangeException(nameof(pos));
 			byte empty = 0;
 			IntPtr md = pcre2_match_data_create_from_pattern_8(code, IntPtr.Zero);
-			int r;
-			fixed (byte* s = subject)
-				r = pcre2_match_8(code, length > 0 ? s : &empty, (UIntPtr)(uint)length, (UIntPtr)(uint)pos, (uint)options, md, IntPtr.Zero);
-			if (r >= 0) {
-				UIntPtr* ov = pcre2_get_ovector_pointer_8(md);
-				int k = r == 0 ? pairs : r;
-				for (int i = 0; i < k * 2; i++) ovector[i] = ov[i] == UIntPtr.MaxValue ? -1 : (int)(uint)ov[i];
+			if (md == IntPtr.Zero) throw new OutOfMemoryException();
+			try {
+				int r;
+				fixed (byte* s = subject)
+					r = pcre2_match_8(code, length > 0 ? s : &empty, (UIntPtr)(uint)length, (UIntPtr)(uint)pos, (uint)options, md, IntPtr.Zero);
+				if (r >= 0) {
+					UIntPtr* ov = pcre2_get_ovector_pointer_8(md);
+					int k = r == 0 ? pairs : (r < pairs ? r : pairs);
+					if (k * 2 > ovector.Length) k = ovector.Length / 2;
+					for (int i = 0; i < k * 2; i++) ovector[i] = ov[i] == UIntPtr.MaxValue ? -1 : (int)(uint)ov[i];
+				}
+				GC.KeepAlive(this);
+				return r;
+			} finally {
+				pcre2_match_data_free_8(md);
 			}
-			pcre2_match_data_free_8(md);
-			GC.KeepAlive(this);
-			return r;
 		}
 
 		// PCRE2's message for an error code, in a 128-byte buffer: the text, then zeros.

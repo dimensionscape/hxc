@@ -35,7 +35,8 @@ class Linker {
 			if (n == null)
 				return;
 			switch (n.op) {
-				case "CALLSTATIC", "FSTATIC", "NEW", "CLASSOF": need(n.ints[0]);
+				case "CALLSTATIC", "FSTATIC", "NEW", "CLASSOF", "CALLSUPER", "CALLSUPERNEW", "CREATEENUM", "FENUM":
+					if (n.ints.length > 0) need(n.ints[0]);
 				case _:
 			}
 			for (k in n.kids)

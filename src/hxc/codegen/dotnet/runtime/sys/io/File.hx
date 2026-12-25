@@ -26,9 +26,14 @@ package sys.io;
 class File {
 	public static function getContent(path:String):String {
 		var f = read(path, false);
-		var ret = readWhole(f).toString();
-		f.close();
-		return ret;
+		try {
+			var ret = readWhole(f).toString();
+			f.close();
+			return ret;
+		} catch (e:Dynamic) {
+			f.close();
+			throw e;
+		}
 	}
 
 	// hxc: a file whose length is known is read into one array of that length. hxcs reads 16 KB at a
@@ -37,9 +42,10 @@ class File {
 		var stream:cs.system.io.Stream = @:privateAccess f.stream;
 		if (!stream.CanSeek)
 			return f.readAll();
-		var len:Int = cast(stream.Length, Int);
-		if (len < 0)
+		var rawLen = stream.Length;
+		if (rawLen < 0 || rawLen > 0x7FFFFFFF)
 			return f.readAll();
+		var len:Int = cast(rawLen, Int);
 		var data = new cs.NativeArray<cs.StdTypes.UInt8>(len);
 		var pos = 0;
 		while (pos < len) {
@@ -54,21 +60,36 @@ class File {
 
 	public static function saveContent(path:String, content:String):Void {
 		var f = write(path, false);
-		f.writeString(content);
-		f.close();
+		try {
+			f.writeString(content);
+			f.close();
+		} catch (e:Dynamic) {
+			f.close();
+			throw e;
+		}
 	}
 
 	public static function getBytes(path:String):haxe.io.Bytes {
 		var f = read(path, true);
-		var ret = readWhole(f);
-		f.close();
-		return ret;
+		try {
+			var ret = readWhole(f);
+			f.close();
+			return ret;
+		} catch (e:Dynamic) {
+			f.close();
+			throw e;
+		}
 	}
 
 	public static function saveBytes(path:String, bytes:haxe.io.Bytes):Void {
 		var f = write(path, true);
-		f.writeBytes(bytes, 0, bytes.length);
-		f.close();
+		try {
+			f.writeBytes(bytes, 0, bytes.length);
+			f.close();
+		} catch (e:Dynamic) {
+			f.close();
+			throw e;
+		}
 	}
 
 	public static function read(path:String, binary:Bool = true):FileInput {

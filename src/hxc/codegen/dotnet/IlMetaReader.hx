@@ -130,7 +130,7 @@ class IlMetaReader {
 	}
 
 	static function subBytes(s:Bytes, pos:Int, len:Int):Bytes {
-		if (pos < 0 || len < 0 || pos + len > s.length) throw "String.sub / Bytes.sub";
+		if (pos < 0 || len < 0 || pos > s.length || len > s.length - pos) throw "String.sub / Bytes.sub";
 		return s.sub(pos, len);
 	}
 
@@ -183,12 +183,15 @@ class IlMetaReader {
 			case CInt32 | CUInt32: IInt(sreadRealI32(c));
 			case CInt64 | CUInt64:
 				// The emitter writes the eight bytes as they are into code; the reference's reading stays
-				// for the converter.
+				// for the converter. Advance c.pos by 8 (never 9) so subsequent fields are not shifted.
 				var at = c.pos;
 				var lo = sreadRealI32(c);
 				var hi = sreadRealI32(c);
-				c.pos = at;
-				var ref = sreadI64(c);
+				var ref = if (at + 9 <= c.s.length) {
+					c.pos = at;
+					sreadI64(c);
+				} else haxe.Int64.make(hi, lo);
+				c.pos = at + 8;
 				IInt64(ref, haxe.Int64.make(hi, lo));
 			case CFloat32: IFloat32(haxe.io.FPHelper.i32ToFloat(sreadRealI32(c)));
 			case CFloat64:
@@ -1251,6 +1254,15 @@ class IlMetaReader {
 	function readMeta():Void {
 		var h = readHeader();
 		var setTable = h.setTable, rows = h.rows, c = h.c;
+		// Validate row counts fit in remaining metadata stream before pre-allocating tables.
+		var avail = metaStream.length - c.pos;
+		var needed:Float = 0;
+		for (n in 0...64) if (setTable[n]) {
+			if (rows[n] < 0) throw "Invalid metadata table row count";
+			var rs = rowSize(n);
+			if (rs > 0) needed += (rows[n] : Float) * rs;
+		}
+		if (needed > avail) throw "Metadata tables exceed stream size";
 		// pre-set all rows
 		for (n in 0...64) if (setTable[n]) tables[n] = [for (id in 0...rows[n]) mkMeta(n, id + 1)];
 		for (n in 0...64) if (setTable[n]) {
@@ -1442,20 +1454,19 @@ class IlMetaReader {
 		i.readUi16(); // minor
 		i.readI32(); // reserved
 		var vlen = i.readI32();
+		if (vlen < 0) throw "Invalid CLR metadata version length";
 		i.nread(vlen); // version
 
 		// meta storage header
 		i.readUi16(); // reserved
 		var nstreams = i.readUi16();
 		var streams:Array<ClrStreamHeader> = [];
-		var n = 0;
-		while (true) {
+		for (_ in 0...nstreams) {
 			var offset = i.readI32();
 			var size = i.readI32();
+			if (offset < 0 || size < 0) throw "Invalid CLR metadata stream bounds";
 			var name = readPadded(i, 32);
 			streams.unshift({offset: offset, size: size, name: name});
-			if (n + 1 == nstreams) break;
-			n++;
 		}
 
 		var r = new IlMetaReader();

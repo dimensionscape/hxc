@@ -17,7 +17,8 @@ import hxc.generators.cpp.CppiaWriter.CppiaOp;
 // opcode stream itself is written by CppiaWriter.
 class CppiaGen {
 	public static function cppEnumPathOf(en:TEnum):String {
-		var globalNamespace = Ast.getMetaString(en.meta, ":native") != "" ? "" : "::";
+		var nn = Ast.getMetaString(en.meta, ":native");
+		var globalNamespace = (nn != null && nn != "") ? "" : "::";
 		return globalNamespace + CppTypeText.joinClassPathRemap(en.path, "::");
 	}
 
@@ -572,7 +573,7 @@ class CppiaGen {
 			var data = com.resources.get(name);
 			script.write(script.op(IaReso) + script.stringText(name) + data.length + "\n");
 		}
-		for (name in resourceNames) script.writeData(com.resources.get(name).toString());
+		for (name in resourceNames) script.writeBytes(com.resources.get(name));
 		script.close();
 	}
 

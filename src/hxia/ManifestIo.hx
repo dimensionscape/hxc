@@ -10,7 +10,15 @@ package hxia;
 class ManifestIo {
 	// Fixed field order; `sdkSurfaceHash` is emitted only when present. `requires` is
 	// comma-joined (atoms contain no commas) and always emitted, empty as `requires=`.
+	static function checkField(name:String, v:String, forbidComma:Bool = false):Void {
+		if (v.indexOf("\n") >= 0 || v.indexOf("\r") >= 0 || (forbidComma && v.indexOf(",") >= 0))
+			throw new ManifestError("invalid character in manifest field '" + name + "'");
+	}
+
 	public static function serialize(m:Manifest):String {
+		checkField("profile", m.profile);
+		for (r in m.requires) checkField("requires", r, true);
+		if (m.sdkSurfaceHash != null) checkField("sdkSurfaceHash", m.sdkSurfaceHash);
 		var sb = new StringBuf();
 		sb.add("formatVersion=" + m.formatVersion + "\n");
 		sb.add("profile=" + m.profile + "\n");
@@ -23,7 +31,8 @@ class ManifestIo {
 
 	public static function parse(s:String):Manifest {
 		var m:Manifest = {profile: "", requires: [], formatVersion: 0, abiLevel: 0};
-		for (line in s.split("\n")) {
+		for (raw in s.split("\n")) {
+			var line = StringTools.endsWith(raw, "\r") ? raw.substr(0, raw.length - 1) : raw;
 			if (line == "")
 				continue;
 			var eq = line.indexOf("=");

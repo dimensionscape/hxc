@@ -28,7 +28,12 @@ class JavaLibrary {
 	function zip():List<Entry> {
 		if (entries == null) {
 			var input = sys.io.File.read(filePath, true);
-			entries = haxe.zip.Reader.readZip(input);
+			try {
+				entries = haxe.zip.Reader.readZip(input);
+			} catch (e:Dynamic) {
+				input.close();
+				throw e;
+			}
 			input.close();
 		}
 		return entries;
@@ -40,6 +45,7 @@ class JavaLibrary {
 		for (entry in zip()) {
 			var filename = entry.fileName;
 			if (!StringTools.endsWith(filename, ".class")) continue;
+			if (StringTools.startsWith(filename, "META-INF/") || filename == "module-info.class" || StringTools.endsWith(filename, "/module-info.class")) continue;
 			var pack = filename.split("/");
 			if (pack.length == 0) continue;
 			var name = pack.pop();

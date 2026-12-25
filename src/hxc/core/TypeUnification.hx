@@ -237,23 +237,35 @@ class TypeUnification {
 		carried.
 	**/
 	public static function withRegisteredMonoRollback<R>(monos:Array<{m:TMono, p:hxc.ast.Position}>, f:Void->R):R {
-		// What each registered monomorph holds now, in three arrays side by side: this runs for every
+		var n = monos.length;
+		if (n == 0) {
+			try {
+				return f();
+			} catch (ex:haxe.Exception) {
+				if (!isDisplayAnswer(ex) && monos.length > 0) monos.resize(0);
+				throw ex;
+			}
+		}
+		// What each registered monomorph holds now, in side-by-side arrays: this runs for every
 		// field call, and one object per monomorph was most of what a call allocated.
 		var current = monos.copy();
-		var n = current.length;
 		var knownM:Array<TMono> = [for (e in current) e.m];
 		var knownTy = [for (m in knownM) m.type];
 		var knownDown = [for (m in knownM) m.downConstraints];
+		var knownUp = [for (m in knownM) m.upConstraints];
 		try {
 			return f();
 		} catch (ex:haxe.Exception) {
-			for (i in 0...n) {
-				var m = knownM[i];
-				if (knownTy[i] != m.type) m.type = knownTy[i];
-				if (knownDown[i] != m.downConstraints) m.downConstraints = knownDown[i];
+			if (!isDisplayAnswer(ex)) {
+				for (i in 0...n) {
+					var m = knownM[i];
+					if (knownTy[i] != m.type) m.type = knownTy[i];
+					if (knownDown[i] != m.downConstraints) m.downConstraints = knownDown[i];
+					if (knownUp[i] != m.upConstraints) m.upConstraints = knownUp[i];
+				}
+				monos.splice(0, monos.length);
+				for (e in current) monos.push(e);
 			}
-			monos.splice(0, monos.length);
-			for (e in current) monos.push(e);
 			throw ex;
 		}
 	}
@@ -362,7 +374,7 @@ class TypeUnification {
 	}
 
 	public static function monoCreate():TMono {
-		return new TMono(null, [], []);
+		return new TMono();
 	}
 
 	static function addUpConstraint(m:TMono, constr:TUpConstraint):Void {
@@ -1655,7 +1667,8 @@ class TypeUnification {
 				case _:
 					var r = TypeFunctions.classField(c, tl, "new");
 					if (!TypeFunctions.hasClassFieldFlag(r.f, CfPublic)) error([invalidVisibility("new")]);
-					try unify(uctx, r.t, t1) catch (e:UnifyError) error([cannotUnify(a, b)].concat(e.errors));
+					var ctorT = TypeFunctions.applyParams(c.params, tl, r.t);
+					try unify(uctx, ctorT, t1) catch (e:UnifyError) error([cannotUnify(a, b)].concat(e.errors));
 			}
 		} catch (e:NotFound) {
 			error([hasNoField(a, "new")]);

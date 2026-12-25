@@ -263,7 +263,7 @@ final class Array<T> implements ArrayAccess<T> {
 		var __a = __a;
 		var len = length + a.Length;
 		if (__a.Length >= len) {
-			cs.system.Array.Copy(a, 0, __a, length, length);
+			cs.system.Array.Copy(a, 0, __a, length, a.Length);
 		} else {
 			var newarr = new NativeArray(len);
 			cs.system.Array.Copy(__a, 0, newarr, 0, length);

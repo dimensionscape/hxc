@@ -339,6 +339,7 @@ class EvalValueTools {
 			case [VArray(x), VArray(y)]: x == y;
 			case [VVector(x), VVector(y)]: x == y;
 			case [VFunction(x, _), VFunction(y, _)]: Reflect.compareMethods(x, y);
+			case [VFieldClosure(v1, f1), VFieldClosure(v2, f2)]: Reflect.compareMethods(f1, f2) && equals(v1, v2);
 			case [VPrototype(x), VPrototype(y)]: x.ppath == y.ppath;
 			case [VNativeString(x), VNativeString(y)]: x == y;
 			// Handles: the same kind over the same libuv object

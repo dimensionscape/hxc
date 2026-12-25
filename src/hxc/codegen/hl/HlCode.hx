@@ -450,7 +450,7 @@ class HlTypeTable {
 				getType(ret);
 			case HObj(p) | HStruct(p):
 				for (f in p.pfields) getType(f.t);
-			case HNull(t) | HRef(t):
+			case HNull(t) | HRef(t) | HPacked(t):
 				getType(t);
 			case HVirtual(v):
 				for (f in v.vfields) getType(f.t);

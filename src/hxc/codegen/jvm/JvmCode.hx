@@ -419,13 +419,18 @@ class CodeBuilder {
 	}
 
 	public function dupX2():Void {
-		var tl = stack.getStackItems(3);
-		var sizes = [for (t in tl) JvmSignature.signatureSize(t)];
-		if (sizes[0] == 2 && sizes[1] == 2) op(OpDup2_x2, 1, [tl[0], tl[1]], [tl[0], tl[1], tl[0]]);
-		else if (sizes[0] == 1 && sizes[1] == 2) op(OpDup_x2, 1, [tl[0], tl[1]], [tl[0], tl[1], tl[0]]);
-		else if (sizes[0] == 1 && sizes[1] == 1 && sizes[2] == 1) op(OpDup_x2, 1, tl, [tl[0], tl[1], tl[2], tl[0]]);
-		else if (sizes[0] == 2 && sizes[1] == 1 && sizes[2] == 1) op(OpDup2_x2, 1, tl, [tl[0], tl[1], tl[2], tl[0]]);
-		else JvmGlobals.jerror("???");
+		var tl2 = stack.getStackItems(2);
+		var s0 = JvmSignature.signatureSize(tl2[0]);
+		var s1 = JvmSignature.signatureSize(tl2[1]);
+		if (s0 == 2 && s1 == 2) op(OpDup2_x2, 1, tl2, [tl2[0], tl2[1], tl2[0]]);
+		else if (s0 == 1 && s1 == 2) op(OpDup_x2, 1, tl2, [tl2[0], tl2[1], tl2[0]]);
+		else {
+			var tl = stack.getStackItems(3);
+			var s2 = JvmSignature.signatureSize(tl[2]);
+			if (s0 == 1 && s1 == 1 && s2 == 1) op(OpDup_x2, 1, tl, [tl[0], tl[1], tl[2], tl[0]]);
+			else if (s0 == 2 && s1 == 1 && s2 == 1) op(OpDup2_x2, 1, tl, [tl[0], tl[1], tl[2], tl[0]]);
+			else JvmGlobals.jerror("???");
+		}
 	}
 
 	public function swap():Void {
@@ -495,6 +500,7 @@ class CodeBuilder {
 		op(instr, count, [], [TInt]);
 	}
 
+	// As in Haxe, -0.0 is pushed as 0.0 (CI compares the class files).
 	public function dconst(f:Float):Void {
 		var instr:JOpCode;
 		var count:Int;

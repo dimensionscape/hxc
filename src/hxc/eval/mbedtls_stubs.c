@@ -184,8 +184,14 @@ const unsigned char* hxc_cert_get_issuer(void* chain, const char* field, int* le
 #ifdef _WIN32
 static __time64_t stub_mktime(struct tm* info) {
 	typedef __time64_t (__cdecl *mktime_fn)(struct tm*);
-	HMODULE lib = LoadLibraryExW(L"msvcrt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-	mktime_fn fn = lib ? (mktime_fn)GetProcAddress(lib, "_mktime64") : NULL;
+	static HMODULE lib = NULL;
+	static mktime_fn fn = NULL;
+	static int loaded = 0;
+	if (!loaded) {
+		lib = LoadLibraryExW(L"msvcrt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+		fn = lib ? (mktime_fn)GetProcAddress(lib, "_mktime64") : NULL;
+		loaded = 1;
+	}
 	return fn ? fn(info) : _mktime64(info);
 }
 #else
@@ -241,13 +247,16 @@ static int verify_callback(void* param, mbedtls_x509_crt *crt, int depth, uint32
 	}
 	PCCERT_CHAIN_CONTEXT chain_context = {0};
 	CERT_CHAIN_PARA parameters = {0};
+	parameters.cbSize = sizeof(parameters);
 	if (!CertGetCertificateChain(NULL, primary_context, NULL, store, &parameters, 0, NULL, &chain_context)) {
 		CertFreeCertificateContext(primary_context);
 		CertCloseStore(store, 0);
 		return MBEDTLS_ERR_X509_FATAL_ERROR;
 	}
 	CERT_CHAIN_POLICY_PARA policy_parameters = {0};
+	policy_parameters.cbSize = sizeof(policy_parameters);
 	CERT_CHAIN_POLICY_STATUS policy_status = {0};
+	policy_status.cbSize = sizeof(policy_status);
 	if (!CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain_context, &policy_parameters, &policy_status)) {
 		CertFreeCertificateChain(chain_context);
 		CertFreeCertificateContext(primary_context);
@@ -282,6 +291,12 @@ void hxc_mbedtls_ssl_conf_authmode(void* conf, int authmode) {
 
 void hxc_mbedtls_ssl_conf_ca_chain(void* conf, void* ca_chain) {
 	mbedtls_ssl_conf_ca_chain((mbedtls_ssl_config*)conf, (mbedtls_x509_crt*)ca_chain, NULL);
+#ifdef _WIN32
+	/* Explicit CA chain configured: do not let the Windows system store override custom CA pinning. */
+	if (ca_chain != NULL) {
+		mbedtls_ssl_conf_verify((mbedtls_ssl_config*)conf, NULL, NULL);
+	}
+#endif
 }
 
 int hxc_mbedtls_ssl_config_defaults(void* conf, int endpoint, int transport, int preset) {
@@ -302,7 +317,7 @@ void* hxc_mbedtls_pk_init(void) {
 int hxc_mbedtls_pk_parse_key(void* ctx, const unsigned char* key, int keylen, const unsigned char* pwd, int pwdlen, void* rng) {
 	unsigned char* copy = nul_copy(key, keylen);
 #if MBEDTLS_VERSION_MAJOR >= 3
-	int r = mbedtls_pk_parse_key((mbedtls_pk_context*)ctx, copy, (size_t)keylen + 1, pwd, (size_t)pwdlen, mbedtls_ctr_drbg_random, NULL);
+	int r = mbedtls_pk_parse_key((mbedtls_pk_context*)ctx, copy, (size_t)keylen + 1, pwd, (size_t)pwdlen, mbedtls_ctr_drbg_random, rng);
 #else
 	int r = mbedtls_pk_parse_key((mbedtls_pk_context*)ctx, copy, (size_t)keylen + 1, pwd, (size_t)pwdlen);
 #endif
@@ -399,6 +414,8 @@ int hxc_cert_load_defaults(void* certificate) {
 		while (cert = CertEnumCertificatesInStore(store, cert)) {
 			r = mbedtls_x509_crt_parse_der(chain, (unsigned char *)cert->pbCertEncoded, cert->cbCertEncoded);
 			if (r != 0) {
+				CertFreeCertificateContext(cert);
+				CertCloseStore(store, 0);
 				return r;
 			}
 		}
@@ -419,6 +436,7 @@ int hxc_cert_load_defaults(void* certificate) {
 				r = mbedtls_x509_crt_parse_der(chain, (unsigned char *)CFDataGetBytePtr(data), CFDataGetLength(data));
 				CFRelease(data);
 				if (r != 0) {
+					CFRelease(certs);
 					return r;
 				}
 			}

@@ -146,7 +146,7 @@ enum ValueType {
 	public static function resolveEnum(name:String):Enum<Dynamic> {
 		var t = Lib.toNativeType(resolveClass(name));
 		if (!Object.ReferenceEquals(t, null)
-			&& untyped t.BaseType.Equals(Lib.toNativeType(cs.system.Enum)) || Lib.toNativeType(HxEnum).IsAssignableFrom(t))
+			&& ((t.BaseType != null && untyped t.BaseType.Equals(Lib.toNativeType(cs.system.Enum))) || Lib.toNativeType(HxEnum).IsAssignableFrom(t)))
 			return cast t;
 		return null;
 	}

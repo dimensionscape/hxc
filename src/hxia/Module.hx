@@ -17,34 +17,50 @@ class Module {
 
 	final bootFn:Void->Void;
 	final runFn:Void->Void;
+	final disposeFn:Null<Void->Void>;
 	var didBoot = false;
 	var didRun = false;
+	var disposed = false;
 
-	public function new(id:String, manifest:Manifest, tier:String, world:ScriptWorld, bootFn:Void->Void, runFn:Void->Void) {
+	public function new(id:String, manifest:Manifest, tier:String, world:ScriptWorld, bootFn:Void->Void, runFn:Void->Void, ?disposeFn:Void->Void) {
 		this.id = id;
 		this.manifest = manifest;
 		this.tier = tier;
 		this.world = world;
 		this.bootFn = bootFn;
 		this.runFn = runFn;
+		this.disposeFn = disposeFn;
+	}
+
+	public function markDisposed():Void {
+		disposed = true;
+		if (disposeFn != null)
+			disposeFn();
+	}
+
+	inline function checkAlive():Void {
+		if (disposed)
+			throw new LoadError("module disposed: " + id);
 	}
 
 	// Statics and class initializers. Explicit and deterministic: the host decides the order
 	// across modules, and boot never runs main.
 	public function boot():Void {
+		checkAlive();
 		if (didBoot)
 			return;
-		didBoot = true;
 		bootFn();
+		didBoot = true;
 	}
 
 	// The artifact's entry point. Boots first if the host did not.
 	public function run():Void {
+		checkAlive();
 		boot();
 		if (didRun)
 			return;
-		didRun = true;
 		runFn();
+		didRun = true;
 	}
 
 	public function has(scriptClass:String):Bool

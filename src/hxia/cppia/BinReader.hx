@@ -17,15 +17,26 @@ class BinReader {
 	public inline function atEnd():Bool
 		return pos >= b.length;
 
+	public inline function remaining():Int
+		return b.length - pos;
+
+	inline function need(n:Int):Void {
+		if (n < 0 || pos < 0 || pos > b.length || n > b.length - pos)
+			throw new hxia.cppia.Decoder.DecodeError("unexpected end of binary body at " + pos + " (needed " + n + ")");
+	}
+
 	public function readInt():Int {
+		need(1);
 		var b0 = b.get(pos++);
 		if (b0 < 254)
 			return b0;
 		if (b0 == 254) {
+			need(2);
 			var v = b.get(pos) | (b.get(pos + 1) << 8);
 			pos += 2;
 			return v;
 		}
+		need(4);
 		var v = b.get(pos) | (b.get(pos + 1) << 8) | (b.get(pos + 2) << 16) | (b.get(pos + 3) << 24);
 		pos += 4;
 		return v;
@@ -33,6 +44,7 @@ class BinReader {
 
 	// Raw bytes (for resource data); advances the cursor.
 	public function readBytes(len:Int):Bytes {
+		need(len);
 		var out = b.sub(pos, len);
 		pos += len;
 		return out;

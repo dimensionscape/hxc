@@ -458,7 +458,7 @@ class Operators {
 				// compatible with the native result of the operation on the underlying types.
 				if (!TypeFunctions.hasMeta(":coreType", a.meta)) {
 					var u1 = TypeFunctions.mk(me1.expr, TypeFunctions.followWithAbstracts(me1.type), me1.pos);
-					var u2 = TypeFunctions.mk(me1.expr, TypeFunctions.followWithAbstracts(me2.type), me1.pos);
+					var u2 = TypeFunctions.mk(me2.expr, TypeFunctions.followWithAbstracts(me2.type), me2.pos);
 					// makeBinop takes the operator being resolved, not the @:op's own (an OpAssignOp for a
 					// `+=` overload, which makeBinop does not handle).
 					var tExpected = switch (makeBinop(ctx, op, u1, u2, isAssignOp, withType, p)) {

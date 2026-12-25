@@ -880,6 +880,9 @@ class Parser {
 			case ETernary(e1, et2, e3) if (isHigherThanTernary(op)):
 				var ne = makeBinop(op, e, e1);
 				new Expr(ETernary(ne, et2, e3), Position.union(ne.pos, e3.pos));
+			case EIs(e1, t) if (swap(op, OpEq)):
+				var ne = makeBinop(op, e, e1);
+				new Expr(EIs(ne, t), Position.union(ne.pos, t.pos));
 			case _:
 				new Expr(EBinop(op, e, e2), Position.union(e.pos, e2.pos));
 		}
@@ -3298,7 +3301,7 @@ class Parser {
 				while (--i >= 0) switch (acc[i].decl) {
 					case EImport(imp):
 						var path = imp.path;
-						if (path[path.length - 1].name == tc.module
+						if (path.length > 0 && path[path.length - 1].name == tc.module
 							&& Lambda.foreach(path.slice(0, path.length - 1), n -> isLowerIdent(n.name)))
 							throw new TypePathCompletion([for (n in path.slice(0, path.length - 1)) n.name], tc.module, tc.isImport, tc.pos);
 					case _:

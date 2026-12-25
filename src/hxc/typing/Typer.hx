@@ -318,8 +318,10 @@ class Typer {
 					try return makeAbstractCast(ctx, a, tl, ff, e, tleft, p) catch (_:NotFound) {}
 				for (tc in a.from) {
 					var tnext = TypeFunctions.applyParams(a.params, tl, tc);
-					if (!TypeUnification.typeIseqDefault(tnext, tleft))
-						return abstractCastLoop(ctx, e, tnext, tright, stack2, p);
+					if (!TypeUnification.typeIseqDefault(tnext, tleft)) {
+						var res = abstractCastLoop(ctx, e, tnext, tright, stack2, p);
+						if (res != null) return res;
+					}
 				}
 				return null;
 			case [_, TAbstract(a, tl)]:
@@ -328,8 +330,10 @@ class Typer {
 					try return makeAbstractCast(ctx, a, tl, ft, e, tleft, p) catch (_:NotFound) {}
 				for (tc in a.to) {
 					var tnext = TypeFunctions.applyParams(a.params, tl, tc);
-					if (!TypeUnification.typeIseqDefault(tnext, tright))
-						return abstractCastLoop(ctx, e, tleft, tnext, stack2, p);
+					if (!TypeUnification.typeIseqDefault(tnext, tright)) {
+						var res = abstractCastLoop(ctx, e, tleft, tnext, stack2, p);
+						if (res != null) return res;
+					}
 				}
 				return null;
 			case _:
@@ -7805,6 +7809,7 @@ class Typer {
 				// An abstract class has no direct construction.
 				if (TypeFunctions.hasClassFlag(c, CAbstract))
 					throw new TypingError(hxc.core.Globals.sTypePath(c.path) + " is abstract and cannot be constructed", p);
+				hxc.hxia.CapabilityMask.check(ctx, FHInstance(c, tl), "new", p);
 				var call = unifyConstructorCall(ctx, c, tl, el, p);
 				var r:Dynamic = call.r;
 				var chosenArgs = call.chosenArgs;

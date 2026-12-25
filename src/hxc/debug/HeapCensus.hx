@@ -118,7 +118,9 @@ class HeapCensus {
 
 	public static function staticCensus(label:String, maxObjects:Int):Void {
 		// Written to a file: under the compilation server stderr is the response channel.
-		var out = sys.io.File.append(Sys.getEnv("HXC_DBG_STATICCENSUS_FILE"), false);
+		var file = Sys.getEnv("HXC_DBG_STATICCENSUS_FILE");
+		if (file == null || file == "") return;
+		var out = sys.io.File.append(file, false);
 		out.writeString("[statics " + label + "]\n");
 		for (cn in staticClasses) {
 			var c = Type.resolveClass(cn);
@@ -189,8 +191,7 @@ class HeapCensus {
 					continue;
 			}
 			var name = Type.getClassName(cl);
-			if (trace_) { var e = hxc.core.HostStdio.err(); e.writeString("  #" + n + " " + name + "
-"); e.flush(); }
+			if (trace_) { var e = hxc.core.HostStdio.err(); e.writeString("  #" + n + " " + name + "\n"); e.flush(); }
 			// Each map kind is handled through its own typed iterator. Casting to the abstract
 			// Map<Dynamic,Dynamic> and calling get(key) hands an IntMap a boxed key and segfaults; iterating
 			// values never performs a lookup.
@@ -247,7 +248,7 @@ class HeapCensus {
 			tally(name, objBytes(nf));
 		}
 		var rows = [for (k in counts.keys()) {n: k, c: counts.get(k), b: bytes.get(k)}];
-		rows.sort(function(a, b) return a.b < b.b ? 1 : -1);
+		rows.sort(function(a, b) return a.b < b.b ? 1 : (a.b > b.b ? -1 : 0));
 		var out = hxc.core.HostStdio.err();
 		var tot = 0.0;
 		for (r in rows) tot += r.b;

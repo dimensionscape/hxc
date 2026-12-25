@@ -106,7 +106,7 @@ class DisplayXml {
 		});
 		for (f in sorted) {
 			var d = f.doc == null ? "" : f.doc;
-			b.add('<i n="' + f.name + '" k="' + f.kind + '"><t>' + htmlescape(f.type) + "</t><d>" + htmlescape(d) + "</d></i>\n");
+			b.add('<i n="' + htmlescape(f.name) + '" k="' + f.kind + '"><t>' + htmlescape(f.type) + "</t><d>" + htmlescape(d) + "</d></i>\n");
 		}
 		b.add("</list>\n");
 		return b.toString();
@@ -159,7 +159,7 @@ class DisplayXml {
 		var b = new StringBuf();
 		b.add("<list>\n");
 		for (p in positions)
-			b.add("<pos>" + hxc.core.Globals.getErrorPosRef(fullPathPrinter, p) + "</pos>\n");
+			b.add("<pos>" + htmlescape(hxc.core.Globals.getErrorPosRef(fullPathPrinter, p)) + "</pos>\n");
 		b.add("</list>");
 		return b.toString();
 	}

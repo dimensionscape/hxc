@@ -52,8 +52,13 @@ class TextReader {
 		return v;
 	}
 
+	public inline function remaining():Int
+		return b.length - pos;
+
 	// Raw bytes (resource data); the cursor must already be aligned (alignData).
 	public function readBytes(len:Int):Bytes {
+		if (len < 0 || pos < 0 || pos > b.length || len > b.length - pos)
+			throw new DecodeError("unexpected end of text body at " + pos + " (needed " + len + ")");
 		var out = b.sub(pos, len);
 		pos += len;
 		return out;

@@ -240,13 +240,11 @@ class OptimizerTexpr {
 					case OpNotEq: reconst(TBool(f1 != f2));
 					case _: e;
 				}
-			case [x, TCall({expr: TField(_, FEnum(_, _))}, el)] | [TCall({expr: TField(_, FEnum(_, _))}, el), x]:
-				switch ([op, x]) {
-					case [OpEq | OpNotEq, TConst(TNull)]:
+			case [x, TCall({expr: TField(_, FEnum(_, _))}, el)] | [TCall({expr: TField(_, FEnum(_, _))}, el), x] if (op.match(OpEq | OpNotEq)):
+				switch (x) {
+					case TConst(TNull):
 						var e0 = reconst(TBool(op.match(OpNotEq)));
 						TypeFunctions.mk(TBlock(el.concat([e0])), e.type, e.pos);
-					case [OpAssign, _]:
-						e;
 					case _:
 						throw new TypingError("You cannot directly compare enums with arguments. Use either `switch`, `match` or `Type.enumEq`", e.pos);
 				}

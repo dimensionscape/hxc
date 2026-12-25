@@ -68,6 +68,9 @@ class Semver {
 			return error();
 		}
 
+		var plus = s.indexOf("+"); // Strip build metadata before searching for prerelease '-'
+		if (plus >= 0)
+			s = s.substr(0, plus);
 		var index = s.indexOf("-");
 		if (index < 0)
 			return {release: parseRelease(s), pre: null};
@@ -75,9 +78,6 @@ class Semver {
 			return error();
 		var release = parseRelease(s.substr(0, index));
 		var preStr = s.substr(index + 1);
-		var plus = preStr.indexOf("+"); // Remove build meta
-		if (plus >= 0)
-			preStr = preStr.substr(0, plus);
 		return {release: release, pre: parse(preStr)};
 	}
 

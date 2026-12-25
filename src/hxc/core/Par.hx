@@ -97,15 +97,22 @@ class Par {
 		var next = 0;
 		var mutex = new sys.thread.Mutex();
 		var done = new sys.thread.Lock();
+		var err:Dynamic = null;
 		for (t in 0...threads) {
 			var work = function() {
 				setTid(t + 1);
-				while (true) {
+				try {
+					while (true) {
+						mutex.acquire();
+						var i = next++;
+						mutex.release();
+						if (i >= count) break;
+						fn(i);
+					}
+				} catch (e:Dynamic) {
 					mutex.acquire();
-					var i = next++;
+					if (err == null) err = e;
 					mutex.release();
-					if (i >= count) break;
-					fn(i);
 				}
 				done.release();
 			};
@@ -118,6 +125,7 @@ class Par {
 			#end
 		}
 		for (_ in 0...threads) done.wait();
+		if (err != null) throw err;
 		#else
 		for (i in 0...count) fn(i);
 		#end

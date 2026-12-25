@@ -239,6 +239,7 @@ final class FieldLookup {
 				prev.next = node.next;
 				return true;
 			}
+			prev = node;
 			node = node.next;
 		}
 

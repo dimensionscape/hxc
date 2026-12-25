@@ -59,7 +59,9 @@ class CapabilityMask {
 
 	static function ownerPath(fh:FieldHost):Null<String> {
 		return switch (fh) {
-			case FHStatic(c) | FHInstance(c, _): Globals.sTypePath(c.path);
+			case FHStatic(c) | FHInstance(c, _):
+				var native = hxc.ast.Ast.getMetaString(c.meta, ":native");
+				if (native != null && native != "") native else Globals.sTypePath(c.path);
 			case FHAbstract(a, _, _): Globals.sTypePath(a.path);
 			case FHAnon: null;
 		};
@@ -71,10 +73,16 @@ class CapabilityMask {
 	// sys.io.File internals legitimately reference File.write etc. Skip any access whose
 	// site is under a std path.
 	static function inStd(ctx:TyperContext, p:Position):Bool {
+		var isWin = Sys.systemName() == "Windows";
 		var file = StringTools.replace(p.file, "\\", "/");
-		for (s in ctx.com.stdPath)
-			if (StringTools.startsWith(file, StringTools.replace(s, "\\", "/")))
+		if (isWin) file = file.toLowerCase();
+		for (s in ctx.com.stdPath) {
+			var norm = StringTools.replace(s, "\\", "/");
+			if (norm != "" && !StringTools.endsWith(norm, "/")) norm += "/";
+			if (isWin) norm = norm.toLowerCase();
+			if (norm != "" && StringTools.startsWith(file, norm))
 				return true;
+		}
 		return false;
 	}
 

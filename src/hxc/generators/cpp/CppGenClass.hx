@@ -1187,7 +1187,7 @@ class CppGenClass {
 		var ctorTf = ctorFuncDef();
 		if (ctorTf != null) {
 			var frameLine = CppEmit.getErrorLine(ctorTf.expr.pos);
-			w.write(smartName + "::" + smartName + "(" + ctxArgList(ctorTf.args, "") + ")");
+			w.write(smartName + "::" + smartName + "(" + ctxArgList(ctorTf.args) + ")");
 			var ctorDbg = classDef.constructor != null ? fieldDebugLevel(classDef.constructor) : baseDebugLevel();
 			var emitCtor = new CppEmit(com, w, ctorDbg, true, cppFileId);
 			// A super() call in the ctor body is emitted as a C++ base initializer list.

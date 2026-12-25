@@ -288,6 +288,7 @@ class HlcNames {
 
 	// sprintf "%.19g", then a "." when the text has neither "." nor "e".
 	public static function floatLiteral(f:Float):String {
+		// Infinities print as "inf." and "-inf.", as Haxe writes them.
 		var s = formatG19(f);
 		return s.indexOf(".") >= 0 || s.indexOf("e") >= 0 ? s : s + ".";
 	}

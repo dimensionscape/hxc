@@ -359,6 +359,8 @@ class CppiaWriter {
 		return (debug ? info.name : Std.string(info.index)) + " ";
 	}
 
+	public function writeBytes(b:haxe.io.Bytes):Void buffer.add(b);
+
 	public function writeOp(o:CppiaOp):Void write(op(o));
 
 	public function writeOpLine(o:CppiaOp):Void write(op(o) + "\n");
@@ -623,7 +625,7 @@ class CppiaWriter {
 				localVar();
 				genExpression(const);
 				endExpr();
-				beginExpr();
+				endExpr();
 			}
 			return function() endExpr();
 		}

@@ -149,7 +149,7 @@ class StrictMeta {
 				};
 				var left = Typer.typeExpr(ctx, leftSide, NoValue);
 				var right = Typer.typeExpr(ctx, of.expr, WithTypeTools.withType(left.type));
-				unify(ctx, left.type, right.type, of.expr.pos);
+				unify(ctx, right.type, left.type, of.expr.pos);
 				mk(EBinop(OpAssign, fieldExpr, processMetaArgument(ctx, right)), pos);
 			}
 		];

@@ -13,10 +13,12 @@ import hxia.interp.NeutralList;
 @:access(haxe.Unserializer)
 class NeutralUnserializer extends haxe.Unserializer {
 	final world:ScriptWorld;
+	final allowHostType:String->Bool;
 
-	public function new(s:String, world:ScriptWorld) {
+	public function new(s:String, world:ScriptWorld, ?allowHostType:String->Bool) {
 		super(s);
 		this.world = world;
+		this.allowHostType = allowHostType != null ? allowHostType : function(_) return false;
 	}
 
 	override public function unserialize():Dynamic {
@@ -33,6 +35,20 @@ class NeutralUnserializer extends haxe.Unserializer {
 					world.setInstanceField(o, field, unserialize());
 				}
 				pos++; // Consume 'g'
+				return o;
+			case "C".code: // Custom hxUnserialize class instance
+				pos++;
+				var name:String = unserialize();
+				if (!allowHostType(name))
+					throw new InterpError("hxia: unserialization of host class '" + name + "' denied by policy");
+				var cl = resolver.resolveClass(name);
+				if (cl == null)
+					throw "Class not found " + name;
+				var o:Dynamic = Type.createEmptyInstance(cl);
+				cache.push(o);
+				o.hxUnserialize(this);
+				if (get(pos++) != "g".code)
+					throw "Invalid custom data";
 				return o;
 			case "w".code: // Enum by constructor name
 				pos++;
@@ -56,11 +72,19 @@ class NeutralUnserializer extends haxe.Unserializer {
 			case "A".code: // Class value
 				pos++;
 				var name:String = unserialize();
-				return world.hasClass(name) ? world.classToken(name) : resolver.resolveClass(name);
+				if (world.hasClass(name))
+					return world.classToken(name);
+				if (!allowHostType(name))
+					throw new InterpError("hxia: unserialization of host class '" + name + "' denied by policy");
+				return resolver.resolveClass(name);
 			case "B".code: // Enum type value
 				pos++;
 				var name:String = unserialize();
-				return world.hasEnum(name) ? world.enumToken(name) : resolver.resolveEnum(name);
+				if (world.hasEnum(name))
+					return world.enumToken(name);
+				if (!allowHostType(name))
+					throw new InterpError("hxia: unserialization of host enum '" + name + "' denied by policy");
+				return resolver.resolveEnum(name);
 			case "s".code: // Host Bytes -> the Bytes shim
 				return NeutralBytes.fromHost(super.unserialize());
 			case "l".code:
@@ -85,8 +109,10 @@ class NeutralUnserializer extends haxe.Unserializer {
 		return [for (_ in 0...argc) unserialize()];
 	}
 
-	// A host class instance whose name is not a script type: reconstruct via the resolver.
+	// A host class instance whose name is not a script type: reconstruct via the resolver only if allowed.
 	function unserializeHostClass(name:String):Dynamic {
+		if (!allowHostType(name))
+			throw new InterpError("hxia: unserialization of host class '" + name + "' denied by policy");
 		var cl = resolver.resolveClass(name);
 		if (cl == null)
 			throw "Class not found " + name;
@@ -101,6 +127,8 @@ class NeutralUnserializer extends haxe.Unserializer {
 	}
 
 	function unserializeHostEnum(name:String, byIndex:Bool):Dynamic {
+		if (!allowHostType(name))
+			throw new InterpError("hxia: unserialization of host enum '" + name + "' denied by policy");
 		var edecl = resolver.resolveEnum(name);
 		if (edecl == null)
 			throw "Enum not found " + name;
@@ -119,8 +147,8 @@ class NeutralUnserializer extends haxe.Unserializer {
 		return e;
 	}
 
-	public static function run(s:String, world:ScriptWorld):Dynamic {
-		var u = new NeutralUnserializer(s, world);
+	public static function run(s:String, world:ScriptWorld, ?allowHostType:String->Bool):Dynamic {
+		var u = new NeutralUnserializer(s, world, allowHostType);
 		return u.unserialize();
 	}
 }

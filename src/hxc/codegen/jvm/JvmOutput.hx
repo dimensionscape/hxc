@@ -38,7 +38,10 @@ class FileOutput implements JvmOutput {
 	}
 
 	public function addEntry(content:Bytes, name:String):Void {
-		var path = basePath + name;
+		var norm = name.split("\\").join("/");
+		if (StringTools.startsWith(norm, "/") || norm.indexOf("..") >= 0)
+			throw "Invalid JVM output entry path: " + name;
+		var path = basePath + norm;
 		mkdirFromPath(path);
 		sys.io.File.saveBytes(path, content);
 	}

@@ -32,13 +32,14 @@ class ServerCache {
 	public static function afterArgParsing(com:Context):Void {
 		if (!enabled) return;
 		var sign = com.defines.getSignature();
-		var cp = com.classPath.join("
-");
+		var cp = com.classPath.join("\n");
 		var old = classPaths.get(sign);
 		classPaths.set(sign, cp);
 		if (old == null || old == cp) return;
 		hxc.compiler.ServerMessage.classPathsChanged(com, "");
 		changedDirectories.remove(sign);
+		DisplayJson.cache.clearDirectories(sign);
+		DisplayJson.cache.taintContext(sign, "classPathsChanged");
 		hxc.compiler.ToplevelScan.uninitialize(sign);
 	}
 

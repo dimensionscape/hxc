@@ -132,7 +132,7 @@ class Constructor {
 			case [ConTypeExpr(mt1), ConTypeExpr(mt2)]: cmpStr(Globals.sTypePath(TypeFunctions.tPath(mt1)), Globals.sTypePath(TypeFunctions.tPath(mt2)));
 			case [ConFields(_), ConFields(_)]: 0;
 			case [ConArray(i1), ConArray(i2)]: i1 - i2;
-			case _: -1;
+			case _: con1.kind.getIndex() - con2.kind.getIndex();
 		};
 	}
 
@@ -993,6 +993,7 @@ class PatternMaker {
 		c.currentLocals = pctx.currentLocals;
 		c.inReification = pctx.inReification;
 		c.isPostfixMatch = pctx.isPostfixMatch;
+		c.unapplyTypeParameters = pctx.unapplyTypeParameters;
 		return c;
 	}
 }

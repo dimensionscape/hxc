@@ -185,8 +185,19 @@ class Tre {
 						i++;
 					}
 					TypeFunctions.mk(TBlock(out), e.type, e.pos);
+				case TIf(ec, e1, e2):
+					TypeFunctions.mk(TIf(transformExpr(cancelTre, false, ec), transformExpr(cancelTre, functionEnd, e1),
+						e2 == null ? null : transformExpr(cancelTre, functionEnd, e2)), e.type, e.pos);
+				case TSwitch(es, cases, def):
+					TypeFunctions.mk(TSwitch(transformExpr(cancelTre, false, es),
+						[for (c in cases) {values: [for (v in c.values) transformExpr(cancelTre, false, v)], expr: transformExpr(cancelTre, functionEnd, c.expr)}],
+						def == null ? null : transformExpr(cancelTre, functionEnd, def)), e.type, e.pos);
+				case TMeta(m, e1):
+					TypeFunctions.mk(TMeta(m, transformExpr(cancelTre, functionEnd, e1)), e.type, e.pos);
+				case TParenthesis(e1):
+					TypeFunctions.mk(TParenthesis(transformExpr(cancelTre, functionEnd, e1)), e.type, e.pos);
 				case _:
-					TexprTools.mapExpr(function(x) return transformExpr(cancelTre, functionEnd, x), e);
+					TexprTools.mapExpr(function(x) return transformExpr(cancelTre, false, x), e);
 			};
 		}
 		var body = transformExpr(false, true, fn.expr);
@@ -247,8 +258,22 @@ class Tre {
 					i++;
 				}
 				found;
+			case TIf(ec, e1, e2):
+				hasTailRecursion(isRecursiveCall, cancelTre, false, ec)
+				|| hasTailRecursion(isRecursiveCall, cancelTre, functionEnd, e1)
+				|| (e2 != null && hasTailRecursion(isRecursiveCall, cancelTre, functionEnd, e2));
+			case TSwitch(es, cases, def):
+				var found = hasTailRecursion(isRecursiveCall, cancelTre, false, es);
+				if (!found) for (c in cases) {
+					for (v in c.values) if (!found) found = hasTailRecursion(isRecursiveCall, cancelTre, false, v);
+					if (!found) found = hasTailRecursion(isRecursiveCall, cancelTre, functionEnd, c.expr);
+				}
+				if (!found && def != null) found = hasTailRecursion(isRecursiveCall, cancelTre, functionEnd, def);
+				found;
+			case TMeta(_, e1) | TParenthesis(e1):
+				hasTailRecursion(isRecursiveCall, cancelTre, functionEnd, e1);
 			case _:
-				TexprTools.checkExpr(function(x) return hasTailRecursion(isRecursiveCall, cancelTre, functionEnd, x), e);
+				TexprTools.checkExpr(function(x) return hasTailRecursion(isRecursiveCall, cancelTre, false, x), e);
 		};
 	}
 

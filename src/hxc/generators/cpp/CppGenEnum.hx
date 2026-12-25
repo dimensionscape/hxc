@@ -61,6 +61,10 @@ class CppGenEnum {
 	}
 
 	function addInclude(w:CppWriter, path:Path):Void {
+		if (path.pack.length == 1 && path.pack[0] == "@verbatim") {
+			w.writeHUnique(CppGenClass.guardedInclude(path.name));
+			return;
+		}
 		var guard = CppGenClass.joinPath(path, "_");
 		var incPath = CppGenClass.includePrefix + CppGenClass.joinPath(path, "/");
 		w.writeHUnique("#ifndef INCLUDED_" + guard + "\n#include <" + incPath + ".h>\n#endif\n");

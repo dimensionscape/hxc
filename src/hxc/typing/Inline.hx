@@ -1176,7 +1176,7 @@ class Inline {
 				var all = hasTermReturn(def);
 				for (c in cases) all = all && hasTermReturn(c.expr);
 				return all;
-			case TBinop(OpBoolAnd, a, b):
+			case TBinop(OpBoolAnd | OpBoolOr, a, b):
 				return hasTermReturn(a) && hasTermReturn(b);
 			case _:
 				var found = false;

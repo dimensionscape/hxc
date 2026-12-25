@@ -119,7 +119,12 @@ class Compiler {
 	public function new() {
 		applyGcSettings();
 		hxc.eval.EvalStdLib.gilEnter();
-		run(Sys.args());
+		try {
+			run(Sys.args());
+		} catch (mj:hxc.context.DisplayJson.JsonDisplayOutput) {
+			hxc.core.HostStdio.err().writeString(mj.output);
+			hxc.core.HostStdio.err().flush();
+		}
 		hxc.compiler.HostRuntime.exit(0);
 	}
 	// HXC_DBG_GC: measure how much of the wall clock is collection. "off" disables the collector for
@@ -338,20 +343,45 @@ class Compiler {
 		if (Sys.getEnv("HXC_DBG_GC") == null) cpp.vm.Gc.setTargetFreeSpacePercentage(50);
 		#end
 		hxc.context.ServerCache.cacheMode = true;
+		var serverStartCwd = Sys.getCwd();
 		while (true) {
+			// Restore server CWD between requests so --cwd or --cmd "cd ..." does not leak.
+			if (Sys.getCwd() != serverStartCwd) hxc.core.Cwd.set(serverStartCwd);
 			// The connection is read with the interpreter lock released, so the interpreter's threads run
 			// while the server waits for a request.
 			var released = hxc.eval.EvalStdLib.gilRelease();
-			var frame:Null<haxe.io.Bytes> = try {
+			var frame:Null<haxe.io.Bytes> = null;
+			var readErr:Dynamic = null;
+			try {
 				var b0 = stdin.readByte();
 				var b1 = stdin.readByte();
 				var b2 = stdin.readByte();
 				var b3 = stdin.readByte();
-				stdin.read(b0 | (b1 << 8) | (b2 << 16) | (b3 << 24));
-			} catch (_:haxe.io.Eof) null;
+				var len = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+				if (len < 0 || len > 134217728)
+					readErr = "Invalid server frame length: " + len;
+				else
+					frame = stdin.read(len);
+			} catch (_:haxe.io.Eof) {
+				frame = null;
+			} catch (e:Dynamic) {
+				readErr = e;
+			}
 			if (released) hxc.eval.EvalStdLib.gilReacquire();
+			if (readErr != null) {
+				var estr = Std.string(readErr);
+				hxc.compiler.ServerMessage.uncaughtError(estr);
+				var body = haxe.io.Bytes.ofString("\x02\n" + estr);
+				var head = haxe.io.Bytes.alloc(4);
+				head.set(0, body.length & 0xFF);
+				head.set(1, (body.length >> 8) & 0xFF);
+				head.set(2, (body.length >> 16) & 0xFF);
+				head.set(3, (body.length >> 24) & 0xFF);
+				try { stderr.write(head); stderr.write(body); stderr.flush(); } catch (_:Dynamic) {}
+				break;
+			}
 			if (frame == null) {
-				answerNoMoreInput(stderr);
+				try answerNoMoreInput(stderr) catch (_:Dynamic) break;
 				continue;
 			}
 			var payload = frame.toString();
@@ -381,9 +411,9 @@ class Compiler {
 					displayArg = lines[i + 1];
 			var parentMethod = false;
 			if (displayArg != null) {
-				var m = ~/"method"[ 	]*:[ 	]*"([^"]+)"/;
-				if (m.match(displayArg)) {
-					var name = m.matched(1);
+				var req = try hxc.core.JsonRpc.parseRequest(displayArg) catch (_:Dynamic) null;
+				if (req != null && req.method != null) {
+					var name = req.method;
 					// Display/metadata and display/defines are not answered before the compilation. They register
 					// an after-init-macros callback, because a -lib brings its documentation in through --macro
 					// register*DescriptionFile. server/readClassPaths also runs inside a compilation, so its
@@ -482,10 +512,10 @@ class Compiler {
 			}
 			try {
 				var proc = startSelf(lines);
-				var pout = proc.stdout.readAll().toString();
-				var perr = proc.stderr.readAll().toString();
-				var code = proc.exitCode();
-				proc.close();
+				var res = readProcessOutputs(proc);
+				var pout = res.stdout.toString();
+				var perr = res.stderr.toString();
+				var code = res.code;
 				if (perr.length > 0) {
 					out.add(perr);
 					if (!StringTools.endsWith(perr, "\n")) out.add("\n");
@@ -552,10 +582,10 @@ class Compiler {
 		var section = processParams(args, each);
 		while (section.rest.length > 0 && !hasDisplay) {
 			var proc = startSelf(section.params);
-			var stdout = proc.stdout.readAll();
-			var stderr = proc.stderr.readAll();
-			var code = proc.exitCode();
-			proc.close();
+			var res = readProcessOutputs(proc);
+			var stdout = res.stdout;
+			var stderr = res.stderr;
+			var code = res.code;
 			if (stdout.length > 0) hxc.core.HostStdio.out().writeString(stdout.toString());
 			if (stderr.length > 0) answerOut(stderr.toString());
 			if (code != 0) {
@@ -582,6 +612,7 @@ class Compiler {
 		var connectAt = args.indexOf("--server-connect");
 		if (connectAt >= 0 && connectAt + 1 < args.length) {
 			applyStartupArgs(args);
+			hxc.core.ReadAhead.never = true;
 			runWaitConnect(args[connectAt + 1]);
 			return;
 		}
@@ -1027,7 +1058,9 @@ class Compiler {
 					if (c < "0".code || c > "9".code) ok = false;
 				}
 				if (!ok) throw "int_of_string";
-				javaVer = Std.parseInt(s);
+				var parsed = Std.parseInt(s);
+				if (parsed == null || parsed > 100) throw "Java version out of range: " + s;
+				javaVer = parsed;
 			} else
 				ctx.defines.rawDefineValue("java_ver", "7");
 			if (javaVer < 5)
@@ -2020,6 +2053,10 @@ class Compiler {
 		return out.toString();
 	}
 
+	public static function runCommandArgs(ctx:Context, cmd:String, args:Array<String>):Int {
+		return runProcess(new sys.io.Process(cmd, args));
+	}
+
 	public static function runCommand(ctx:Context, cmd:String):Int {
 		// A server request expands __file__ and __platform__ before running the command.
 		if (requestOutput != null) {
@@ -2028,15 +2065,18 @@ class Compiler {
 			h.set("__platform__", Globals.platformName(ctx.platform));
 			cmd = expandEnv(cmd, h);
 		}
-		// A "cd " with something after it changes the directory.
-		if (cmd.length > 3 && StringTools.startsWith(cmd, "cd ")) {
-			hxc.core.Cwd.set(cmd.substr(3));
-			return 0;
+		// A "cd " with something after it changes the directory (only when it has no shell chaining operators).
+		if (cmd.length > 3 && StringTools.startsWith(cmd, "cd ") && cmd.indexOf("&&") < 0 && cmd.indexOf("||") < 0
+			&& cmd.indexOf(";") < 0 && cmd.indexOf("|") < 0 && cmd.indexOf("\n") < 0) {
+			return hxc.core.Cwd.set(cmd.substr(3)) ? 0 : 1;
 		}
+		return runProcess(new sys.io.Process(cmd));
+	}
+
+	static function runProcess(proc:sys.io.Process):Int {
 		// The command's streams are PIPED, and two threads relay what it writes as it writes it: stdout
 		// through the compilation's output writer, stderr through its error writer (commWriteOut,
 		// commWriteErr). Its stdin is a pipe nothing writes to.
-		var proc = new sys.io.Process(cmd);
 		function relay(input:haxe.io.Input, write:(haxe.io.Bytes, Int) -> Void):sys.thread.Lock {
 			// Thread.create: the relay thread takes the next thread ident.
 			hxc.compiler.HostRuntime.threadCreated();
@@ -3722,8 +3762,7 @@ class Compiler {
 			// stood in a file this report does not cover - it is DROPPED, not promoted to the top level.
 			if (d.depth > 0) {
 				if (curGroup == null || curIndex < 0) continue;
-				var lines = d.message.split("
-");
+				var lines = d.message.split("\n");
 				// The EXTRA lines are prepended to the list and the head line last, and the list is then
 				// reverse-mapped, so a multi-line message prints its sub-lines before the line they belong to,
 				// each carrying the continuation prefix.
@@ -4369,7 +4408,9 @@ class Compiler {
 					case _:
 				}
 				if (!found) continue;
-				for (cf in c.orderedFields.concat(c.orderedStatics)) {
+				var checkFields = c.orderedFields.concat(c.orderedStatics);
+				if (c.constructor != null) checkFields.push(c.constructor);
+				for (cf in checkFields) {
 					if (!hxc.typing.Typer.atDisplayPos(cf.pos)) continue;
 					var saved = cf.expr;
 					cf.expr = null;
@@ -4529,10 +4570,30 @@ class Compiler {
 	// library's haxelib lines are spliced in place of the argument that named them, --cwd takes effect at
 	// once (a later hxml is read from the new directory), and --run ends the command line: what follows it
 	// is the program's own argv.
+	static function readProcessOutputs(p:Process):{stdout:haxe.io.Bytes, stderr:haxe.io.Bytes, code:Int} {
+		var errBytes:haxe.io.Bytes = haxe.io.Bytes.alloc(0);
+		#if (target.threaded && !emscripten)
+		var done = new sys.thread.Lock();
+		sys.thread.Thread.create(function() {
+			try errBytes = p.stderr.readAll() catch (_:Dynamic) {}
+			done.release();
+		});
+		var outBytes = try p.stdout.readAll() catch (_:Dynamic) haxe.io.Bytes.alloc(0);
+		done.wait();
+		#else
+		var outBytes = try p.stdout.readAll() catch (_:Dynamic) haxe.io.Bytes.alloc(0);
+		errBytes = try p.stderr.readAll() catch (_:Dynamic) haxe.io.Bytes.alloc(0);
+		#end
+		var code = p.exitCode();
+		p.close();
+		return {stdout: outBytes, stderr: errBytes, code: code};
+	}
+
 	static function processParams(pl:Array<String>, each:{v:Array<String>}):{params:Array<String>, rest:Array<String>, sysArgs:Null<Array<String>>, endDir:String} {
 		var curdir = Sys.getCwd();
 		var addedLibs = new Map<String, Bool>();
 		var acc:Array<String> = [];
+		var hxmlExpansions = 0;
 		// --cwd takes effect immediately, so the directory is reset once the section's parameters are
 		// known.
 		// `endDir` is where the section's --cwd arguments left it, where a later section starts.
@@ -4544,6 +4605,7 @@ class Compiler {
 		inline function isLib(a:String):Bool return a == "-L" || a == "--library" || a == "-lib";
 		var l = pl;
 		var i = 0;
+		try {
 		while (i < l.length) {
 			var a = l[i];
 			var hasValue = i + 1 < l.length;
@@ -4626,6 +4688,8 @@ class Compiler {
 			// An hxml argument is NOT expanded when it follows -cmd, and one that cannot be read is pushed
 			// back as the literal `<arg> (file not found)`.
 			if (StringTools.endsWith(a, ".hxml") && !(acc.length > 0 && (acc[acc.length - 1] == "-cmd" || acc[acc.length - 1] == "--cmd"))) {
+				if (++hxmlExpansions > 128)
+					throw new ArgFailure("Too many .hxml inclusions (possible cycle): " + a);
 				var lines = try parseHxml(a) catch (_:Dynamic) null;
 				if (lines == null) {
 					acc.push(a + " (file not found)");
@@ -4640,6 +4704,10 @@ class Compiler {
 			i++;
 		}
 		return create([], null);
+		} catch (e:Dynamic) {
+			hxc.core.Cwd.set(curdir);
+			throw e;
+		}
 	}
 
 	// The file is opened as named, from the current directory, and split at every run of line breaks.
@@ -4661,10 +4729,10 @@ class Compiler {
 			Sys.sleep(0.1);
 			new Process("haxelib", cmd);
 		};
-		var stdout = p.stdout.readAll().toString();
-		var stderr = p.stderr.readAll().toString();
-		var code = p.exitCode();
-		p.close();
+		var res = readProcessOutputs(p);
+		var stdout = res.stdout.toString();
+		var stderr = res.stderr.toString();
+		var code = res.code;
 		if (code != 0) {
 			// The two streams are read as LINE LISTS and joined with "\n", so a Windows child's trailing CR
 			// stays in the message and reaches stderr verbatim; it is not trimmed.

@@ -41,16 +41,16 @@ class Runtime {
 
 		// Permission before linkage: a script that may not run at all should not report what
 		// it could not link to.
+		if (host.profile == Core && manifest.profile == "sys")
+			throw new PermissionError(["profile:sys"]);
 		var missing = Caps.missing(manifest.requires, [for (g in host.grants) g]);
 		if (missing.length > 0)
 			throw new PermissionError(missing);
 
-		// Then the surface contract, still before linkage: a module built against a different SDK version
-		// is refused as a version mismatch rather than reported later as a pile of unresolved members.
-		// Only checked when both sides declared a hash.
-		if (host.sdkSurfaceHash != null && manifest.sdkSurfaceHash != null
-			&& host.sdkSurfaceHash != manifest.sdkSurfaceHash)
-			throw new SurfaceError(host.sdkSurfaceHash, manifest.sdkSurfaceHash);
+		// Then the surface contract, still before linkage: when the host declares an SDK surface
+		// hash, the module must carry a matching one (omitting it does not bypass the check).
+		if (host.sdkSurfaceHash != null && host.sdkSurfaceHash != manifest.sdkSurfaceHash)
+			throw new SurfaceError(host.sdkSurfaceHash, manifest.sdkSurfaceHash != null ? manifest.sdkSurfaceHash : "<missing>");
 
 		var name = id != null ? id : "mod" + (counter++);
 		if (byId.exists(name))
@@ -59,8 +59,12 @@ class Runtime {
 		var reg = host.makeRegistry();
 		installResources(reg, tree, strings);
 
-		var trusted = host.isTrusted(haxe.crypto.Sha256.make(bytes).toHex());
-		var mod = #if js trusted ? loadT1(name, manifest, ir, tree, reg) : #end loadT3(name, manifest, ir, reg);
+		#if js
+		var trusted = host.pins.length > 0 && host.isTrusted(haxe.crypto.Sha256.make(bytes).toHex());
+		var mod = trusted ? loadT1(name, manifest, ir, tree, reg) : loadT3(name, manifest, ir, tree, reg);
+		#else
+		var mod = loadT3(name, manifest, ir, tree, reg);
+		#end
 
 		var all = [for (m in modules) m];
 		all.push(mod);
@@ -85,22 +89,35 @@ class Runtime {
 
 	public function dispose():Void {
 		disposed = true;
+		for (m in modules)
+			m.markDisposed();
 		modules = [];
 		byId.clear();
 	}
 
 
-	function loadT3(name:String, manifest:Manifest, ir:hxia.cppia.ModuleIR, reg:HostRegistry):Module {
-		var interp = new Interp(ir, reg, limits, host.makeMediator(reg));
-		linkCheck(ir, Decoder.decode(ir), reg, interp);
-		return new Module(name, manifest, "T3", interp, interp.boot, interp.run);
+	function allowUnserializeHostType(reg:HostRegistry):String->Bool {
+		return function(t:String) {
+			if (host.isExposed(t) || reg.hasNew(t))
+				return true;
+			return host.stdEnabled && (t == "Date" || t == "String" || t == "Array" || t == "haxe.ds.StringMap"
+				|| t == "haxe.ds.IntMap" || t == "haxe.ds.ObjectMap" || t == "haxe.ds.EnumValueMap");
+		};
+	}
+
+	function loadT3(name:String, manifest:Manifest, ir:hxia.cppia.ModuleIR, tree:hxia.cppia.OpTree.ModuleTree,
+			reg:HostRegistry):Module {
+		var interp = new Interp(ir, reg, limits, host.makeMediator(reg), tree, host.stdEnabled, allowUnserializeHostType(reg));
+		linkCheck(ir, tree, reg, interp);
+		return new Module(name, manifest, "T3", interp, interp.boot, interp.run, interp.dispose);
 	}
 
 	#if js
 	function loadT1(name:String, manifest:Manifest, ir:hxia.cppia.ModuleIR, tree:hxia.cppia.OpTree.ModuleTree,
 			reg:HostRegistry):Module {
 		var jsHost = new hxia.lower.JsHost(reg, host.makeMediator(reg));
-		hxia.interp.NeutralSerializer.install(reg, jsHost);
+		if (host.stdEnabled)
+			hxia.interp.NeutralSerializer.install(reg, jsHost, allowUnserializeHostType(reg));
 		linkCheck(ir, tree, reg, jsHost);
 		var src = hxia.lower.JsLowerer.lower(ir, function(t) return reg.neutralStaticClass(t) != null);
 		// The module body (statics, class init) runs on boot and yields main, so a host that

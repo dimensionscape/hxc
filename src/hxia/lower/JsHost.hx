@@ -95,12 +95,43 @@ class JsHost implements hxia.ScriptWorld {
 		// Type.*/Reflect.* over a SCRIPT value cannot go to the host: a script instance is a plain JS
 		// object of a generated constructor, so the host reflection sees nothing. Both are the shared
 		// WorldReflect policy, answered through this class's ScriptWorld implementation.
-		if (type == "Reflect" || type == "Type") {
-			var handled = type == "Reflect"
-				? hxia.WorldReflect.reflect(this, member, args)
-				: hxia.WorldReflect.type(this, member, args);
+		if (type == "Reflect") {
+			var handled = hxia.WorldReflect.reflect(this, member, args);
 			if (handled != hxia.WorldReflect.NotHandled)
 				return handled;
+			return switch (member) {
+				case "field" | "getProperty": wrapRet(mediator.getField(args[0], args[1]));
+				case "setField" | "setProperty": mediator.setField(args[0], args[1], args[2]); null;
+				case "fields": mediator.fields(args[0]);
+				case "hasField": mediator.hasField(args[0], args[1]);
+				case "deleteField": mediator.deleteField(args[0], args[1]);
+				case "isFunction": Reflect.isFunction(args[0]);
+				case "isObject": Reflect.isObject(args[0]);
+				case "isEnumValue": Reflect.isEnumValue(args[0]);
+				case "compare": Reflect.compare(args[0], args[1]);
+				case "compareMethods": Reflect.compareMethods(args[0], args[1]);
+				case _: throw new hxia.interp.InterpError("hxia: unsupported Reflect." + member);
+			};
+		}
+		if (type == "Type") {
+			var handled = hxia.WorldReflect.type(this, member, args);
+			if (handled != hxia.WorldReflect.NotHandled)
+				return handled;
+			return switch (member) {
+				case "resolveClass":
+					var name:String = args[0];
+					var cls = name != null ? registry.neutralStaticClass(name) : null;
+					(cls : Dynamic);
+				case "resolveEnum": null;
+				case "typeof": Type.typeof(args[0]);
+				case "getClassName": Type.getClassName(cast args[0]);
+				case "getEnumName": Type.getEnumName(cast args[0]);
+				case "enumEq": Type.enumEq(args[0], args[1]);
+				case "enumConstructor": Type.enumConstructor(args[0]);
+				case "enumParameters": Type.enumParameters(args[0]);
+				case "enumIndex": Type.enumIndex(args[0]);
+				case _: throw new hxia.interp.InterpError("hxia: Type." + member + " denied for host types");
+			};
 		}
 		// Std.isOfType with a RUNTIME token (the isTrue-loop shape): the token may be a script class
 		// constructor, an interface, a script-enum descriptor, or a primitive name string ($classof falls
@@ -143,11 +174,12 @@ class JsHost implements hxia.ScriptWorld {
 				case _:
 			}
 		}
+		if (registry.hasStatic(type, member))
+			return Reflect.makeVarArgs(function(args:Array<Dynamic>) return wrapRet(registry.staticCall(type, member, args)));
 		var neutral = registry.neutralStaticClass(type);
 		if (neutral != null)
 			return wrapRet(mediator.getField(neutral, member));
-		var cls = Type.resolveClass(type);
-		return cls != null ? wrapRet(mediator.getField(cls, member)) : null;
+		throw new hxia.interp.InterpError("hxia: static access to " + type + "." + member + " denied by policy");
 	}
 
 	// Std.isOfType against a runtime token of any world - the shared dispatch over T1 tokens.
@@ -172,15 +204,7 @@ class JsHost implements hxia.ScriptWorld {
 	// A static write to a neutral-static host type reaches the real class (haxe.Serializer.USE_CACHE
 	// must be visible to the shim's constructor), the interpreter's setStatic host fallback.
 	public function setStatic(type:String, member:String, v:Dynamic):Dynamic {
-		var neutral = registry.neutralStaticClass(type);
-		if (neutral != null) {
-			mediator.setField(neutral, member, v);
-			return v;
-		}
-		var cls = Type.resolveClass(type);
-		if (cls != null)
-			mediator.setField(cls, member, v);
-		return v;
+		throw new hxia.interp.InterpError("hxia: mutating host static " + type + "." + member + " is denied");
 	}
 
 	// `is` against a host type, by name (the lowered code handles script classes itself).

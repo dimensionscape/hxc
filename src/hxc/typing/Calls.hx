@@ -2042,9 +2042,9 @@ class Calls {
 				if (DebugDump.enabled("select", p))
 					DebugDump.selected("call", p, "abstract callable " + a.call.name + " -> " + DebugDump.typeString(sig.ret));
 				makeCall(ctx, fieldExpr, [ce].concat(r.el), sig.ret, p);
-			case TAbstract(a, tl) if (TypeFunctions.hasMeta(":callable", a.meta)):
+			case TAbstract(a, tl) if (TypeFunctions.hasMeta(":callable", a.meta) && !TypeFunctions.hasMeta(":coreType", a.meta)):
 				// @:callable: calling the abstract forwards to its underlying (a function).
-				var underlying = TypeFunctions.applyParams(a.params, tl, a.thisType);
+				var underlying = TypeFunctions.getUnderlyingType(a, tl);
 				if (DebugDump.enabled("select", p))
 					DebugDump.selected("call", p, "callable abstract -> " + DebugDump.typeString(underlying));
 				callExpr(ctx, ce, el, p, forceInline, forcePos, underlying);

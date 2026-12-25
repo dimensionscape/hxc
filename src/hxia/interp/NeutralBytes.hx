@@ -17,6 +17,8 @@ class NeutralBytes {
 	}
 
 	public static function alloc(length:Int):NeutralBytes {
+		if (length < 0)
+			throw haxe.io.Error.OutsideBounds;
 		return new NeutralBytes(length, [for (_ in 0...length) 0]);
 	}
 
@@ -51,16 +53,25 @@ class NeutralBytes {
 
 	// Get/set are inlined into `b` indexing by the cpp writer in most positions, but the writer still
 	// emits real calls in some (e.g. through Dynamic), so expose them too.
-	public function get(pos:Int):Int
+	public function get(pos:Int):Int {
+		if (pos < 0 || pos >= length)
+			throw haxe.io.Error.OutsideBounds;
 		return b[pos] & 0xFF;
+	}
 
-	public function set(pos:Int, v:Int):Void
+	public function set(pos:Int, v:Int):Void {
+		if (pos < 0 || pos >= length)
+			throw haxe.io.Error.OutsideBounds;
 		b[pos] = v & 0xFF;
+	}
 
 	public function getString(pos:Int, len:Int):String {
-		if (pos < 0 || len < 0 || pos + len > length)
+		if (pos < 0 || len < 0 || pos > length - len)
 			throw haxe.io.Error.OutsideBounds;
-		return toHost().getString(pos, len);
+		var hb = haxe.io.Bytes.alloc(len);
+		for (i in 0...len)
+			hb.set(i, b[pos + i] & 0xFF);
+		return hb.getString(0, len);
 	}
 
 	public function toHex():String
@@ -88,12 +99,14 @@ class NeutralBytes {
 	}
 
 	public function fill(pos:Int, len:Int, value:Int):Void {
+		if (pos < 0 || len < 0 || pos > length - len)
+			throw haxe.io.Error.OutsideBounds;
 		for (i in 0...len)
 			b[pos + i] = value & 0xFF;
 	}
 
 	public function sub(pos:Int, len:Int):NeutralBytes {
-		if (pos < 0 || len < 0 || pos + len > length)
+		if (pos < 0 || len < 0 || pos > length - len)
 			throw haxe.io.Error.OutsideBounds;
 		return new NeutralBytes(len, [for (i in 0...len) b[pos + i]]);
 	}

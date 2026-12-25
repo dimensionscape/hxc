@@ -1615,6 +1615,7 @@ class TypeResolve {
 				} catch (_:hxc.core.TypeUnification.UnifyError) {
 					throw new ContextError("You can only declare from/to with compatible types", th.pos);
 				}
+				r.set(TypeFunctions.lazyAvailable(t));
 				return t;
 			}));
 			// A protected lazy type DELAYS A PForce that FORCES it by default. Without it the check is
@@ -2271,6 +2272,7 @@ class TypeResolve {
 				case _:
 			}
 		} else if (eager) {
+			checkRecursiveTypedef(td, tt, p);
 			tt = TypeFunctions.follow(tt);
 		} else {
 			var inner = tt;
@@ -2297,17 +2299,21 @@ class TypeResolve {
 		}
 	}
 
-	// The alias may not reach ITSELF, whether directly or through another typedef.
-	static function checkRecursiveTypedef(td:TDef, tt:T, p:Position):Void {
+	// The alias may not reach ITSELF, whether directly, through Null<...>, or through another typedef.
+	static function checkRecursiveTypedef(td:TDef, tt:T, p:Position, ?seen:Array<TDef>):Void {
 		if (tt == td.type) throw new ContextError("Recursive typedef is not allowed", p);
 		switch (tt) {
 			case TMono(r):
-				if (r.type != null) checkRecursiveTypedef(td, r.type, p);
+				if (r.type != null) checkRecursiveTypedef(td, r.type, p, seen);
 			case TLazy(f):
-				checkRecursiveTypedef(td, TypeFunctions.lazyType(f), p);
+				checkRecursiveTypedef(td, TypeFunctions.lazyType(f), p, seen);
 			case TType(td2, tl):
 				if (td2 == td) throw new ContextError("Recursive typedef is not allowed", p);
-				checkRecursiveTypedef(td, TypeFunctions.applyTypedef(td2, tl), p);
+				if (seen != null && seen.indexOf(td2) >= 0) return;
+				var nextSeen = seen == null ? [td2] : seen.concat([td2]);
+				checkRecursiveTypedef(td, TypeFunctions.applyTypedef(td2, tl), p, nextSeen);
+			case TAbstract(a, [inner]) if (a.path.pack.length == 0 && a.path.name == "Null"):
+				checkRecursiveTypedef(td, inner, p, seen);
 			case _:
 		}
 	}

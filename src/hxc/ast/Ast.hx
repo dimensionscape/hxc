@@ -1354,13 +1354,13 @@ class Printer {
 		return switch ct {
 			case CTPath(t): sComplexTypePath(tabs, {path: t, pos: Position.nullPos});
 			case CTFunction(cl, ret):
-				cl.length > 0 ? [for (t in cl) sComplexType(tabs, t.ct)].join(" -> ") : "Void" + " -> " + sComplexType(tabs, ret.ct);
+				(cl.length > 0 ? [for (t in cl) sComplexType(tabs, t.ct)].join(" -> ") : "Void") + " -> " + sComplexType(tabs, ret.ct);
 			case CTAnonymous(fl): "{ " + [for (f in fl) sClassField(tabs, f)].join("; ") + "}";
 			case CTParent(t): "(" + sComplexType(tabs, t.ct) + ")";
 			case CTOptional(t): "?" + sComplexType(tabs, t.ct);
 			case CTNamed(n, t): n.name + ":" + sComplexType(tabs, t.ct);
 			case CTExtend(tl, fl):
-				"{> " + [for (t in tl) sComplexTypePath(tabs, t)].join(" >, ") + ", " + [for (f in fl) sClassField(tabs, f)].join(", ") + " }";
+				"{> " + [for (t in tl) sComplexTypePath(tabs, t)].join(", > ") + ", " + [for (f in fl) sClassField(tabs, f)].join(", ") + " }";
 			case CTIntersection(tl): [for (t in tl) sComplexType(tabs, t.ct)].join("&");
 		}
 	}
@@ -1428,7 +1428,7 @@ class Printer {
 	}
 
 	static function sFuncArg(tabs:String, a:FunctionArg):String {
-		return a.opt ? "?" : "" + a.name.name + sOptTypeHint(tabs, a.type, ":") + sOptExpr(tabs, a.value, " = ");
+		return (a.opt ? "?" : "") + a.name.name + sOptTypeHint(tabs, a.type, ":") + sOptExpr(tabs, a.value, " = ");
 	}
 
 	static function sVar(tabs:String, v:EVar):String {

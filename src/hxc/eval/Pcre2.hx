@@ -253,7 +253,8 @@ class Pcre2 {
 				var nr = c - "0".code;
 				var j = i1 + 1;
 				while (j <= lix && str.get(j) >= "0".code && str.get(j) <= "9".code) {
-					nr = 10 * nr + str.get(j) - "0".code;
+					var d = str.get(j) - "0".code;
+					if (nr <= 1000000) nr = 10 * nr + d;
 					j++;
 				}
 				if (nr > maxBr) maxBr = nr;

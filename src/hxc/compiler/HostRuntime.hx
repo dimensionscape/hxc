@@ -65,11 +65,12 @@ static void hxc_err_write(const unsigned char* p, int n) {
 		atexit(hxc_err_atexit);
 	}
 	hxc_err_buf.insert(hxc_err_buf.end(), p, p + n);
-	// Flush full 65536-byte chunks; retain the remainder in the buffer.
-	while (hxc_err_buf.size() >= 65536) {
-		fwrite(hxc_err_buf.data(), 1, 65536, stderr);
+	// Flush all full 65536-byte chunks in one write/erase; retain the remainder in the buffer.
+	if (hxc_err_buf.size() >= 65536) {
+		size_t flush_n = (hxc_err_buf.size() / 65536) * 65536;
+		fwrite(hxc_err_buf.data(), 1, flush_n, stderr);
 		fflush(stderr);
-		hxc_err_buf.erase(hxc_err_buf.begin(), hxc_err_buf.begin() + 65536);
+		hxc_err_buf.erase(hxc_err_buf.begin(), hxc_err_buf.begin() + flush_n);
 	}
 }
 static void hxc_err_flush() {

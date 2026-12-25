@@ -100,6 +100,7 @@ class PeReader {
 		var heapCommit = readWord(is64, i);
 		i.readI32(); // reserved
 		var ndataDir = i.readI32();
+		if (ndataDir < 0 || ndataDir > 64) throw "Invalid PE data directory count: " + ndataDir;
 		var dataDirs = [for (_ in 0...ndataDir) {
 			var addr = readRva(i);
 			var size = readRva(i);

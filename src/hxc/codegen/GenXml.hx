@@ -276,7 +276,7 @@ class GenXml {
 			case PCData(s):
 				buf.add(s);
 			case CData(s):
-				buf.add("<![CDATA[" + s + "]]>");
+				buf.add("<![CDATA[" + StringTools.replace(s, "]]>", "]]]]><![CDATA[>") + "]]>");
 		}
 	}
 

@@ -142,6 +142,15 @@ class CompilationCache {
 		var i = cur.length - 1;
 		while (i >= 0) { if (cur[i].path == path) cur.splice(i, 1); i--; }
 	}
+	public function clearDirectories(sign:String):Void {
+		directories.remove(sign);
+	}
+	public function taintContext(sign:String, reason:String):Void {
+		var cc = contexts.get(sign);
+		if (cc == null) return;
+		for (m in cc.modules)
+			m.extra.cacheState = MSBad(Tainted(reason));
+	}
 
 	// Register JSON to expose this context in server/contexts. List define keys in descending order.
 	public function addInfo(sign:String, desc:String, platform:hxc.core.Globals.Platform, classPath:Array<String>, defines:hxc.core.Define):Int {

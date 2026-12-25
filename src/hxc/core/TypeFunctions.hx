@@ -19,7 +19,7 @@ class TypeFunctions {
 	// These have minimal but correct defaults until unification installs its own.
 	// monomorphCreateRef makes a fresh, unbound monomorph cell.
 	public static var monomorphCreateRef:Void->TMono = function() {
-		return new TMono(null, [], []);
+		return new TMono();
 	};
 	// monomorphBindRef binds a monomorph to a type in place. The unification version also discharges
 	// constraints; the structural default just sets type.
@@ -884,23 +884,23 @@ class TypeFunctions {
 		}
 	}
 
-	public static function isNullable(t:T, noLazy:Bool = false):Bool {
+	public static function isNullable(t:T, noLazy:Bool = false, depth:Int = 0):Bool {
 		return switch (t) {
 			case TMono(r):
 				switch (r.type) {
 					case null: false;
-					case some: isNullable(some, noLazy);
+					case some: isNullable(some, noLazy, depth);
 				}
 			case TAbstract(a, [_]) if (isNullPath(a.path)):
 				true;
 			case TLazy(f):
 				switch (f.get()) {
-					case LAvailable(t2): isNullable(t2, noLazy);
+					case LAvailable(t2): isNullable(t2, noLazy, depth);
 					case _ if (noLazy): throw new ExitException();
-					case _: isNullable(lazyType(f), noLazy);
+					case _: isNullable(lazyType(f), noLazy, depth);
 				}
 			case TType(td, tl):
-				isNullable(applyTypedef(td, tl), noLazy);
+				isNullable(applyTypedef(td, tl), noLazy, depth);
 			case TFun(_):
 				false;
 			case TAbstract(a, _) if (hasMeta(":coreType", a.meta)):
@@ -910,22 +910,11 @@ class TypeFunctions {
 				// meet a cycle. A depth cap keeps nested self-application such as C<C<String>> recursing
 				// (an abstract-keyed stop would reject it) without comparing types structurally (cyclic
 				// type graphs make enum equality unsafe on the cpp host).
-				if (nullableDepth > 64) false
-				else {
-					nullableDepth++;
-					var r = !hasMeta(":notNull", a.meta) && isNullable(applyParams(a.params, tl, a.thisType));
-					nullableDepth--;
-					r;
-				}
+				depth > 64 ? false : !hasMeta(":notNull", a.meta) && isNullable(applyParams(a.params, tl, a.thisType), noLazy, depth + 1);
 			case _:
 				true;
 		}
 	}
-
-	static var nullableDepths:Array<Int> = [for (_ in 0...Par.MAX_THREADS) 0];
-	static var nullableDepth(get, set):Int;
-	static function get_nullableDepth() return nullableDepths[Par.tid()];
-	static function set_nullableDepth(v:Int) return nullableDepths[Par.tid()] = v;
 
 	public static function isNull(t:T, noLazy:Bool = false):Bool {
 		return switch (t) {

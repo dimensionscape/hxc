@@ -223,6 +223,7 @@ class Overloads {
 			case [tf, TAbstract(an2, [ta])] if (isNullAbstract(an2)):
 				rateConv(cacc + 1, tf, ta);
 			case [TAbstract(af, tlf), TAbstract(aa, tla)]:
+				if (cacc > 32) throw new NotFound();
 				if (af == aa) {a: cacc, b: rateTp(tlf, tla)} else {
 					var ret:Null<{a:Int, b:Int}> = null;
 					for (t in af.from) {

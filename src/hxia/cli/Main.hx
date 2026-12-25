@@ -148,7 +148,8 @@ class Main {
 			return 1;
 		}
 		var cps = multi(args, "--cp");
-		var cmd = ["-main", hostMain, "--interp", "--macro", "hxia.macro.Sdk.emit('" + out + "')"];
+		var escapedOut = StringTools.replace(StringTools.replace(out, "\\", "\\\\"), "'", "\\'");
+		var cmd = ["-main", hostMain, "--interp", "--macro", "hxia.macro.Sdk.emit('" + escapedOut + "')"];
 		for (cp in cps) { cmd.push("-cp"); cmd.push(cp); }
 		var rc = run(haxeBin(), cmd);
 		if (rc == 0)

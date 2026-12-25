@@ -1381,7 +1381,10 @@ class EvalEmitter {
 					case Var(_) if (cf.expr != null):
 						var env = EvalContext.pushEnvironment(ctx, EvalContext.createEnvInfo(false, cf.expr.pos, EKEntrypoint, 0, 0));
 						env.vthis = instVal;
-						var v = eval(ctx, cf.expr);
+						var v = try eval(ctx, cf.expr) catch (e:Dynamic) {
+							EvalContext.popEnvironment(ctx, env);
+							throw e;
+						};
 						EvalContext.popEnvironment(ctx, env);
 						EvalField.setField(ctx, instVal, EvalHash.fieldHash(cf), v, cls.pos);
 					case _:

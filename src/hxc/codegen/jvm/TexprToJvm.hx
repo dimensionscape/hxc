@@ -1801,7 +1801,10 @@ class TexprToJvm {
 						case _:
 							texpr(RValue(null, null), e);
 							var jsig = switch (code.stack.top()) {
-								case t = TByte | TBool | TChar | TShort | TInt | TLong: t;
+								case TByte | TShort:
+									jm.castTo(TInt);
+									TInt;
+								case t = TBool | TChar | TInt | TLong: t;
 								case TFloat | TDouble:
 									// Haxe prints 2.0 as 2, so a float goes through Jvm.toString rather
 									// than StringBuilder.append.
@@ -1820,10 +1823,17 @@ class TexprToJvm {
 				loop(e2);
 				jm.invokevirtual(sbPath, "toString",
 					NativeSignatures.methodSig([], NativeSignatures.stringSig));
+				if (!GenJvm.needVal(ret)) code.popOp();
 			case TBinop(op, e1, e2):
 				switch (op) {
 					case OpAssign | OpAssignOp(_):
 						binop(ret, op, e1, e2);
+					case OpBoolAnd if (!GenJvm.needVal(ret)):
+						jm.ifThenLabeled(function(lt, le) condition(false, e1, lt, le),
+							function() texpr(RVoid, e2));
+					case OpBoolOr if (!GenJvm.needVal(ret)):
+						jm.ifThenLabeled(function(lt, le) condition(true, e1, lt, le),
+							function() texpr(RVoid, e2));
 					case _ if (!GenJvm.needVal(ret)):
 						texpr(ret, e1);
 						texpr(ret, e2);

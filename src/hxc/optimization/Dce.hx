@@ -156,7 +156,7 @@ class Dce {
 						var cf2 = csup.fields.get(cf.name);
 						if (isExtern(csup, cf2)) true else loop(csup, cf2);
 					} else {
-						false;
+						loop(csup, cf);
 					}
 			}
 		}
@@ -165,9 +165,12 @@ class Dce {
 
 	function isStdFile(file:String):Bool {
 		if (file == null) return false;
+		var isWin = Sys.systemName() == "Windows";
 		var nf = StringTools.replace(file, "\\", "/");
+		if (isWin) nf = nf.toLowerCase();
 		for (pfx in stdDirs) {
 			var np = StringTools.replace(pfx, "\\", "/");
+			if (isWin) np = np.toLowerCase();
 			if (StringTools.startsWith(nf, np)) return true;
 		}
 		return false;

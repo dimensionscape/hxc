@@ -60,8 +60,9 @@ class Publish {
 
 	// Writes the project to <dir>/<kind> and publishes it, false if that fails.
 	static function publishProject(ctx:Context, dir:String, kind:String, define:String, content:String):Bool {
-		var project = FileSystem.fullPath(dir + "/" + kind);
-		FileSystem.createDirectory(project);
+		var projectRel = dir + "/" + kind;
+		FileSystem.createDirectory(projectRel);
+		var project = FileSystem.fullPath(projectRel);
 		var file = project + "/" + kind + ".csproj";
 		sys.io.File.saveContent(file, content);
 		var log = project + "/publish.log";
@@ -211,10 +212,22 @@ class Publish {
 		if (addVsWhere) Sys.putEnv("PATH", installer + ";" + path);
 		var result = try {
 			var p = new sys.io.Process("dotnet", args);
-			var output = p.stdout.readAll().toString() + p.stderr.readAll().toString();
+			var errStr = "";
+			#if (target.threaded && !emscripten)
+			var done = new sys.thread.Lock();
+			sys.thread.Thread.create(function() {
+				try errStr = p.stderr.readAll().toString() catch (_:Dynamic) {}
+				done.release();
+			});
+			var outStr = try p.stdout.readAll().toString() catch (_:Dynamic) "";
+			done.wait();
+			#else
+			var outStr = try p.stdout.readAll().toString() catch (_:Dynamic) "";
+			errStr = try p.stderr.readAll().toString() catch (_:Dynamic) "";
+			#end
 			var code = p.exitCode();
 			p.close();
-			{code: code, output: output};
+			{code: code, output: outStr + errStr};
 		} catch (_:Dynamic) null;
 		if (addVsWhere) Sys.putEnv("PATH", path);
 		return result;

@@ -484,6 +484,11 @@ class GenerateDotnet {
 	public static function generate(ctx:Context):Void {
 		var dir = outputDir(ctx);
 		var name = assemblyName(ctx, dir);
+		if (name == "" || name == "." || name.indexOf("/") >= 0 || name.indexOf("\\") >= 0
+			|| name.indexOf(":") >= 0 || name.indexOf("..") >= 0 || name.indexOf("\x00") >= 0) {
+			ctx.addDiagnostic("dotnet: invalid assembly name '" + name + "'", Position.nullPos);
+			return;
+		}
 		var isDll = ctx.main == null;
 		var mb = new ModuleBuilder(name, isDll);
 		var g = new DotnetCtx(ctx, mb);

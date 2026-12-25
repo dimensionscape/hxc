@@ -296,9 +296,11 @@ class Reification {
 					case EParenthesis({expr: ECheckType(e2, {ct: CTPath({tname: "String", tpackage: []})})}):
 						return expr("EConst", [mkEnum("Constant", "CString", [e2], e2.pos)]);
 					case EParenthesis({expr: ECheckType(e2, {ct: CTPath({tname: "Int", tpackage: []})})}):
-						return expr("EConst", [mkEnum("Constant", "CInt", [e2], e2.pos)]);
+						var stdStr = new Expr(ECall(new Expr(EField(new Expr(EConst(CIdent("Std")), e2.pos), "string", EFNormal), e2.pos), [e2]), e2.pos);
+						return expr("EConst", [mkEnum("Constant", "CInt", [stdStr], e2.pos)]);
 					case EParenthesis({expr: ECheckType(e2, {ct: CTPath({tname: "Float", tpackage: []})})}):
-						return expr("EConst", [mkEnum("Constant", "CFloat", [e2], e2.pos)]);
+						var stdStr = new Expr(ECall(new Expr(EField(new Expr(EConst(CIdent("Std")), e2.pos), "string", EFNormal), e2.pos), [e2]), e2.pos);
+						return expr("EConst", [mkEnum("Constant", "CFloat", [stdStr], e2.pos)]);
 					case EConst(CInt(s, "i64")):
 						return expr("EConst", [
 							mkEnum("Constant", "CInt", [

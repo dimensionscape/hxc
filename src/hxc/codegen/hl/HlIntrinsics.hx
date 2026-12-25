@@ -303,7 +303,9 @@ class HlIntrinsics {
 				return r;
 			case "$refoffset" if (n == 2):
 				var r = HlExpr.evalExpr(ctx, args[0]);
+				ctx.hold(r);
 				var re = HlCasts.evalTo(ctx, args[1], HI32);
+				ctx.free(r);
 				var t = ctx.rtype(r);
 				var r2 = ctx.allocTmp(t.match(HRef(_)) ? t : invalid());
 				ctx.op(ORefOffset(r2, r, re));

@@ -36,6 +36,7 @@ class Mediator {
 	// reflective field (inline methods on js), so `o.iterator` / `o.hasNext` resolve to a
 	// callable instead of undefined.
 	public function methodValue(obj:Dynamic, member:String):Null<Dynamic> {
+		check(obj, member);
 		if (memberResolver != null) {
 			var bound = memberResolver(typeName(obj), member);
 			if (bound != null)
@@ -54,11 +55,27 @@ class Mediator {
 		Reflect.setField(obj, member, value);
 	}
 
-	public function fields(obj:Dynamic):Array<String>
+	public function fields(obj:Dynamic):Array<String> {
+		var tn = typeName(obj);
+		if (!policy(tn, "*"))
+			throw new InterpError("hxia: reflective field listing on " + tn + " denied by policy");
 		return Reflect.fields(obj);
+	}
+
+	public function hasField(obj:Dynamic, member:String):Bool {
+		check(obj, member);
+		return Reflect.hasField(obj, member);
+	}
+
+	public function deleteField(obj:Dynamic, member:String):Bool {
+		check(obj, member);
+		return Reflect.deleteField(obj, member);
+	}
 
 	function check(obj:Dynamic, member:String):Void {
 		var tn = typeName(obj);
+		if (tn == "Anon" && (member == "__proto__" || member == "constructor" || member == "prototype"))
+			throw new InterpError("hxia: reflective access to " + tn + "." + member + " denied by policy");
 		if (!policy(tn, member))
 			throw new InterpError("hxia: reflective access to " + tn + "." + member + " denied by policy");
 	}
@@ -72,6 +89,14 @@ class Mediator {
 			if (n != null)
 				return n;
 		}
+		// Class<T> and Enum<T> tokens have Type.getClass(obj) == null and Type.typeof(obj) == TObject/TFunction.
+		// Classify them distinctly so they never masquerade as anonymous objects or functions.
+		var cn = try Type.getClassName(cast obj) catch (_:Dynamic) null;
+		if (cn != null && cn != "")
+			return "Class:" + cn;
+		var en = try Type.getEnumName(cast obj) catch (_:Dynamic) null;
+		if (en != null && en != "")
+			return "Enum:" + en;
 		return switch (Type.typeof(obj)) {
 			case TObject: "Anon";
 			case TFunction: "Function";

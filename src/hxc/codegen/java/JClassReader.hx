@@ -57,6 +57,8 @@ typedef JClass = {
 
 class JClassReader {
 	static inline function skip(ch:BytesInput, n:Int):Void {
+		if (n < 0 || ch.position + n > ch.length)
+			throw new haxe.io.Eof();
 		ch.position += n;
 	}
 

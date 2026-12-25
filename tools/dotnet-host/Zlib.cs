@@ -52,6 +52,8 @@ namespace hxchost {
 		// Answers zlib's code; counts[0] is what this call read and counts[1] what it wrote. A position past
 		// its array leaves that side empty.
 		public int Run(byte[] src, int srcPos, byte[] dst, int dstPos, int[] counts) {
+			IntPtr h = System.Threading.Volatile.Read(ref handle);
+			if (h == IntPtr.Zero) throw new ObjectDisposedException("Zlib");
 			int srcLen = srcPos < 0 || srcPos > src.Length ? 0 : src.Length - srcPos;
 			int dstLen = dstPos < 0 || dstPos > dst.Length ? 0 : dst.Length - dstPos;
 			int read = 0, written = 0, code;
@@ -59,7 +61,7 @@ namespace hxchost {
 			fixed (byte* s = src, d = dst) {
 				byte* sp = srcLen == 0 || s == null ? &none : s + srcPos;
 				byte* dp = dstLen == 0 || d == null ? &none : d + dstPos;
-				code = hxz_run(handle, sp, srcLen, dp, dstLen, Flush, &read, &written);
+				code = hxz_run(h, sp, srcLen, dp, dstLen, Flush, &read, &written);
 			}
 			counts[0] = read;
 			counts[1] = written;
@@ -69,14 +71,19 @@ namespace hxchost {
 
 		// The most a deflate of `length` bytes can write, or -1 when that is past an int.
 		public int Bound(int length) {
-			int n = hxz_bound(handle, length);
+			IntPtr h = System.Threading.Volatile.Read(ref handle);
+			if (h == IntPtr.Zero) throw new ObjectDisposedException("Zlib");
+			if (length < 0) return -1;
+			int n = hxz_bound(h, length);
 			GC.KeepAlive(this);
 			return n;
 		}
 
 		// zlib's message for the last error, as its bytes; empty when it has none.
 		public byte[] Message() {
-			byte* m = hxz_message(handle);
+			IntPtr h = System.Threading.Volatile.Read(ref handle);
+			if (h == IntPtr.Zero) return new byte[0];
+			byte* m = hxz_message(h);
 			if (m == null) return new byte[0];
 			int n = 0;
 			while (m[n] != 0) n++;
@@ -87,9 +94,9 @@ namespace hxchost {
 		}
 
 		public void Close() {
-			IntPtr h = handle;
-			handle = IntPtr.Zero;
+			IntPtr h = System.Threading.Interlocked.Exchange(ref handle, IntPtr.Zero);
 			if (h != IntPtr.Zero) hxz_free(h);
+			GC.SuppressFinalize(this);
 		}
 	}
 }

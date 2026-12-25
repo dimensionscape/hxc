@@ -532,7 +532,7 @@ class TypedefInterfaces {
 
 	function makeInterfaceClass(pfm:PathFieldMapping, path:Path, isExtern:Bool):TClass {
 		var pathInner:Path = {pack: pfm.pfmPath.pack, name: pfm.pfmPath.name + "$Interface"};
-		var existing = interfaces.get(Globals.sTypePath(pathInner));
+		var existing = interfaces.get(Globals.sTypePath(pfm.pfmPath));
 		if (existing != null) return existing;
 		var fields = new StringMap();
 		for (name in pfm.pfmFields.keys()) {

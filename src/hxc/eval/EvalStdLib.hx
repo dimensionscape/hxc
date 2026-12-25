@@ -1,4 +1,4 @@
-﻿package hxc.eval;
+package hxc.eval;
 
 import hxc.ast.Position;
 import hxc.ast.Ast.Import;
@@ -27,7 +27,7 @@ typedef ThreadConditionState = {
 // Native builtins for extern standard-library types. Each entry maps a type and field name to a
 // value (a function or a constant) that the prototype builder installs on the type's prototype.
 #if cpp
-@:cppFileCode('#include <stdio.h>\n#include <string.h>\n#include <time.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n#ifdef _WIN32\n#include <direct.h>\n#include <io.h>\n#include <wchar.h>\n#include <windows.h>\n#else\n#include <unistd.h>\n#endif\n// Return null on success or strerror(errno) on failure. Operations: 0 unlink, 1 rmdir, 2 mkdir, 3\n// rename, 4 chdir, 5 stat, 6 open for reading, 7 open for writing. Windows rename uses MoveFileEx\n// and maps its error to errno.\nstatic ::String hxc_fs_call(int op, ::String a, ::String b) {\n	int r = 0;\n#ifdef _WIN32\n	const wchar_t *wa = a.wchar_str();\n	switch (op) {\n		case 0: r = _wunlink(wa); break;\n		case 1: r = _wrmdir(wa); break;\n		case 2: r = _wmkdir(wa); break;\n		case 3: {\n			if (MoveFileExW(wa, b.wchar_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH | MOVEFILE_COPY_ALLOWED)) return ::String();\n			switch (GetLastError()) {\n				case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: case ERROR_INVALID_DRIVE: case ERROR_BAD_NETPATH: case ERROR_BAD_NET_NAME: case ERROR_BAD_PATHNAME: case ERROR_FILENAME_EXCED_RANGE: errno = ENOENT; break;\n				case ERROR_FILE_EXISTS: case ERROR_ALREADY_EXISTS: errno = EEXIST; break;\n				case ERROR_NOT_SAME_DEVICE: errno = EXDEV; break;\n				case ERROR_DIR_NOT_EMPTY: errno = ENOTEMPTY; break;\n				case ERROR_NOT_ENOUGH_MEMORY: errno = ENOMEM; break;\n				case ERROR_INVALID_HANDLE: errno = EBADF; break;\n				default: errno = EACCES; break;\n			}\n			r = -1;\n			break;\n		}\n		case 4: r = _wchdir(wa); break;\n		case 5: { struct _stat64 st; r = _wstat64(wa, &st); break; }\n		case 6: { int fd = _wopen(wa, _O_RDONLY | _O_BINARY, 0); if (fd >= 0) { _close(fd); return ::String(); } r = -1; break; }\n		case 7: { int fd = _wopen(wa, _O_WRONLY | _O_BINARY, 0); if (fd >= 0) { _close(fd); return ::String(); } r = -1; break; }\n	}\n#else\n	const char *ca = a.utf8_str();\n	switch (op) {\n		case 0: r = unlink(ca); break;\n		case 1: r = rmdir(ca); break;\n		case 2: r = mkdir(ca, 0755); break;\n		case 3: r = rename(ca, b.utf8_str()); break;\n		case 4: r = chdir(ca); break;\n		case 5: { struct stat st; r = stat(ca, &st); break; }\n		case 6: { int fd = open(ca, O_RDONLY); if (fd >= 0) { close(fd); return ::String(); } r = -1; break; }\n		case 7: { int fd = open(ca, O_WRONLY); if (fd >= 0) { close(fd); return ::String(); } r = -1; break; }\n	}\n#endif\n	if (r == 0) return ::String();\n	return ::String(strerror(errno));\n}\n// On Windows, read the process environment block used by libuv and chdir, including drive entries\n// such as "=C:". The C library copy used by hxcpp getenv can be stale. Elsewhere they are the same.\nstatic ::String hxc_env_get(::String name) {\n#ifdef _WIN32\n\tconst wchar_t *wn = name.wchar_str();\n\tDWORD n = GetEnvironmentVariableW(wn, NULL, 0);\n\tif (n == 0) return ::String();\n\twchar_t *buf = (wchar_t*)malloc(n * sizeof(wchar_t));\n\tDWORD m = GetEnvironmentVariableW(wn, buf, n);\n\t::String r = ::String::create(buf, (int)m);\n\tfree(buf);\n\treturn r;\n#else\n\tconst char *v = getenv(name.utf8_str());\n\treturn v ? ::String(v) : ::String();\n#endif\n}\n#ifndef _WIN32\nextern char **environ;\n#endif\nstatic Array< ::String> hxc_env_list() {\n\tArray< ::String> out = Array_obj< ::String>::__new(0, 0);\n#ifdef _WIN32\n\twchar_t *block = GetEnvironmentStringsW();\n\tif (!block) return out;\n\tfor (wchar_t *e = block; *e; e += wcslen(e) + 1) out->push(::String::create(e, (int)wcslen(e)));\n\tFreeEnvironmentStringsW(block);\n#else\n\tfor (char **e = environ; *e; e++) out->push(::String(*e));\n#endif\n\treturn out;\n}\n// The float to 64-bit integer conversion of arm64 saturates.\n#if defined(__aarch64__) || defined(_M_ARM64)\n#define HXC_FLOAT_TO_INT_SATURATES 1\n#else\n#define HXC_FLOAT_TO_INT_SATURATES 0\n#endif\n// A macro Date uses the C library Haxe is linked with. On Windows that is msvcrt.dll, and its mktime,\n// localtime and gmtime end sooner than those of the Universal C runtime this program is linked with\n// (the last second of the year 3000 in Pacific time, against 18 days later) and refuse a year 3002\n// that the other takes. The C runtime of this program answers when msvcrt.dll has no such function.\n#ifdef _WIN32\nstatic FARPROC hxc_msvcrt(const char *name) {\n\tstatic HMODULE lib = LoadLibraryExW(L"msvcrt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);\n\treturn lib ? GetProcAddress(lib, name) : NULL;\n}\nstatic __time64_t hxc_mktime(struct tm *t) {\n\tstatic __time64_t (__cdecl *f)(struct tm *) = (__time64_t (__cdecl *)(struct tm *))hxc_msvcrt("_mktime64");\n\treturn f ? f(t) : _mktime64(t);\n}\nstatic struct tm *hxc_localtime(const __time64_t *c) {\n\tstatic struct tm *(__cdecl *f)(const __time64_t *) = (struct tm *(__cdecl *)(const __time64_t *))hxc_msvcrt("_localtime64");\n\treturn f ? f(c) : _localtime64(c);\n}\nstatic struct tm *hxc_gmtime(const __time64_t *c) {\n\tstatic struct tm *(__cdecl *f)(const __time64_t *) = (struct tm *(__cdecl *)(const __time64_t *))hxc_msvcrt("_gmtime64");\n\treturn f ? f(c) : _gmtime64(c);\n}\n#else\n#define hxc_mktime mktime\n#define hxc_localtime localtime\n#define hxc_gmtime gmtime\n#endif')
+@:cppFileCode('#include <stdio.h>\n#include <string.h>\n#include <time.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n#ifdef _WIN32\n#include <direct.h>\n#include <io.h>\n#include <wchar.h>\n#include <windows.h>\n#else\n#include <unistd.h>\n#endif\n// Return null on success or strerror(errno) on failure. Operations: 0 unlink, 1 rmdir, 2 mkdir, 3\n// rename, 4 chdir, 5 stat, 6 open for reading, 7 open for writing. Windows rename uses MoveFileEx\n// and maps its error to errno.\nstatic ::String hxc_fs_call(int op, ::String a, ::String b) {\n	int r = 0;\n#ifdef _WIN32\n	const wchar_t *wa = a.wchar_str();\n	switch (op) {\n		case 0: r = _wunlink(wa); break;\n		case 1: r = _wrmdir(wa); break;\n		case 2: r = _wmkdir(wa); break;\n		case 3: {\n			if (MoveFileExW(wa, b.wchar_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH | MOVEFILE_COPY_ALLOWED)) return ::String();\n			switch (GetLastError()) {\n				case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: case ERROR_INVALID_DRIVE: case ERROR_BAD_NETPATH: case ERROR_BAD_NET_NAME: case ERROR_BAD_PATHNAME: case ERROR_FILENAME_EXCED_RANGE: errno = ENOENT; break;\n				case ERROR_FILE_EXISTS: case ERROR_ALREADY_EXISTS: errno = EEXIST; break;\n				case ERROR_NOT_SAME_DEVICE: errno = EXDEV; break;\n				case ERROR_DIR_NOT_EMPTY: errno = ENOTEMPTY; break;\n				case ERROR_NOT_ENOUGH_MEMORY: errno = ENOMEM; break;\n				case ERROR_INVALID_HANDLE: errno = EBADF; break;\n				default: errno = EACCES; break;\n			}\n			r = -1;\n			break;\n		}\n		case 4: r = _wchdir(wa); break;\n		case 5: { struct _stat64 st; r = _wstat64(wa, &st); break; }\n		case 6: { int fd = _wopen(wa, _O_RDONLY | _O_BINARY, 0); if (fd >= 0) { _close(fd); return ::String(); } r = -1; break; }\n		case 7: { int fd = _wopen(wa, _O_WRONLY | _O_BINARY, 0); if (fd >= 0) { _close(fd); return ::String(); } r = -1; break; }\n	}\n#else\n	const char *ca = a.utf8_str();\n	switch (op) {\n		case 0: r = unlink(ca); break;\n		case 1: r = rmdir(ca); break;\n		case 2: r = mkdir(ca, 0755); break;\n		case 3: r = rename(ca, b.utf8_str()); break;\n		case 4: r = chdir(ca); break;\n		case 5: { struct stat st; r = stat(ca, &st); break; }\n		case 6: { int fd = open(ca, O_RDONLY); if (fd >= 0) { close(fd); return ::String(); } r = -1; break; }\n		case 7: { int fd = open(ca, O_WRONLY); if (fd >= 0) { close(fd); return ::String(); } r = -1; break; }\n	}\n#endif\n	if (r == 0) return ::String();\n	return ::String(strerror(errno));\n}\n// On Windows, read the process environment block used by libuv and chdir, including drive entries\n// such as "=C:". The C library copy used by hxcpp getenv can be stale. Elsewhere they are the same.\nstatic ::String hxc_env_get(::String name) {\n#ifdef _WIN32\n\tconst wchar_t *wn = name.wchar_str();\n\tDWORD n = GetEnvironmentVariableW(wn, NULL, 0);\n\tif (n == 0) return ::String();\n\tfor (;;) {\n\t\twchar_t *buf = (wchar_t*)malloc(n * sizeof(wchar_t));\n\t\tif (!buf) return ::String();\n\t\tDWORD m = GetEnvironmentVariableW(wn, buf, n);\n\t\tif (m == 0) { free(buf); return ::String(); }\n\t\tif (m < n) {\n\t\t\t::String r = ::String::create(buf, (int)m);\n\t\t\tfree(buf);\n\t\t\treturn r;\n\t\t}\n\t\tfree(buf);\n\t\tn = m;\n\t}\n#else\n\tconst char *v = getenv(name.utf8_str());\n\treturn v ? ::String(v) : ::String();\n#endif\n}\n#ifndef _WIN32\nextern char **environ;\n#endif\nstatic Array< ::String> hxc_env_list() {\n\tArray< ::String> out = Array_obj< ::String>::__new(0, 0);\n#ifdef _WIN32\n\twchar_t *block = GetEnvironmentStringsW();\n\tif (!block) return out;\n\tfor (wchar_t *e = block; *e; e += wcslen(e) + 1) out->push(::String::create(e, (int)wcslen(e)));\n\tFreeEnvironmentStringsW(block);\n#else\n\tfor (char **e = environ; *e; e++) out->push(::String(*e));\n#endif\n\treturn out;\n}\n// The float to 64-bit integer conversion of arm64 saturates.\n#if defined(__aarch64__) || defined(_M_ARM64)\n#define HXC_FLOAT_TO_INT_SATURATES 1\n#else\n#define HXC_FLOAT_TO_INT_SATURATES 0\n#endif\n// A macro Date uses the C library Haxe is linked with. On Windows that is msvcrt.dll, and its mktime,\n// localtime and gmtime end sooner than those of the Universal C runtime this program is linked with\n// (the last second of the year 3000 in Pacific time, against 18 days later) and refuse a year 3002\n// that the other takes. The C runtime of this program answers when msvcrt.dll has no such function.\n#ifdef _WIN32\nstatic FARPROC hxc_msvcrt(const char *name) {\n\tstatic HMODULE lib = LoadLibraryExW(L"msvcrt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);\n\treturn lib ? GetProcAddress(lib, name) : NULL;\n}\nstatic __time64_t hxc_mktime(struct tm *t) {\n\tstatic __time64_t (__cdecl *f)(struct tm *) = (__time64_t (__cdecl *)(struct tm *))hxc_msvcrt("_mktime64");\n\treturn f ? f(t) : _mktime64(t);\n}\nstatic struct tm *hxc_localtime(const __time64_t *c) {\n\tstatic struct tm *(__cdecl *f)(const __time64_t *) = (struct tm *(__cdecl *)(const __time64_t *))hxc_msvcrt("_localtime64");\n\treturn f ? f(c) : _localtime64(c);\n}\nstatic struct tm *hxc_gmtime(const __time64_t *c) {\n\tstatic struct tm *(__cdecl *f)(const __time64_t *) = (struct tm *(__cdecl *)(const __time64_t *))hxc_msvcrt("_gmtime64");\n\treturn f ? f(c) : _gmtime64(c);\n}\n#else\n#define hxc_mktime mktime\n#define hxc_localtime localtime\n#define hxc_gmtime gmtime\n#endif')
 #end
 class EvalStdLib {
 	static function reg(map:Map<Int, Array<BuiltinField>>, typeName:String, fieldName:String, v:EvalValue):Void {
@@ -3322,7 +3322,10 @@ class EvalStdLib {
 			var v = processGetEnv(decodeText(ctx, arg(a, 0)));
 			v == null ? VNull : mkStr(v);
 		}));
-		reg(s, "Sys", "getChar", vfn(a -> hxc.eval.EvalValue.EvalValueTools.vint(Sys.getChar(decodeBool(ctx, arg(a, 0))))));
+		reg(s, "Sys", "getChar", vfn(a -> {
+			var echo = decodeBool(ctx, arg(a, 0));
+			hxc.eval.EvalValue.EvalValueTools.vint(released(() -> Sys.getChar(echo)));
+		}));
 		reg(s, "Sys", "programPath", vfn(a -> sysProgramPath(ctx)));
 		// A null value unsets the variable.
 		reg(s, "Sys", "putEnv", vfn(a -> {
@@ -4798,6 +4801,7 @@ class EvalStdLib {
 					throw new hxc.eval.EvalExceptions.HostException('Sys_error("Bad file descriptor")');
 				return VNull;
 			}
+			if (ch.file == null) throw new hxc.eval.EvalExceptions.HostException('Sys_error("Illegal seek")');
 			ch.file.seek(pos, fileSeekMode(arg(a, 2)));
 			ch.base = ch.file.tell();
 			ch.maxPos = ch.base;
@@ -4806,6 +4810,7 @@ class EvalStdLib {
 		}));
 		reg(inst, "sys.io.FileInput", "tell", vmethod(a -> {
 			var ch = thisFileInput(a);
+			if (!ch.closed && ch.file == null) throw new hxc.eval.EvalExceptions.HostException('Sys_error("Illegal seek")');
 			hxc.eval.EvalValue.EvalValueTools.vint(ch.closed ? ch.closedOffset : ch.file.tell());
 		}));
 		// readByte: a failed byte read, a closed channel's included, is Eof.
@@ -4864,11 +4869,13 @@ class EvalStdLib {
 		}));
 		reg(inst, "sys.io.FileOutput", "seek", vmethod(a -> {
 			var out = openFileOutput(a);
+			if (out.file == null) throw new hxc.eval.EvalExceptions.HostException('Sys_error("Illegal seek")');
 			out.file.seek(toInt(arg(a, 1)), fileSeekMode(arg(a, 2)));
 			VNull;
 		}));
 		reg(inst, "sys.io.FileOutput", "tell", vmethod(a -> {
 			var out = thisFileOutput(a);
+			if (!out.closed && out.file == null) throw new hxc.eval.EvalExceptions.HostException('Sys_error("Illegal seek")');
 			hxc.eval.EvalValue.EvalValueTools.vint(out.closed ? out.closedPos + 65536 : out.file.tell());
 		}));
 		reg(inst, "sys.io.FileOutput", "writeByte", vmethod(a -> { openFileOutput(a).output.writeByte(toInt(arg(a, 1))); VNull; }));
@@ -4876,26 +4883,63 @@ class EvalStdLib {
 			decodeBytes(arg(a, 1)), toInt(arg(a, 2)), toInt(arg(a, 3))))));
 		reg(inst, "sys.io._Process.NativeProcess", "close", vmethod(a -> {
 			var vi = thisInstance(a, "NativeProcess");
-			nativeProcesses.get(vi).close();
-			nativeProcesses.remove(vi);
+			var proc = nativeProcesses.get(vi);
+			if (proc != null) {
+				proc.close();
+				nativeProcesses.remove(vi);
+			}
 			VNull;
 		}));
-		reg(inst, "sys.io._Process.NativeProcess", "exitCode", vmethod(a -> hxc.eval.EvalValue.EvalValueTools.vint(thisProcess(a).exitCode())));
-		reg(inst, "sys.io._Process.NativeProcess", "getPid", vmethod(a -> hxc.eval.EvalValue.EvalValueTools.vint(thisProcess(a).getPid())));
-		reg(inst, "sys.io._Process.NativeProcess", "kill", vmethod(a -> { thisProcess(a).kill(); VNull; }));
+		reg(inst, "sys.io._Process.NativeProcess", "exitCode", vmethod(a -> {
+			var proc = thisProcess(a);
+			if (proc == null) EvalExceptions.excString(ctx, "Process closed");
+			hxc.eval.EvalValue.EvalValueTools.vint(released(() -> proc.exitCode()));
+		}));
+		reg(inst, "sys.io._Process.NativeProcess", "getPid", vmethod(a -> {
+			var proc = thisProcess(a);
+			if (proc == null) EvalExceptions.excString(ctx, "Process closed");
+			hxc.eval.EvalValue.EvalValueTools.vint(proc.getPid());
+		}));
+		reg(inst, "sys.io._Process.NativeProcess", "kill", vmethod(a -> {
+			var proc = thisProcess(a);
+			if (proc == null) EvalExceptions.excString(ctx, "Process closed");
+			proc.kill();
+			VNull;
+		}));
 		reg(inst, "sys.io._Process.NativeProcess", "readStderr", vmethod(a -> {
-			try hxc.eval.EvalValue.EvalValueTools.vint(thisProcess(a).stderr.readBytes(decodeBytes(arg(a, 1)), toInt(arg(a, 2)), toInt(arg(a, 3)))) catch (_:Dynamic) {
+			var proc = thisProcess(a);
+			if (proc == null) EvalExceptions.excString(ctx, "Process closed");
+			var b = decodeBytes(arg(a, 1));
+			var pos = toInt(arg(a, 2));
+			var len = toInt(arg(a, 3));
+			try hxc.eval.EvalValue.EvalValueTools.vint(released(() -> proc.stderr.readBytes(b, pos, len))) catch (_:Dynamic) {
 				EvalExceptions.excString(ctx, "Could not read stderr");
 			}
 		}));
 		reg(inst, "sys.io._Process.NativeProcess", "readStdout", vmethod(a -> {
-			try hxc.eval.EvalValue.EvalValueTools.vint(thisProcess(a).stdout.readBytes(decodeBytes(arg(a, 1)), toInt(arg(a, 2)), toInt(arg(a, 3)))) catch (_:Dynamic) {
+			var proc = thisProcess(a);
+			if (proc == null) EvalExceptions.excString(ctx, "Process closed");
+			var b = decodeBytes(arg(a, 1));
+			var pos = toInt(arg(a, 2));
+			var len = toInt(arg(a, 3));
+			try hxc.eval.EvalValue.EvalValueTools.vint(released(() -> proc.stdout.readBytes(b, pos, len))) catch (_:Dynamic) {
 				EvalExceptions.excString(ctx, "Could not read stdout");
 			}
 		}));
-		reg(inst, "sys.io._Process.NativeProcess", "closeStdin", vmethod(a -> { thisProcess(a).stdin.close(); VNull; }));
-		reg(inst, "sys.io._Process.NativeProcess", "writeStdin", vmethod(a -> hxc.eval.EvalValue.EvalValueTools.vint(thisProcess(a).stdin.writeBytes(
-			decodeBytes(arg(a, 1)), toInt(arg(a, 2)), toInt(arg(a, 3))))));
+		reg(inst, "sys.io._Process.NativeProcess", "closeStdin", vmethod(a -> {
+			var proc = thisProcess(a);
+			if (proc == null) EvalExceptions.excString(ctx, "Process closed");
+			proc.stdin.close();
+			VNull;
+		}));
+		reg(inst, "sys.io._Process.NativeProcess", "writeStdin", vmethod(a -> {
+			var proc = thisProcess(a);
+			if (proc == null) EvalExceptions.excString(ctx, "Process closed");
+			var b = decodeBytes(arg(a, 1));
+			var pos = toInt(arg(a, 2));
+			var len = toInt(arg(a, 3));
+			hxc.eval.EvalValue.EvalValueTools.vint(released(() -> proc.stdin.writeBytes(b, pos, len)));
+		}));
 		reg(inst, "sys.io._Process.Stdin", "close", vmethod(a -> {
 			var proc = EvalField.field(ctx, arg(a, 0), EvalNames.hProc());
 			thisProcess([proc]).stdin.close();
@@ -5412,28 +5456,44 @@ class EvalStdLib {
 			return VInstance(vi);
 		});
 		ctors.set(EvalNames.hEvalVmNativeSocket(), function(a) return mkNativeSocket(ctx, new sys.net.Socket()));
-		reg(inst, "haxe.zip.Compress", "execute", vmethod(a -> zipResult(zipCompress.get(thisInstance(a, "Compress")).execute(
-			decodeBytes(arg(a, 1)), toInt(arg(a, 2)), decodeBytes(arg(a, 3)), toInt(arg(a, 4))))));
+		reg(inst, "haxe.zip.Compress", "execute", vmethod(a -> {
+			var c = zipCompress.get(thisInstance(a, "Compress"));
+			if (c == null) EvalExceptions.excString(ctx, "Compress stream closed");
+			zipResult(c.execute(decodeBytes(arg(a, 1)), toInt(arg(a, 2)), decodeBytes(arg(a, 3)), toInt(arg(a, 4))));
+		}));
 		reg(inst, "haxe.zip.Compress", "setFlushMode", vmethod(a -> {
-			zipCompress.get(thisInstance(a, "Compress")).setFlushMode(flushMode(arg(a, 1)));
+			var c = zipCompress.get(thisInstance(a, "Compress"));
+			if (c == null) EvalExceptions.excString(ctx, "Compress stream closed");
+			c.setFlushMode(flushMode(arg(a, 1)));
 			VNull;
 		}));
 		reg(inst, "haxe.zip.Compress", "close", vmethod(a -> {
 			var vi = thisInstance(a, "Compress");
-			zipCompress.get(vi).close();
-			zipCompress.remove(vi);
+			var c = zipCompress.get(vi);
+			if (c != null) {
+				c.close();
+				zipCompress.remove(vi);
+			}
 			VNull;
 		}));
-		reg(inst, "haxe.zip.Uncompress", "execute", vmethod(a -> zipResult(zipUncompress.get(thisInstance(a, "Uncompress")).execute(
-			decodeBytes(arg(a, 1)), toInt(arg(a, 2)), decodeBytes(arg(a, 3)), toInt(arg(a, 4))))));
+		reg(inst, "haxe.zip.Uncompress", "execute", vmethod(a -> {
+			var u = zipUncompress.get(thisInstance(a, "Uncompress"));
+			if (u == null) EvalExceptions.excString(ctx, "Uncompress stream closed");
+			zipResult(u.execute(decodeBytes(arg(a, 1)), toInt(arg(a, 2)), decodeBytes(arg(a, 3)), toInt(arg(a, 4))));
+		}));
 		reg(inst, "haxe.zip.Uncompress", "setFlushMode", vmethod(a -> {
-			zipUncompress.get(thisInstance(a, "Uncompress")).setFlushMode(flushMode(arg(a, 1)));
+			var u = zipUncompress.get(thisInstance(a, "Uncompress"));
+			if (u == null) EvalExceptions.excString(ctx, "Uncompress stream closed");
+			u.setFlushMode(flushMode(arg(a, 1)));
 			VNull;
 		}));
 		reg(inst, "haxe.zip.Uncompress", "close", vmethod(a -> {
 			var vi = thisInstance(a, "Uncompress");
-			zipUncompress.get(vi).close();
-			zipUncompress.remove(vi);
+			var u = zipUncompress.get(vi);
+			if (u != null) {
+				u.close();
+				zipUncompress.remove(vi);
+			}
 			VNull;
 		}));
 		reg(s, "eval.vm.NativeSocket", "select", vfn(a -> {
@@ -5450,7 +5510,7 @@ class EvalStdLib {
 			var read = list(arg(a, 0));
 			var write = list(arg(a, 1));
 			var others = list(arg(a, 2));
-			var timeout = arg(a, 3) == VNull ? 0.0 : toFloat(arg(a, 3));
+			var timeout:Null<Float> = arg(a, 3) == VNull ? null : toFloat(arg(a, 3));
 			var rs = [for (v in read) socketValue(v)];
 			var ws = [for (v in write) socketValue(v)];
 			var os = [for (v in others) socketValue(v)];
@@ -5488,8 +5548,11 @@ class EvalStdLib {
 		}));
 		reg(inst, "eval.vm.NativeSocket", "close", vmethod(a -> {
 			var vi = thisInstance(a, "NativeSocket");
-			nativeSockets.get(vi).close();
-			nativeSockets.remove(vi);
+			var sock = nativeSockets.get(vi);
+			if (sock != null) {
+				sock.close();
+				nativeSockets.remove(vi);
+			}
 			VNull;
 		}));
 		reg(inst, "eval.vm.NativeSocket", "connect", vmethod(a -> {

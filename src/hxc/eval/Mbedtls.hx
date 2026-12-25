@@ -105,8 +105,11 @@ class Mbedtls {
 	public static function ctrDrbgInit():MbedtlsObject
 		return new MbedtlsObject(untyped __cpp__("hxc_mbedtls_ctr_drbg_init()"));
 
-	public static function ctrDrbgRandom(p:MbedtlsObject, output:haxe.io.Bytes, outputLen:Int):Int
+	public static function ctrDrbgRandom(p:MbedtlsObject, output:haxe.io.Bytes, outputLen:Int):Int {
+		if (outputLen < 0 || outputLen > output.length)
+			throw new hxc.eval.EvalExceptions.HostException('Invalid_argument("Mbedtls.ctrDrbgRandom: out of bounds")');
 		return untyped __cpp__("hxc_mbedtls_ctr_drbg_random({0}, (unsigned char*){1}->b->GetBase(), {2})", p.ptr, output, outputLen);
+	}
 
 	public static function ctrDrbgSeed(ctx:MbedtlsObject, entropy:MbedtlsObject):Int
 		return untyped __cpp__("hxc_mbedtls_ctr_drbg_seed({0}, {1})", ctx.ptr, entropy.ptr);
@@ -143,14 +146,17 @@ class Mbedtls {
 		return r;
 	}
 
-	// Stubs :503/:552: the buffer from pos, unchecked.
 	public static function sslRead(ssl:MbedtlsObject, buf:haxe.io.Bytes, pos:Int, len:Int):Int {
+		if (pos < 0 || len < 0 || pos > buf.length - len)
+			throw new hxc.eval.EvalExceptions.HostException('Invalid_argument("Mbedtls.sslRead: out of bounds")');
 		var r:Int = untyped __cpp__("hxc_mbedtls_ssl_read({0}, (unsigned char*){1}->b->GetBase() + {2}, {3})", ssl.ptr, buf, pos, len);
 		rethrowBio(ssl);
 		return r;
 	}
 
 	public static function sslWrite(ssl:MbedtlsObject, buf:haxe.io.Bytes, pos:Int, len:Int):Int {
+		if (pos < 0 || len < 0 || pos > buf.length - len)
+			throw new hxc.eval.EvalExceptions.HostException('Invalid_argument("Mbedtls.sslWrite: out of bounds")');
 		var r:Int = untyped __cpp__("hxc_mbedtls_ssl_write({0}, (const unsigned char*){1}->b->GetBase() + {2}, {3})", ssl.ptr, buf, pos, len);
 		rethrowBio(ssl);
 		return r;

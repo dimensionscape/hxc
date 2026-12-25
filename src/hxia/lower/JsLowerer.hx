@@ -104,7 +104,7 @@ class JsLowerer {
 		// SC: script classes (constructor functions), SS: script statics (functions),
 		// SV: script static vars. The runtime helpers mirror the interpreter's construct/callMember/
 		// getStatic: prefer the script world, fall back to the host seam.
-		buf.add("var SC = {}, SS = {}, SV = {};\n");
+		buf.add("var SC = Object.create(null), SS = Object.create(null), SV = Object.create(null);\n");
 		buf.add("function $new(t, args){ var c = SC[t]; if (c) { var o = new c(); if (o.__ctor) o.__ctor.apply(o, args); return o; } return $host.construct(t, args); }\n");
 		// A store the cppia inlines from Bytes.set is `<recv>.b[i] = v`; mask to 0..255 when the
 		// receiver is a byte buffer, as the interpreter does at its ARRAYI store.
@@ -297,7 +297,8 @@ class JsLowerer {
 			names: [],
 			mappings: mappings.toString()
 		});
-		var stem = files.length > 0 ? files[0].split("/").pop().split("\\").pop() : "module.hx";
+		var rawStem = files.length > 0 ? files[0].split("/").pop().split("\\").pop() : "module.hx";
+		var stem = ~/[^A-Za-z0-9._-]/g.replace(rawStem, "_");
 		return "\n//# sourceURL=hxia." + stem + ".js"
 			+ "\n//# sourceMappingURL=data:application/json;charset=utf-8;base64,"
 			+ haxe.crypto.Base64.encode(haxe.io.Bytes.ofString(json)) + "\n";
@@ -551,7 +552,12 @@ class JsLowerer {
 		buf.mark(n.file, n.line);
 		switch (n.op) {
 			case "i": buf.add(Std.string(n.ints[0]));
-			case "f": buf.add(strings[n.ints[0]]);
+			case "f":
+				var rawF = strings[n.ints[0]];
+				var fv = Std.parseFloat(rawF);
+				if (Math.isNaN(fv)) buf.add("NaN");
+				else if (!Math.isFinite(fv)) buf.add(fv < 0 ? "-Infinity" : "Infinity");
+				else buf.add(Std.string(fv));
 			case "s": buf.add(jsStr(strings[n.ints[0]]));
 			case "true": buf.add("true");
 			case "false": buf.add("false");

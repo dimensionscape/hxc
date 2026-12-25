@@ -129,6 +129,9 @@ class Host {
 	public static function build():HostBuilder
 		return new HostBuilder();
 
+	public var stdEnabled(get, never):Bool;
+	inline function get_stdEnabled():Bool return std;
+
 	public function isExposed(typeName:String):Bool {
 		if (exposed.exists(typeName))
 			return true;
@@ -137,6 +140,9 @@ class Host {
 				return true;
 		return false;
 	}
+
+	public function exposedClass(typeName:String):Null<Class<Dynamic>>
+		return exposed.get(typeName);
 
 	public function isTrusted(sha256:String):Bool
 		return pins.indexOf(sha256.toLowerCase()) >= 0;
@@ -147,12 +153,42 @@ class Host {
 	}
 
 	// A registry carrying exactly this host's surface: the neutral std when exposeStd was
-	// asked for, plus every exposed class as a constructible, statically-callable type. One
-	// registry per module keeps module namespaces from sharing mutable binding state.
+	// asked for, plus capability-scoped bindings and every exposed class. One registry per
+	// module keeps module namespaces from sharing mutable binding state.
 	public function makeRegistry():HostRegistry {
 		var reg = new HostRegistry();
 		if (std)
 			NeutralStd.install(reg, function(line) emit(Info, line, {file: "", line: 0}));
+		// Capability-gated system bindings: only installed when explicitly granted, with scope checks.
+		var envPrefixes:Array<String> = [];
+		var allowSysInfo = false;
+		for (g in grants) switch (g) {
+			case Env(prefix): envPrefixes.push(prefix);
+			case SysInfo: allowSysInfo = true;
+			case _:
+		}
+		#if sys
+		if (allowSysInfo)
+			reg.bindStatic("Sys", "systemName", function(_) return Sys.systemName());
+		#end
+		if (envPrefixes.length > 0) {
+			#if sys
+			var isWin = Sys.systemName() == "Windows";
+			reg.bindStatic("Sys", "getEnv", function(a) {
+				var key:String = a[0];
+				if (key == null) return null;
+				var cmpKey = isWin ? key.toLowerCase() : key;
+				var ok = false;
+				for (p in envPrefixes) {
+					var cmpP = isWin ? p.toLowerCase() : p;
+					if (cmpP == "" || StringTools.startsWith(cmpKey, cmpP)) { ok = true; break; }
+				}
+				if (!ok)
+					throw new hxia.interp.InterpError("hxia: Sys.getEnv('" + key + "') denied by Env scope");
+				return Sys.getEnv(key);
+			});
+			#end
+		}
 		for (name in exposed.keys()) {
 			var cls = exposed.get(name);
 			reg.markNeutralStatic(name, cls);
@@ -161,19 +197,39 @@ class Host {
 		return reg;
 	}
 
-	// The reflective-access policy the Mediator enforces. Without exposeStd the surface is
-	// closed: only exposed classes and whatever the registry was told about. The unnamed
-	// value shapes are always allowed - an anonymous object, a closure or null is not a host
-	// class, so there is no authority for a capability policy to gate there.
+	static function isSafeStdInstanceType(typeName:String):Bool {
+		return switch (typeName) {
+			case "String" | "Array" | "Date" | "EReg" | "Xml" | "StringBuf" | "List"
+				| "haxe.ds.StringMap" | "haxe.ds.IntMap" | "haxe.ds.ObjectMap"
+				| "haxe.ds.WeakMap" | "haxe.ds.EnumValueMap" | "haxe.ds.List"
+				| "haxe.io.Bytes" | "haxe.io.BytesInput" | "haxe.io.BytesOutput" | "haxe.io.BytesBuffer"
+				| "haxe.Exception" | "haxe.ValueException" | "haxe.Template"
+				| "hxia.interp.NeutralBytes" | "hxia.interp.NeutralStringBuf" | "hxia.interp.NeutralList"
+				| "hxia.interp.NeutralSerializer" | "hxia.interp.NeutralUnserializer": true;
+			case _: StringTools.startsWith(typeName, "haxe.iterators.");
+		};
+	}
+
+	// The reflective-access policy the Mediator enforces. Even with exposeStd(), unexposed
+	// host classes and Class<T>/Enum<T> tokens remain denied unless explicitly exposed or
+	// registered in the HostRegistry.
 	public function makePolicy(reg:HostRegistry):(String, String) -> Bool {
-		if (std)
-			return function(_, _) return true;
 		return function(typeName:String, member:String) {
+			if (StringTools.startsWith(typeName, "Class:")) {
+				var clsName = typeName.substr(6);
+				return isExposed(clsName) || reg.neutralStaticClass(clsName) != null;
+			}
+			if (StringTools.startsWith(typeName, "Enum:")) {
+				var enumName = typeName.substr(5);
+				return isExposed(enumName) || reg.knowsType(enumName);
+			}
 			return switch (typeName) {
-				case "Anon" | "Function" | "Null" | "?": true;
+				case "Anon" | "Null": true;
+				case "Function" | "?": false;
 				case _: isExposed(typeName)
 					|| reg.neutralStaticClass(typeName) != null
-					|| reg.memberBinding(typeName, member) != null;
+					|| reg.memberBinding(typeName, member) != null
+					|| (std && isSafeStdInstanceType(typeName));
 			};
 		};
 	}

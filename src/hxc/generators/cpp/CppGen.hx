@@ -413,6 +413,14 @@ class CppGen {
 		writeFile(filename, b.toString());
 	}
 
+	static function xmlAttrEscape(s:String):String {
+		var out = StringTools.replace(s, "&", "&amp;");
+		out = StringTools.replace(out, "\"", "&quot;");
+		out = StringTools.replace(out, "<", "&lt;");
+		out = StringTools.replace(out, ">", "&gt;");
+		return out;
+	}
+
 	static function genBuildXml(com:Context, base:String, exeClasses:Array<{path:Path, deps:Array<Path>, mt:ModuleType}>, sourceExtension:String, externSrc:Array<String>):Void {
 		var api = com.defines.rawDefinedValueSafe("hxcpp_api_level", "430");
 		var exe = com.main != null ? mainClassName(com) : "output";
@@ -420,16 +428,16 @@ class CppGen {
 		var b = new StringBuf();
 		// One <file> per class, with a <depend> per non-internal dep
 		function fileEntry(name:String, deps:Array<Path>, fileXml:String):Void {
-			b.add("  <file name=\"src/" + name + sourceExtension + "\" ");
+			b.add("  <file name=\"src/" + xmlAttrEscape(name + sourceExtension) + "\" ");
 			if (fileXml != "") b.add(fileXml);
 			b.add(">\n");
 			for (p in deps)
 				if (!CppTypeOf.isInternalClass(p))
-					b.add("   <depend name=\"" + (p.pack.length == 1 && p.pack[0] == "@verbatim" ? p.name
+					b.add("   <depend name=\"" + xmlAttrEscape(p.pack.length == 1 && p.pack[0] == "@verbatim" ? p.name
 						: "include/" + CppGenClass.includePrefix + CppGenClass.joinPath(p, "/") + ".h") + "\"/>\n");
 			b.add("  </file>\n");
 		}
-		b.add("<xml>\n<set name=\"HXCPP_API_LEVEL\" value=\"" + api + "\" />\n");
+		b.add("<xml>\n<set name=\"HXCPP_API_LEVEL\" value=\"" + xmlAttrEscape(api) + "\" />\n");
 		b.add("<files id=\"haxe\">\n<compilerflag value=\"-Iinclude\"/>\n");
 		// A class or enum's @:fileXml attributes.
 		function fileXml(mt:ModuleType):String {
@@ -515,44 +523,67 @@ class CppGen {
 	}
 
 	static function writeFile(path:String, content:String):Void {
-		// Generated sources use the platform's text line ending: on Windows every "\n" the writer emits
-		// becomes "\r\n". The emitter only ever writes "\n". The text is compared with the file on disk as
-		// bytes, a "\n" matching "\r\n", and written in text mode, where the C runtime adds the "\r" as
-		// Haxe's own output does: a split/join of every file built a string per line, a million for
-		// Simplified's NME build.
+		// Generated sources use the platform's text line ending: on Windows every "\n" (not already
+		// preceded by "\r") becomes "\r\n". Encode explicitly into a byte buffer and write in binary
+		// mode so both native (hxcpp) and .NET-hosted compilers emit identical CRLF bytes and unchanged-
+		// file skipping works identically on every host.
 		var crlf = Sys.systemName() == "Windows";
 		var data = haxe.io.Bytes.ofString(content);
-		// As Haxe's generator does: a file whose text is unchanged is not written again. Rewriting all of
-		// a large project's sources (2,600 files, 43 MB for Simplified's NME build) cost 5-14 s a build on
-		// Windows, and kept every file's timestamp new for hxcpp.
 		if (sys.FileSystem.exists(path) && sameText(sys.io.File.getBytes(path), data, crlf)) return;
-		var out = sys.io.File.write(path, !crlf);
-		out.writeFullBytes(data, 0, data.length);
+		var toWrite = crlf ? encodeCrlf(data) : data;
+		var out = sys.io.File.write(path, true);
+		try {
+			out.writeFullBytes(toWrite, 0, toWrite.length);
+		} catch (e:Dynamic) {
+			out.close();
+			throw e;
+		}
 		out.close();
 	}
 
-	// Whether `disk` holds `text`, each "\n" of which is "\r\n" on disk when `crlf`.
+	static function encodeCrlf(text:haxe.io.Bytes):haxe.io.Bytes {
+		var n = text.length;
+		var extra = 0;
+		for (i in 0...n)
+			if (text.get(i) == "\n".code && (i == 0 || text.get(i - 1) != "\r".code)) extra++;
+		if (extra == 0) return text;
+		var out = haxe.io.Bytes.alloc(n + extra);
+		var j = 0;
+		for (i in 0...n) {
+			var c = text.get(i);
+			if (c == "\n".code && (i == 0 || text.get(i - 1) != "\r".code)) out.set(j++, "\r".code);
+			out.set(j++, c);
+		}
+		return out;
+	}
+
+	// Whether `disk` holds `text`, each bare "\n" of which is "\r\n" on disk when `crlf`.
 	static function sameText(disk:haxe.io.Bytes, text:haxe.io.Bytes, crlf:Bool):Bool {
 		var n = text.length, d = disk.length;
 		if (!crlf) return n == d && disk.compare(text) == 0;
 		if (d < n) return false;
 		var i = 0, j = 0;
+		var prev = -1;
 		while (i < n) {
 			var c = text.get(i++);
-			if (c == "\n".code) {
+			if (c == "\n".code && prev != "\r".code) {
 				if (j + 1 >= d || disk.get(j) != "\r".code || disk.get(j + 1) != "\n".code) return false;
 				j += 2;
 			} else {
 				if (j >= d || disk.get(j) != c) return false;
 				j++;
 			}
+			prev = c;
 		}
 		return j == d;
 	}
 
 	static function writeSourceFile(com:Context, path:String, content:String):Void {
 		var sourceHeader = com.defines.rawDefinedValueSafe("source_header", "");
-		if (sourceHeader != "") content = "// " + sourceHeader + "\n" + content;
+		if (sourceHeader != "") {
+			var safe = StringTools.replace(StringTools.replace(sourceHeader, "\r\n", "\n"), "\r", "\n");
+			content = "// " + StringTools.replace(safe, "\n", "\n// ") + "\n" + content;
+		}
 		writeFile(path, content);
 	}
 }

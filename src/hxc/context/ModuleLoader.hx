@@ -14,14 +14,15 @@ import sys.FileSystem;
 class ModuleLoader {
 	public static function attach(ctx:Context):Void {
 		// Resolve a @:multiType abstract's concrete specialization through the typer first.
-		hxc.core.TypeFunctions.multiTypeResolver = function(a, pl)
-			return try hxc.typing.Typer.resolveMultiTypeConcrete(a, pl, Position.nullPos) catch (_:Dynamic) null;
+		hxc.core.TypeFunctions.multiTypeResolver = function(a,
+				pl) return try hxc.typing.Typer.resolveMultiTypeConcrete(a, pl, Position.nullPos) catch (_:Dynamic) null;
 		ctx.getType = function(path:Path, p:Position, ?sub:String):ModuleType {
 			// An empty package and type name marks cursor type completion; answer before rejecting empty
 			// module names.
 			if (path.pack.length == 0 && path.name == "" && sub == null && hxc.parser.Parser.displayFile != null)
 				hxc.typing.TypeResolve.answerTypeHintCompletion(ctx, p);
-			if (path.name == "") throw new ContextError("Empty module name is not allowed", p);
+			if (path.name == "")
+				throw new ContextError("Empty module name is not allowed", p);
 			return loadTypeDef(ctx, path, p, sub);
 		};
 		ctx.defineType = function(mt:ModuleType):Void {
@@ -31,12 +32,15 @@ class ModuleLoader {
 	}
 
 	public static function isAbsolutePath(f:String):Bool {
-		if (f.length == 0) return false;
+		if (f.length == 0)
+			return false;
 		var c = f.charCodeAt(0);
-		if (c == "/".code) return true;
+		if (c == "/".code)
+			return true;
 		if ((c >= "A".code && c <= "Z".code) || (c >= "a".code && c <= "z".code))
 			return hxc.core.Globals.isWindows && f.length > 1 && f.charCodeAt(1) == ":".code;
-		if (c == 92) return hxc.core.Globals.isWindows;               
+		if (c == 92)
+			return hxc.core.Globals.isWindows;
 		return false;
 	}
 
@@ -44,12 +48,14 @@ class ModuleLoader {
 	// Return absolute names unchecked so opening them reports failures.
 	public static function findFile(ctx:Context, relPath:String, m:Path, p:Position):String {
 		var file = findFileOpt(ctx, relPath);
-		if (file == null) throw new ContextError("Type not found : " + Context.sTypePath(m), p, ModuleNotFound(m));
+		if (file == null)
+			throw new ContextError("Type not found : " + Context.sTypePath(m), p, ModuleNotFound(m));
 		return file;
 	}
 
 	public static function findFileOpt(ctx:Context, f:String):Null<String> {
-		if (ctx.fileLookupCache.exists(f)) return ctx.fileLookupCache.get(f);
+		if (ctx.fileLookupCache.exists(f))
+			return ctx.fileLookupCache.get(f);
 		if (isAbsolutePath(f)) {
 			ctx.fileLookupCache.set(f, f);
 			return f;
@@ -61,7 +67,8 @@ class ModuleLoader {
 		var hadEmpty = false;
 		while (true) {
 			if (i >= paths.length) {
-				if (hadEmpty) break;
+				if (hadEmpty)
+					break;
 				paths = [""];
 				i = 0;
 				hadEmpty = true;
@@ -78,7 +85,8 @@ class ModuleLoader {
 					break;
 				}
 			}
-			if (cp == "") hadEmpty = true;
+			if (cp == "")
+				hadEmpty = true;
 		}
 		ctx.fileLookupCache.set(f, found);
 		return found;
@@ -90,13 +98,16 @@ class ModuleLoader {
 		var platformExt = "." + (ctx.defines.rawDefined("macro") ? "macro" : hxc.core.Globals.platformName(ctx.platform));
 		var isLoadingCoreApi = ctx.defines.rawDefined("core_api");
 		// The .NET runtime's root lists the files embedded in hxc instead of a directory.
-		var listing:Null<Array<String>> = if (hxc.codegen.dotnet.RuntimeSources.isVirtual(cp)) hxc.codegen.dotnet.RuntimeSources.readDirectory(dir)
-			else hxc.core.HostFile.readDirectoryOpt(dir);
+		var listing:Null<Array<String>> = if (hxc.codegen.dotnet.RuntimeSources.isVirtual(cp)) hxc.codegen.dotnet.RuntimeSources.readDirectory(dir) else
+			hxc.core.HostFile.readDirectoryOpt(dir);
 		ctx.readdirCache.set(cp + "\n" + dir, listing);
-		if (listing == null) return;
+		if (listing == null)
+			return;
+		var seenInDir = new haxe.ds.StringMap<Bool>();
 		for (fileOwnName in listing) {
 			var relativeToClasspath = fDir == "." ? fileOwnName : fDir + "/" + fileOwnName;
-			if (skipEvalOverlayFile(ctx, cp, relativeToClasspath)) continue;
+			if (skipEvalOverlayFile(ctx, cp, relativeToClasspath))
+				continue;
 			var isPlatformSpecific = false;
 			var representation = relativeToClasspath;
 			if (!isLoadingCoreApi) {
@@ -106,11 +117,14 @@ class ModuleLoader {
 					representation = removeExtension(removeExtension(relativeToClasspath)) + ext;
 				}
 			}
-			if (isLoadingCoreApi || isPlatformSpecific || !ctx.fileLookupCache.exists(representation)) {
+			var alreadyCached = ctx.fileLookupCache.exists(representation);
+			if (!alreadyCached || (isPlatformSpecific && seenInDir.exists(representation))) {
 				var path = dir == "." ? fileOwnName : dir + "/" + fileOwnName;
 				ctx.fileLookupCache.set(representation, path);
+				seenInDir.set(representation, true);
 				// a source file this directory answers for is likely to be read soon
-				if (StringTools.endsWith(fileOwnName, ".hx")) hxc.core.ReadAhead.offer(path);
+				if (StringTools.endsWith(fileOwnName, ".hx"))
+					hxc.core.ReadAhead.offer(path);
 			}
 		}
 	}
@@ -136,13 +150,19 @@ class ModuleLoader {
 				path = name.substr(2);
 			}
 		}
-		if (path == "") return drive + ".";
+		if (path == "")
+			return drive + ".";
 		var n = path.length - 1;
-		while (n >= 0 && isDirSep(path.charCodeAt(n))) n--;
-		if (n < 0) return drive + path.substr(0, 1);
-		while (n >= 0 && !isDirSep(path.charCodeAt(n))) n--;
-		if (n < 0) return drive + ".";
-		while (n >= 0 && isDirSep(path.charCodeAt(n))) n--;
+		while (n >= 0 && isDirSep(path.charCodeAt(n)))
+			n--;
+		if (n < 0)
+			return drive + path.substr(0, 1);
+		while (n >= 0 && !isDirSep(path.charCodeAt(n)))
+			n--;
+		if (n < 0)
+			return drive + ".";
+		while (n >= 0 && isDirSep(path.charCodeAt(n)))
+			n--;
 		return drive + (n < 0 ? path.substr(0, 1) : path.substr(0, n + 1));
 	}
 
@@ -156,13 +176,14 @@ class ModuleLoader {
 		#if !emscripten
 		return false;
 		#end
-		if (ctx.platform != Platform.Eval) return false;
+		if (ctx.platform != Platform.Eval)
+			return false;
 		var d = StringTools.replace(dir, "\\", "/");
-		if (!StringTools.endsWith(d, "/")) d += "/";
-		if (!StringTools.endsWith(d, "/eval/_std/")) return false;
-		return relPath == "sys/thread/EventLoop.hx"
-			|| relPath == "sys/thread/Condition.hx"
-			|| relPath == "sys/thread/Semaphore.hx";
+		if (!StringTools.endsWith(d, "/"))
+			d += "/";
+		if (!StringTools.endsWith(d, "/eval/_std/"))
+			return false;
+		return relPath == "sys/thread/EventLoop.hx" || relPath == "sys/thread/Condition.hx" || relPath == "sys/thread/Semaphore.hx";
 	}
 
 	// Read display-stdin once and register its contents for diagnostics as well as parsing.
@@ -186,7 +207,8 @@ class ModuleLoader {
 		if (hxc.parser.Parser.commentAnswered && hxc.parser.Parser.matchesDisplayFile(file))
 			throw new hxc.compiler.DisplayXml.DisplayRaised();
 		ctx.log("Parsed " + file);
-		if (runPdi) hxc.parser.Parser.runPendingPdi();
+		if (runPdi)
+			hxc.parser.Parser.runPendingPdi();
 		return pkg;
 	}
 
@@ -194,16 +216,19 @@ class ModuleLoader {
 		// A file of the .NET runtime embedded in hxc, registered so diagnostics can quote it.
 		if (hxc.codegen.dotnet.RuntimeSources.isVirtual(file)) {
 			var content = hxc.codegen.dotnet.RuntimeSources.content(file);
-			if (content == null) throw "no embedded file " + file;
+			if (content == null)
+				throw "no embedded file " + file;
 			return Position.registerFileContent(file, content);
 		}
 		if (ctx.fileContents.length > 0) {
 			for (fc in ctx.fileContents) {
-				if (fc.contents == null) continue;
+				if (fc.contents == null)
+					continue;
 				if (hxc.core.PathKey.same(fc.file, file)) {
 					// Resolve reported positions against the request's supplied contents and file name, rather
 					// than the disk copy.
-					if (fc.file != file) Position.registerFileContent(fc.file, fc.contents);
+					if (fc.file != file)
+						Position.registerFileContent(fc.file, fc.contents);
 					return Position.registerFileContent(file, fc.contents);
 				}
 			}
@@ -213,11 +238,10 @@ class ModuleLoader {
 			if (hxc.core.PathKey.same(file, df)) {
 				if (!stdinConsumed) {
 					stdinConsumed = true;
-					stdinContent = currentStdin != null
-						? currentStdin
-						: (try Sys.stdin().readAll().toString() catch (_:Dynamic) null);
+					stdinContent = currentStdin != null ? currentStdin : (try Sys.stdin().readAll().toString() catch (_:Dynamic) null);
 				}
-				if (stdinContent != null) return Position.registerFileContent(file, stdinContent);
+				if (stdinContent != null)
+					return Position.registerFileContent(file, stdinContent);
 			}
 		}
 		return Position.getFileContent(file);
@@ -230,7 +254,8 @@ class ModuleLoader {
 	public static function resolveModuleFile(ctx:Context, m:Path, p:Position):String {
 		var key = m.pack.length == 0 ? m.name : m.pack.join(".") + "." + m.name;
 		var cached = ctx.moduleToFile.get(key);
-		if (cached != null) return cached;
+		if (cached != null)
+			return cached;
 		var rm = ctx.remapPath(m);
 		var prefix = rm.pack.length == 0 ? rm.name : rm.pack.join("/") + "/" + rm.name;
 		var file = findFile(ctx, prefix + ".hx", m, p);
@@ -263,30 +288,38 @@ class ModuleLoader {
 
 	// Accumulate matching module policies in reverse registration order.
 	public static function getPolicy(ctx:Context, mpath:Path):Array<hxc.core.Type.ModuleCheckPolicy> {
-		if (ctx.moduleCheckPolicies.length == 0) return [];
+		if (ctx.moduleCheckPolicies.length == 0)
+			return [];
 		var sl1 = hxc.ast.Ast.fullDotPath2(mpath, mpath);
 		var acc:Array<hxc.core.Type.ModuleCheckPolicy> = [];
 		for (e in ctx.moduleCheckPolicies)
-			if (hxc.ast.Ast.matchPath(e.recursive, sl1, e.filter)) acc = e.policy.concat(acc);
+			if (hxc.ast.Ast.matchPath(e.recursive, sl1, e.filter))
+				acc = e.policy.concat(acc);
 		return acc;
 	}
 
 	static function applyTypePatches(ctx:Context, path:Path, meta:Metadata, ?fields:Array<ClassField>):{meta:Metadata, fields:Array<ClassField>} {
-		if (ctx.typePatches.length == 0) return {meta: meta, fields: fields};
-		function samePath(a:Path, b:Path):Bool return a.name == b.name && sameArray(a.pack, b.pack);
+		if (ctx.typePatches.length == 0)
+			return {meta: meta, fields: fields};
+		function samePath(a:Path, b:Path):Bool
+			return a.name == b.name && sameArray(a.pack, b.pack);
 		var classMeta = meta;
 		var result = fields;
 		for (patch in ctx.typePatches) {
-			if (!samePath(path, patch.path)) continue;
+			if (!samePath(path, patch.path))
+				continue;
 			if (patch.field == null) {
 				classMeta = classMeta.concat(patch.meta);
 				continue;
 			}
-			if (result == null) continue;
+			if (result == null)
+				continue;
 			var next:Array<ClassField> = [];
 			for (field in result) {
 				var isStatic = false;
-				for (access in field.cffAccess) if (access.access == AStatic) isStatic = true;
+				for (access in field.cffAccess)
+					if (access.access == AStatic)
+						isStatic = true;
 				if (field.cffName.name != patch.field || isStatic != patch.isStatic) {
 					next.push(field);
 					continue;
@@ -295,14 +328,22 @@ class ModuleLoader {
 				// which must
 				// stay unchanged.
 				var kind = field.cffKind;
-				if (patch.typeHint != null) switch (kind) {
-					case FVar(_, e): kind = FVar(patch.typeHint, e);
-					case FProp(get, set, _, e): kind = FProp(get, set, patch.typeHint, e);
-					case FFun(f): kind = FFun({fParams: f.fParams, fArgs: f.fArgs, fType: patch.typeHint, fExpr: f.fExpr});
-				}
+				if (patch.typeHint != null)
+					switch (kind) {
+						case FVar(_, e):
+							kind = FVar(patch.typeHint, e);
+						case FProp(get, set, _, e):
+							kind = FProp(get, set, patch.typeHint, e);
+						case FFun(f):
+							kind = FFun({
+								fParams: f.fParams,
+								fArgs: f.fArgs,
+								fType: patch.typeHint,
+								fExpr: f.fExpr
+							});
+					}
 				if (!patch.remove) {
-					var patched = new ClassField(field.cffName, field.cffDoc, field.cffPos, field.cffMeta.concat(patch.meta),
-						field.cffAccess, kind);
+					var patched = new ClassField(field.cffName, field.cffDoc, field.cffPos, field.cffMeta.concat(patch.meta), field.cffAccess, kind);
 					patched.cffNameOrigin = Ast.fieldNameOrigin(field);
 					next.push(patched);
 				}
@@ -320,7 +361,8 @@ class ModuleLoader {
 	// field shells are registered at the load.
 	public static function applyLateClassPatches(ctx:Context, c:TClass):Void {
 		var mark = ctx.classPatchMarks.get(c);
-		if (mark == null || mark.seen >= ctx.typePatches.length) return;
+		if (mark == null || mark.seen >= ctx.typePatches.length)
+			return;
 		var added:Metadata = [];
 		for (i in mark.seen...ctx.typePatches.length) {
 			var patch = ctx.typePatches[i];
@@ -328,19 +370,28 @@ class ModuleLoader {
 				added = added.concat(patch.meta);
 		}
 		mark.seen = ctx.typePatches.length;
-		if (added.length == 0) return;
+		if (added.length == 0)
+			return;
 		c.meta = c.meta.concat(added);
 		// The declaration is replaced, not written into: it may be the server's cached copy.
 		var key = Context.pathKey(c.path);
 		var entry = ctx.declGet(key, "ModuleLoader.applyLateClassPatches");
-		if (entry != null) switch (entry.decl) {
-			case EClass(d):
-				ctx.declSet(key, {
-					decl: EClass({dName: d.dName, dDoc: d.dDoc, dParams: d.dParams, dMeta: d.dMeta.concat(added), dFlags: d.dFlags, dData: d.dData}),
-					pos: entry.pos
-				});
-			case _:
-		}
+		if (entry != null)
+			switch (entry.decl) {
+				case EClass(d):
+					ctx.declSet(key, {
+						decl: EClass({
+							dName: d.dName,
+							dDoc: d.dDoc,
+							dParams: d.dParams,
+							dMeta: d.dMeta.concat(added),
+							dFlags: d.dFlags,
+							dData: d.dData
+						}),
+						pos: entry.pos
+					});
+				case _:
+			}
 	}
 
 	// Restore cached module imports without replacing existing types; import-only declarations append
@@ -351,27 +402,44 @@ class ModuleLoader {
 
 	// Hold type-parameter display answers until typeModule finishes creating the module's types.
 	public static var creatingModuleTypes:Int = 0;
-	public static var typeParamDisplay:Null<{t:T, p:Position, scope:TypeParams, owner:Path}> = null;
+	public static var typeParamDisplay:Null<{
+		t:T,
+		p:Position,
+		scope:TypeParams,
+		owner:Path
+	}> = null;
 
 	static function createModuleTypes(ctx:Context, m:ModuleDef, tdecls:Array<TypeDecl>, keepTypes:Bool = false, queueBuilds:Bool = true,
 			deferGlobalMeta:Bool = false):Void {
 		creatingModuleTypes++;
-		try createModuleTypes_(ctx, m, tdecls, keepTypes, queueBuilds, deferGlobalMeta) catch (e:Dynamic) { creatingModuleTypes--; throw e; }
+		try
+			createModuleTypes_(ctx, m, tdecls, keepTypes, queueBuilds, deferGlobalMeta)
+		catch (e:Dynamic) {
+			creatingModuleTypes--;
+			throw e;
+		}
 		creatingModuleTypes--;
 	}
 
 	// Leading lowercase identifiers form the package; the first other segment is the module, followed
 	// by an optional subtype and static. Empty or package-wildcard paths return null; fieldAt
 	// identifies the static segment.
-	static function splitImportPath(parts:Array<String>):{modulePath:Path, sub:Null<String>, field:Null<String>, fieldAt:Int} {
+	static function splitImportPath(parts:Array<String>):{
+		modulePath:Path,
+		sub:Null<String>,
+		field:Null<String>,
+		fieldAt:Int
+	} {
 		var pack:Array<String> = [];
 		var i = 0;
 		while (i < parts.length) {
-			if (!hxc.ast.Ast.isLowerIdent(parts[i])) break;
+			if (!hxc.ast.Ast.isLowerIdent(parts[i]))
+				break;
 			pack.push(parts[i]);
 			i++;
 		}
-		if (i >= parts.length) return null;                                                         
+		if (i >= parts.length)
+			return null;
 		var moduleName = parts[i];
 		i++;
 		var sub:Null<String> = null;
@@ -382,39 +450,60 @@ class ModuleLoader {
 			if (!hxc.ast.Ast.isLowerIdent(parts[i])) {
 				sub = parts[i];
 				i++;
-				if (i < parts.length) field = parts[i];
+				if (i < parts.length)
+					field = parts[i];
 			} else {
 				field = parts[i];
 			}
 		}
-		return {modulePath: {pack: pack, name: moduleName}, sub: sub, field: field, fieldAt: i};
+		return {
+			modulePath: {pack: pack, name: moduleName},
+			sub: sub,
+			field: field,
+			fieldAt: i
+		};
 	}
 
-	public static function bindImport(ctx:Context, m:ModuleDef, imports:hxc.context.Context.ModuleImports, imp:Import,
-			declPos:Position, impIdx:Int, contextInitAdd:(Void->Void)->Void):Void {
+	public static function bindImport(ctx:Context, m:ModuleDef, imports:hxc.context.Context.ModuleImports, imp:Import, declPos:Position, impIdx:Int,
+			contextInitAdd:(Void->Void)->Void):Void {
 		var parts = [for (pn in imp.path) pn.name];
 		// Defer static imports until the owning class builds, preserving declaration-order diagnostics.
 		// Failed import initialization never queues this lookup.
-		function deferStaticImport(split:{modulePath:Path, sub:Null<String>, field:Null<String>, fieldAt:Int}, p:Position):Void {
-			if (split.sub == null && split.field == null) return;
+		function deferStaticImport(split:{
+			modulePath:Path,
+			sub:Null<String>,
+			field:Null<String>,
+			fieldAt:Int
+		}, p:Position):Void {
+			if (split.sub == null && split.field == null)
+				return;
 			var mpath = split.modulePath, sub = split.sub, field = split.field;
 			var pField = field != null && split.fieldAt < imp.path.length ? imp.path[split.fieldAt].pos : p;
 			contextInitAdd(function() {
-				if (impIdx >= 0 && imports.importFailed(p)) return;
+				if (impIdx >= 0 && imports.importFailed(p))
+					return;
 				var md = try loadImportedModule(ctx, mpath, p) catch (_:Dynamic) return;
 				function build(c:TClass):Void {
 					try {
 						hxc.typing.TypeResolve.resolveModule(ctx, c.module);
 						hxc.typing.TypeResolve.forceQueuedBuild(c);
-					} catch (e:Dynamic) hxc.core.TypingError.FatalError.pass(e);
+					} catch (e:Dynamic)
+						hxc.core.TypingError.FatalError.pass(e);
 				}
 				// Build class or abstract implementations before looking up statics; enums offer constructors.
 				function addStaticInit(mt:ModuleType, s:String):Bool {
 					return switch (TypeFunctions.resolveTypedef(mt)) {
-						case TClassDecl(c): build(c); c.statics.exists(s);
-						case TAbstractDecl(a) if (a.impl != null): build(a.impl); a.impl.statics.exists(s);
+						case TClassDecl(c):
+							build(c);
+							c.statics.exists(s);
+						case TAbstractDecl(a) if (a.impl != null):
+							build(a.impl);
+							a.impl.statics.exists(s);
 						case TEnumDecl(e):
-							try hxc.typing.TypeResolve.resolveModule(ctx, e.module) catch (ex:Dynamic) hxc.core.TypingError.FatalError.pass(ex);
+							try
+								hxc.typing.TypeResolve.resolveModule(ctx, e.module)
+							catch (ex:Dynamic)
+								hxc.core.TypingError.FatalError.pass(ex);
 							e.constrs.exists(s);
 						case _: false;
 					};
@@ -422,25 +511,28 @@ class ModuleLoader {
 				if (sub != null && field != null) {
 					var tsub = hxc.filters.ImportCheck.namedType(md, sub);
 					if (tsub != null && !addStaticInit(tsub, field))
-						ctx.addDiagnostic(Context.sTypePath(TypeFunctions.tPath(tsub)) + " has no field " + field,
-							Position.union(p, pField));
+						ctx.addDiagnostic(Context.sTypePath(TypeFunctions.tPath(tsub)) + " has no field " + field, Position.union(p, pField));
 					return;
 				}
 				var tsub = field != null ? field : sub;
-				if (hxc.filters.ImportCheck.namedType(md, tsub) != null) return;
+				if (hxc.filters.ImportCheck.namedType(md, tsub) != null)
+					return;
 				if (md.statics != null) {
 					build(md.statics);
-					for (cf in md.statics.orderedStatics) if (cf.name == tsub) {
-						if (!TypeFunctions.hasClassFieldFlag(cf, CfPublic))
-							throw new ContextError("Importing private declarations from a module is not allowed", p);
-						return;
-					}
+					for (cf in md.statics.orderedStatics)
+						if (cf.name == tsub) {
+							if (!TypeFunctions.hasClassFieldFlag(cf, CfPublic))
+								throw new ContextError("Importing private declarations from a module is not allowed", p);
+							return;
+						}
 				}
 				// Try the main type's static, then report available fields. Modules without a main type use
 				// ImportCheck.failUsefully.
 				var tmain = hxc.filters.ImportCheck.namedType(md, mpath.name);
-				if (tmain == null) throw new ContextError(hxc.filters.ImportCheck.failUsefully(md, tsub), p);
-				if (addStaticInit(tmain, tsub)) return;
+				if (tmain == null)
+					throw new ContextError(hxc.filters.ImportCheck.failUsefully(md, tsub), p);
+				if (addStaticInit(tmain, tsub))
+					return;
 				var names = hxc.filters.ImportCheck.foldiNames;
 				var parent:String, kind = "field", candidates:Array<String>;
 				switch (TypeFunctions.resolveTypedef(tmain)) {
@@ -479,23 +571,36 @@ class ModuleLoader {
 						// Follow typedefs before static lookup; report types that still offer no statics.
 						switch (mt) {
 							case TTypeDecl(td):
-								try mt = TypeFunctions.moduleTypeOfType(TypeFunctions.follow(td.type)) catch (_:Dynamic) {}
+								try
+									mt = TypeFunctions.moduleTypeOfType(TypeFunctions.follow(td.type))
+								catch (_:Dynamic) {}
 							case _:
 						}
-						inline function put(name:String) imports.globals.set(name,
-							{ownerPath: wpath, ownerSub: wsub, field: name, impIdx: wIdx});
+						inline function put(name:String)
+							imports.globals.set(name, {
+								ownerPath: wpath,
+								ownerSub: wsub,
+								field: name,
+								impIdx: wIdx
+							});
 						switch (mt) {
 							case TClassDecl(cl) | TAbstractDecl({impl: cl}) if (cl != null):
 								try {
 									hxc.typing.TypeResolve.resolveModule(ctx, cl.module);
 									hxc.typing.TypeResolve.forceQueuedBuild(cl);
-								} catch (e:Dynamic) hxc.core.TypingError.FatalError.pass(e);
+								} catch (e:Dynamic)
+									hxc.core.TypingError.FatalError.pass(e);
 								for (cf in cl.orderedStatics)
-									if (!TypeFunctions.hasMeta(":noImportGlobal", cf.meta)) put(cf.name);
+									if (!TypeFunctions.hasMeta(":noImportGlobal", cf.meta))
+										put(cf.name);
 							case TEnumDecl(en):
-								try hxc.typing.TypeResolve.resolveModule(ctx, en.module) catch (e:Dynamic) hxc.core.TypingError.FatalError.pass(e);
+								try
+									hxc.typing.TypeResolve.resolveModule(ctx, en.module)
+								catch (e:Dynamic)
+									hxc.core.TypingError.FatalError.pass(e);
 								for (name in en.names)
-									if (!TypeFunctions.hasMeta(":noImportGlobal", en.constrs.get(name).meta)) put(name);
+									if (!TypeFunctions.hasMeta(":noImportGlobal", en.constrs.get(name).meta))
+										put(name);
 							case _:
 								throw new ContextError("No statics to import from this type", declPos);
 						}
@@ -503,10 +608,16 @@ class ModuleLoader {
 				}
 			case INormal:
 				var split = splitImportPath(parts);
-				if (split == null) return;
+				if (split == null)
+					return;
 				deferStaticImport(split, declPos);
 				if (split.field != null) {
-					imports.globals.set(split.field, {ownerPath: split.modulePath, ownerSub: split.sub, field: split.field, impIdx: impIdx});
+					imports.globals.set(split.field, {
+						ownerPath: split.modulePath,
+						ownerSub: split.sub,
+						field: split.field,
+						impIdx: impIdx
+					});
 					return;
 				}
 				var short = split.sub != null ? split.sub : split.modulePath.name;
@@ -515,13 +626,26 @@ class ModuleLoader {
 				imports.order.push(ni);
 			case IAsName(alias):
 				var split = splitImportPath(parts);
-				if (split == null) return;
+				if (split == null)
+					return;
 				deferStaticImport(split, declPos);
 				if (split.field != null) {
-					imports.globals.set(alias.name, {ownerPath: split.modulePath, ownerSub: split.sub, field: split.field, impIdx: impIdx});
+					imports.globals.set(alias.name, {
+						ownerPath: split.modulePath,
+						ownerSub: split.sub,
+						field: split.field,
+						impIdx: impIdx
+					});
 					return;
 				}
-				var ni:hxc.context.Context.ImportedName = {modulePath: split.modulePath, sub: split.sub, aliased: true, aliasName: alias.name, aliasPos: alias.pos, impIdx: impIdx};
+				var ni:hxc.context.Context.ImportedName = {
+					modulePath: split.modulePath,
+					sub: split.sub,
+					aliased: true,
+					aliasName: alias.name,
+					aliasPos: alias.pos,
+					impIdx: impIdx
+				};
 				imports.names.set(alias.name, ni);
 				imports.order.push(ni);
 		}
@@ -530,12 +654,18 @@ class ModuleLoader {
 	public static function bindUsing(m:ModuleDef, imports:hxc.context.Context.ModuleImports, path:Array<PlacedName>, impIdx:Int):Void {
 		var parts = [for (pn in path) pn.name];
 		var split = splitImportPath(parts);
-		if (split == null) return;
+		if (split == null)
+			return;
 		var short = split.sub != null ? split.sub : split.modulePath.name;
 		var namedModulePath = split.modulePath;
 		if (split.sub != null && split.modulePath.pack.length == 0 && m.path.pack.length > 0)
 			namedModulePath = {pack: m.path.pack, name: split.modulePath.name};
-		var ni:hxc.context.Context.ImportedName = {modulePath: namedModulePath, sub: split.sub, impIdx: impIdx, fromUsing: true};
+		var ni:hxc.context.Context.ImportedName = {
+			modulePath: namedModulePath,
+			sub: split.sub,
+			impIdx: impIdx,
+			fromUsing: true
+		};
 		imports.names.set(short, ni);
 		imports.order.push(ni);
 		function usingPath(modulePath:Path):Path {
@@ -550,8 +680,7 @@ class ModuleLoader {
 		imports.usingImp.push(impIdx);
 	}
 
-	static function createModuleTypes_(ctx:Context, m:ModuleDef, tdecls:Array<TypeDecl>, keepTypes:Bool, queueBuilds:Bool,
-			deferGlobalMeta:Bool = false):Void {
+	static function createModuleTypes_(ctx:Context, m:ModuleDef, tdecls:Array<TypeDecl>, keepTypes:Bool, queueBuilds:Bool, deferGlobalMeta:Bool = false):Void {
 		var decls:Array<ModuleType> = [];
 		var statics:Array<{d:Definition<PlacedAccess, ClassFieldKind>, p:Position}> = [];
 		var hasDeclaration = false;
@@ -563,78 +692,99 @@ class ModuleLoader {
 		function checkPathDisplay(path:Array<PlacedName>, declPos:Position):Void {
 			// Hover resolves module and subtype segments as types; usage and implementation display fields
 			// or raise type paths. Signature-help field branches return no answer.
-			var otherMode = hxc.typing.Typer.displayUsage || hxc.typing.Typer.displayImplementation
-				|| hxc.typing.Typer.displaySignature;
-			if (hxc.typing.Typer.displayHover || hxc.typing.Typer.displayTypeDefinition
-					|| hxc.typing.Typer.displayDefinition || otherMode) {
+			var otherMode = hxc.typing.Typer.displayUsage || hxc.typing.Typer.displayImplementation || hxc.typing.Typer.displaySignature;
+			if (hxc.typing.Typer.displayHover
+				|| hxc.typing.Typer.displayTypeDefinition
+				|| hxc.typing.Typer.displayDefinition
+				|| otherMode) {
 				var pack:Array<String> = [];
 				var mod:Null<String> = null;
 				var sub:Null<String> = null;
 				// Display a trailing static segment as an ordinary access on its module type or subtype.
 				function staticField(typeName:String, field:String, fp:Position):Void {
 					var m2 = try loadModuleOpt(ctx, {pack: pack, name: mod}, fp) catch (_:Dynamic) null;
-					if (m2 == null) return;
+					if (m2 == null)
+						return;
 					// Build the class before display; merely loaded field signatures still contain open
 					// monomorphs.
-					try hxc.typing.TypeResolve.resolveModule(ctx, m2) catch (e:Dynamic) hxc.core.TypingError.FatalError.pass(e);
-					try hxc.typing.TypeFields.installLazy(ctx) catch (e:Dynamic) hxc.core.TypingError.FatalError.pass(e);
+					try
+						hxc.typing.TypeResolve.resolveModule(ctx, m2)
+					catch (e:Dynamic)
+						hxc.core.TypingError.FatalError.pass(e);
+					try
+						hxc.typing.TypeFields.installLazy(ctx)
+					catch (e:Dynamic)
+						hxc.core.TypingError.FatalError.pass(e);
 					for (mt in m2.types) {
 						var c:Null<TClass> = switch (mt) {
 							case TClassDecl(c2) if (c2.path.name == typeName): c2;
 							case TAbstractDecl(a) if (a.impl != null && a.path.name == typeName): a.impl;
 							case _: null;
 						};
-						if (c == null) continue;
+						if (c == null)
+							continue;
 						hxc.typing.TypeResolve.forceQueuedBuild(c);
 						var cf = c.statics.get(field);
 						if (cf != null) {
-							try hxc.typing.TypeFields.forceFieldBody(ctx, c, cf) catch (e:Dynamic) hxc.core.TypingError.FatalError.pass(e);
+							try
+								hxc.typing.TypeFields.forceFieldBody(ctx, c, cf)
+							catch (e:Dynamic)
+								hxc.core.TypingError.FatalError.pass(e);
 							// Use the captured declaration position for field display, not the matched path segment's
 							// position.
 							hxc.typing.Typer.displayClassField(c, false, cf, declPos);
 							// Usage and implementation only set the search subject; other field-display modes unwind
 							// with their answer.
-							if (!otherMode) throw new hxc.compiler.DisplayXml.DisplayRaised();
+							if (!otherMode)
+								throw new hxc.compiler.DisplayXml.DisplayRaised();
 						}
 					}
 				}
 				for (part in path) {
 					var isLower = part.name.length > 0 && part.name.charCodeAt(0) >= "a".code && part.name.charCodeAt(0) <= "z".code;
 					if (mod != null && sub != null) {
-						if (hxc.typing.Typer.atDisplayPos(part.pos)) staticField(sub, part.name, part.pos);
+						if (hxc.typing.Typer.atDisplayPos(part.pos))
+							staticField(sub, part.name, part.pos);
 						return;
 					}
 					if (mod != null) {
 						if (hxc.typing.Typer.atDisplayPos(part.pos)) {
 							// A lowercase segment following the module names a static of its main type, not a subtype.
-							if (isLower) staticField(mod, part.name, part.pos);
+							if (isLower)
+								staticField(mod, part.name, part.pos);
 							else {
 								var m2 = try loadModuleOpt(ctx, {pack: pack, name: mod}, part.pos) catch (_:Dynamic) null;
-								if (m2 != null) for (mt in m2.types)
-									if (TypeFunctions.tPath(mt).name == part.name) {
-										// Subtype definition answers span the whole declaration rather than only its name.
-										if (hxc.typing.Typer.displayDefinition || hxc.typing.Typer.displayTypeDefinition) {
-											hxc.typing.Typer.displayFound = [TypeFunctions.tInfos(mt).pos];
+								if (m2 != null)
+									for (mt in m2.types)
+										if (TypeFunctions.tPath(mt).name == part.name) {
+											// Subtype definition answers span the whole declaration rather than only its name.
+											if (hxc.typing.Typer.displayDefinition || hxc.typing.Typer.displayTypeDefinition) {
+												hxc.typing.Typer.displayFound = [TypeFunctions.tInfos(mt).pos];
+												throw new hxc.compiler.DisplayXml.DisplayRaised();
+											} else if (otherMode) {
+												throw new hxc.parser.Parser.TypePathCompletion(pack.copy(), mod, true, part.pos);
+											}
+											hxc.typing.Typer.displayModuleType(ctx, mt, part.pos);
 											throw new hxc.compiler.DisplayXml.DisplayRaised();
-										} else if (otherMode) {
-											throw new hxc.parser.Parser.TypePathCompletion(pack.copy(), mod, true, part.pos);
 										}
-										hxc.typing.Typer.displayModuleType(ctx, mt, part.pos);
-										throw new hxc.compiler.DisplayXml.DisplayRaised();
-									}
 							}
 							return;
 						}
-						if (isLower) return;
+						if (isLower)
+							return;
 						sub = part.name;
 						continue;
 					}
-					if (isLower) { pack.push(part.name); continue; }
+					if (isLower) {
+						pack.push(part.name);
+						continue;
+					}
 					if (hxc.typing.Typer.atDisplayPos(part.pos)) {
 						// Let module-load failures propagate at the declaration position. On the module segment,
 						// unresolved imports report the complete statement.
 						var m2 = loadModule(ctx, {pack: pack, name: part.name}, declPos);
-						if (otherMode) throw new hxc.parser.Parser.TypePathCompletion(pack.copy(), null, true, part.pos);
+						if (otherMode)
+							throw new hxc.parser.Parser.TypePathCompletion(pack.copy(), null, true, part.pos);
 						// A module definition goes to its file, even when no same-named type exists.
 						if (hxc.typing.Typer.displayDefinition || hxc.typing.Typer.displayTypeDefinition) {
 							hxc.typing.Typer.displayFound = [new Position(m2.extra.file, 0, 0)];
@@ -653,7 +803,8 @@ class ModuleLoader {
 				}
 				return;
 			}
-			if (!hxc.typing.Typer.displayToplevel && !hxc.typing.Typer.displayToplevelJson) return;
+			if (!hxc.typing.Typer.displayToplevel && !hxc.typing.Typer.displayToplevelJson)
+				return;
 			var pack:Array<String> = [];
 			var mod:Null<String> = null;
 			var sub:Null<String> = null;
@@ -661,15 +812,18 @@ class ModuleLoader {
 				var isLower = part.name.length > 0 && part.name.charCodeAt(0) >= "a".code && part.name.charCodeAt(0) <= "z".code;
 				var here = hxc.typing.Typer.atDisplayPos(part.pos);
 				if (mod != null && sub != null) {
-					if (here) throw new hxc.parser.Parser.TypePathCompletion(pack.concat([mod]), sub, true, part.pos);
+					if (here)
+						throw new hxc.parser.Parser.TypePathCompletion(pack.concat([mod]), sub, true, part.pos);
 					return;
 				}
 				if (mod != null && isLower) {
-					if (here) throw new hxc.parser.Parser.TypePathCompletion(pack.concat([mod]), mod, true, part.pos);
+					if (here)
+						throw new hxc.parser.Parser.TypePathCompletion(pack.concat([mod]), mod, true, part.pos);
 					return;
 				}
 				if (mod != null) {
-					if (here) throw new hxc.parser.Parser.TypePathCompletion(pack.copy(), mod, true, part.pos);
+					if (here)
+						throw new hxc.parser.Parser.TypePathCompletion(pack.copy(), mod, true, part.pos);
 					sub = part.name;
 					continue;
 				}
@@ -677,27 +831,30 @@ class ModuleLoader {
 					// A single package segment completes all in-scope types; longer paths complete their parent
 					// package.
 					if (here) {
-						if (pack.length == 0) hxc.typing.TypeResolve.answerTypeHintCompletion(ctx, part.pos, part.name, 8);
+						if (pack.length == 0)
+							hxc.typing.TypeResolve.answerTypeHintCompletion(ctx, part.pos, part.name, 8);
 						throw new hxc.parser.Parser.TypePathCompletion(pack.copy(), null, true, part.pos);
 					}
 					pack.push(part.name);
 					continue;
 				}
-				if (here) throw new hxc.parser.Parser.TypePathCompletion(pack.copy(), null, true, part.pos);
+				if (here)
+					throw new hxc.parser.Parser.TypePathCompletion(pack.copy(), null, true, part.pos);
 				mod = part.name;
 			}
 		}
 
 		function queuePathDisplay(run:Void->Void):Void {
-			if (hxc.parser.Parser.displayFile != null) imports.pathDisplay.push({seq: imports.importPositions.length, run: run});
+			if (hxc.parser.Parser.displayFile != null)
+				imports.pathDisplay.push({seq: imports.importPositions.length, run: run});
 		}
 
 		function recordImport(imp:Import, declPos:Position):Void {
 			// An empty import path completes the same in-scope type set as a type hint.
 			if (imp.path.length == 0 && imp.mode.match(INormal)) {
 				// Use an empty subject at the declaration end so CRImport inserts without replacing text.
-				queuePathDisplay(function() hxc.typing.TypeResolve.answerTypeHintCompletion(ctx,
-					new Position(declPos.file, declPos.max, declPos.max), null, 8));
+				queuePathDisplay(function() hxc.typing.TypeResolve.answerTypeHintCompletion(ctx, new Position(declPos.file, declPos.max, declPos.max), null,
+					8));
 				return;
 			}
 			var ipath = imp.path;
@@ -710,8 +867,8 @@ class ModuleLoader {
 		function recordUsing(path:Array<PlacedName>, declPos:Position):Void {
 			if (path.length == 0) {
 				// An empty using path inserts at the declaration end with CRUsing.
-				queuePathDisplay(function() hxc.typing.TypeResolve.answerTypeHintCompletion(ctx,
-					new Position(declPos.file, declPos.max, declPos.max), null, 9));
+				queuePathDisplay(function() hxc.typing.TypeResolve.answerTypeHintCompletion(ctx, new Position(declPos.file, declPos.max, declPos.max), null,
+					9));
 				return;
 			}
 			queuePathDisplay(function() checkPathDisplay(path, declPos));
@@ -740,7 +897,9 @@ class ModuleLoader {
 		}
 
 		function hasAccess(flags:Array<PlacedAccess>, a:Access):Bool {
-			for (f in flags) if (f.access == a) return true;
+			for (f in flags)
+				if (f.access == a)
+					return true;
 			return false;
 		}
 
@@ -759,13 +918,16 @@ class ModuleLoader {
 		function makePath(name:String, priv:Bool, p:Position):Path {
 			checkName(name, p);
 			if (name != m.path.name) {
-				if (name.length == 0) ctx.addDiagnostic("Type name must not be empty.", p);
-				else if (hxc.ast.Ast.isLowerIdent(name)) ctx.addDiagnostic("Type name should start with an uppercase letter: \"" + name + "\"", p);
-				else if (StringTools.startsWith(name, "$")) ctx.addDiagnostic("Type names starting with a dollar are not allowed: \"" + name + "\"", p);
-				else if (!hxc.core.StringHelper.isValidIdentifier(name)) ctx.addDiagnostic("\"" + hxc.core.StringHelper.sEscape(name) + "\" is not a valid type name.", p);
+				if (name.length == 0)
+					ctx.addDiagnostic("Type name must not be empty.", p);
+				else if (hxc.ast.Ast.isLowerIdent(name))
+					ctx.addDiagnostic("Type name should start with an uppercase letter: \"" + name + "\"", p);
+				else if (StringTools.startsWith(name, "$"))
+					ctx.addDiagnostic("Type names starting with a dollar are not allowed: \"" + name + "\"", p);
+				else if (!hxc.core.StringHelper.isValidIdentifier(name))
+					ctx.addDiagnostic("\"" + hxc.core.StringHelper.sEscape(name) + "\" is not a valid type name.", p);
 			}
-			return priv ? {pack: m.path.pack.concat(["_" + m.path.name]), name: name}
-			            : {pack: m.path.pack, name: name};
+			return priv ? {pack: m.path.pack.concat(["_" + m.path.name]), name: name} : {pack: m.path.pack, name: name};
 		}
 
 		for (decl in tdecls) {
@@ -798,7 +960,14 @@ class ModuleLoader {
 					// completion reads
 					// it back and each load applies it again.
 					if (patch.meta != d.dMeta || patch.fields != d.dData)
-						d = {dName: d.dName, dDoc: d.dDoc, dParams: d.dParams, dMeta: patch.meta, dFlags: d.dFlags, dData: patch.fields};
+						d = {
+							dName: d.dName,
+							dDoc: d.dDoc,
+							dParams: d.dParams,
+							dMeta: patch.meta,
+							dFlags: d.dFlags,
+							dData: patch.fields
+						};
 					var c = TypeFunctions.mkClass(m, path, p, d.dName.pos);
 					ctx.classPatchMarks.set(c, {path: path, seen: ctx.typePatches.length});
 					// forceBuild initializes heritage and fields once, returning Building on reentry. Synthetic
@@ -831,14 +1000,17 @@ class ModuleLoader {
 					// PASS-1 structural type params: set
 					// here so any module referencing this type sees its arity immediately.
 					c.params = hxc.typing.Typeload.typeTypeParams(ctx, path, d.dParams, null, TPHType, m);
-					if (hasClassFlag(d.dFlags, HAbstract)) TypeFunctions.addClassFlag(c, CAbstract);
-					for (f in d.dFlags) switch (f) {
-						case HExtern: TypeFunctions.addClassFlag(c, CExtern);
-						case HInterface: TypeFunctions.addClassFlag(c, CInterface);
-						case HFinal: TypeFunctions.addClassFlag(c, CFinal);
-						case _:
-					}
-					if (TypeFunctions.hasMeta(":final", c.meta)) TypeFunctions.addClassFlag(c, CFinal);
+					if (hasClassFlag(d.dFlags, HAbstract))
+						TypeFunctions.addClassFlag(c, CAbstract);
+					for (f in d.dFlags)
+						switch (f) {
+							case HExtern: TypeFunctions.addClassFlag(c, CExtern);
+							case HInterface: TypeFunctions.addClassFlag(c, CInterface);
+							case HFinal: TypeFunctions.addClassFlag(c, CFinal);
+							case _:
+						}
+					if (TypeFunctions.hasMeta(":final", c.meta))
+						TypeFunctions.addClassFlag(c, CFinal);
 					if (TypeFunctions.hasClassFlag(c, CInterface) && TypeFunctions.hasMeta(":structInit", c.meta))
 						ctx.addDiagnostic("@:structInit is not allowed on interfaces", TypeFunctions.getMeta(":structInit", c.meta).pos);
 					// KGenericBuild retains syntax fields for getBuildFields; ordinary @:generic classes use
@@ -866,15 +1038,23 @@ class ModuleLoader {
 					if (TypeFunctions.hasMeta(":fakeEnum", d.dMeta))
 						throw new ContextError("@:fakeEnum enums is no longer supported in Haxe 4, use extern enum abstract instead", p);
 					var patch = applyTypePatches(ctx, path, d.dMeta);
-					for (p in ctx.typePatches) if (p.path.name == path.name && sameArray(p.path.pack, path.pack) && p.field != null)
-						throw new ContextError("Field type patch not supported for enums", d.dName.pos);
+					for (p in ctx.typePatches)
+						if (p.path.name == path.name && sameArray(p.path.pack, path.pack) && p.field != null)
+							throw new ContextError("Field type patch not supported for enums", d.dName.pos);
 					// A patch makes a new declaration: the parsed one may be the server's cached copy,
 					// which must stay
 					// unchanged. Writing into it would leak the patch into the cache, where class-path
 					// completion reads
 					// it back and each load applies it again.
 					if (patch.meta != d.dMeta)
-						d = {dName: d.dName, dDoc: d.dDoc, dParams: d.dParams, dMeta: patch.meta, dFlags: d.dFlags, dData: d.dData};
+						d = {
+							dName: d.dName,
+							dDoc: d.dDoc,
+							dParams: d.dParams,
+							dMeta: patch.meta,
+							dFlags: d.dFlags,
+							dData: d.dData
+						};
 					var e:TEnum = {
 						path: path,
 						module: m,
@@ -900,7 +1080,8 @@ class ModuleLoader {
 						case Java | Cs:
 							var eStrict = e;
 							ctx.delay(Context.PTypeField, function() {
-								if (!eStrict.isExtern) hxc.typing.StrictMeta.checkEnum(ctx, eStrict);
+								if (!eStrict.isExtern)
+									hxc.typing.StrictMeta.checkEnum(ctx, eStrict);
 							});
 						case _:
 					}
@@ -936,13 +1117,37 @@ class ModuleLoader {
 					// completion reads
 					// it back and each load applies it again.
 					if (patch.fields != d.dData)
-						d = {dName: d.dName, dDoc: d.dDoc, dParams: d.dParams, dMeta: d.dMeta, dFlags: d.dFlags, dData: patch.fields};
+						d = {
+							dName: d.dName,
+							dDoc: d.dDoc,
+							dParams: d.dParams,
+							dMeta: d.dMeta,
+							dFlags: d.dFlags,
+							dData: patch.fields
+						};
 					var a:TAbstract = {
-						path: path, module: m, pos: p, namePos: d.dName.pos,
-						isPrivate: priv, doc: d.dDoc, meta: d.dMeta.copy(), params: hxc.typing.Typeload.typeTypeParams(ctx, path, d.dParams, null, TPHType, m), usings: [],
-						restore: function() {}, ops: [], unops: [], impl: null,
-						thisType: TypeFunctions.mkMono(), from: [], fromField: [], to: [],
-						toField: [], array: [], read: null, write: null, call: null,
+						path: path,
+						module: m,
+						pos: p,
+						namePos: d.dName.pos,
+						isPrivate: priv,
+						doc: d.dDoc,
+						meta: d.dMeta.copy(),
+						params: hxc.typing.Typeload.typeTypeParams(ctx, path, d.dParams, null, TPHType, m),
+						usings: [],
+						restore: function() {},
+						ops: [],
+						unops: [],
+						impl: null,
+						thisType: TypeFunctions.mkMono(),
+						from: [],
+						fromField: [],
+						to: [],
+						toField: [],
+						array: [],
+						read: null,
+						write: null,
+						call: null,
 						isEnum: hasAbstractFlag(d.dFlags, AbEnum) || TypeFunctions.hasMeta(":enum", d.dMeta)
 					};
 					// Inject :enum for enum abstracts lacking it; explicit @:enum instead reports deprecation.
@@ -961,33 +1166,58 @@ class ModuleLoader {
 					var isCore = TypeFunctions.hasMeta(":coreType", a.meta);
 					if (!(d.dData.length == 0 && isCore)) {
 						var aTParams:Array<TypeParamOrConst> = [
-							for (tp in d.dParams) TPType({ct: CTPath({tpackage: [], tname: tp.tpName.name, tparams: [], tsub: null}), pos: p})
+							for (tp in d.dParams)
+								TPType({ct: CTPath({
+									tpackage: [],
+									tname: tp.tpName.name,
+									tparams: [],
+									tsub: null
+								}), pos: p})
 						];
-						var aT:TypeHint = hxc.typing.Typeload.synthesizedHint({ct: CTPath({tpackage: [], tname: d.dName.name, tparams: aTParams, tsub: null}), pos: p});
+						var aT:TypeHint = hxc.typing.Typeload.synthesizedHint({ct: CTPath({
+							tpackage: [],
+							tname: d.dName.name,
+							tparams: aTParams,
+							tsub: null
+						}), pos: p});
 						var thisT:TypeHint = aT;
-						for (fl in d.dFlags) switch (fl) { case AbOver(t): thisT = t; break; case _: }
+						for (fl in d.dFlags)
+							switch (fl) {
+								case AbOver(t):
+									thisT = t;
+									break;
+								case _:
+							}
 						var implFields:Array<ClassField> = [for (f in d.dData) transformAbstractField(thisT, aT, a, f, ctx)];
 						// Process the synthetic private implementation through the ordinary class pipeline, including
 						// structural registration, type resolution and body typing.
 						var implName = d.dName.name + "_Impl_";
-						if (!hxc.core.StringHelper.isValidIdentifier(implName) && !StringTools.startsWith(implName, "$") && implName.length > 0 && !hxc.ast.Ast.isLowerIdent(implName))
+						if (!hxc.core.StringHelper.isValidIdentifier(implName)
+							&& !StringTools.startsWith(implName, "$")
+							&& implName.length > 0
+							&& !hxc.ast.Ast.isLowerIdent(implName))
 							ctx.addDiagnostic("\"" + hxc.core.StringHelper.sEscape(implName) + "\" is not a valid type name.", p);
 						var implPath:Path = {pack: m.path.pack.concat(["_" + m.path.name]), name: implName};
 						// Copy whitelisted metadata in reverse order, including injected :enum. Keep @:keep on the
 						// abstract so unused implementation classes can be removed.
-						var implMeta:Array<hxc.ast.Ast.MetadataEntry> = [for (mm in a.meta)
-							if (mm.name == ":using" || mm.name == ":build" || mm.name == ":coreApi"
-								|| mm.name == ":allow" || mm.name == ":access" || mm.name == ":enum"
-								|| mm.name == ":dce" || mm.name == ":native" || mm.name == ":hlNative"
-								|| mm.name == ":jsRequire" || mm.name == ":pythonImport" || mm.name == ":expose"
-								|| mm.name == ":deprecated" || mm.name == ":phpGlobal" || mm.name == ":publicFields") mm];
+						var implMeta:Array<hxc.ast.Ast.MetadataEntry> = [
+							for (mm in a.meta)
+								if (mm.name == ":using" || mm.name == ":build" || mm.name == ":coreApi" || mm.name == ":allow" || mm.name == ":access"
+									|| mm.name == ":enum" || mm.name == ":dce" || mm.name == ":native" || mm.name == ":hlNative" || mm.name == ":jsRequire"
+									|| mm.name == ":pythonImport" || mm.name == ":expose" || mm.name == ":deprecated" || mm.name == ":phpGlobal"
+									|| mm.name == ":publicFields") mm
+						];
 						implMeta.reverse();
 						implMeta = implMeta.concat(patchMeta);
 						var implDef:Definition<ClassFlag, Array<ClassField>> = {
 							// Use the abstract name's position for the implementation class; a declaration-wide span
 							// would create false display matches on keywords and braces.
-							dName: {name: implName, pos: d.dName.pos}, dDoc: null, dParams: [], dMeta: implMeta,
-							dFlags: [HPrivate], dData: implFields
+							dName: {name: implName, pos: d.dName.pos},
+							dDoc: null,
+							dParams: [],
+							dMeta: implMeta,
+							dFlags: [HPrivate],
+							dData: implFields
 						};
 						var implDecl:TypeDef = EClass(implDef);
 						var c = TypeFunctions.mkClass(m, implPath, p, d.dName.pos);
@@ -1011,14 +1241,15 @@ class ModuleLoader {
 			var firstPos = hxc.core.Globals.mkZeroRangePos(statics[0].p);
 			var fieldsPath = makePath(m.path.name + "_Fields_", true, firstPos);
 			var fields:Array<ClassField> = [
-				for (s in statics) {
-					cffName: s.d.dName,
-					cffDoc: s.d.dDoc,
-					cffPos: s.p,
-					cffMeta: s.d.dMeta,
-					cffAccess: [({access: AStatic, pos: Position.nullPos} : PlacedAccess)].concat(s.d.dFlags),
-					cffKind: s.d.dData
-				}
+				for (s in statics)
+					{
+						cffName: s.d.dName,
+						cffDoc: s.d.dDoc,
+						cffPos: s.p,
+						cffMeta: s.d.dMeta,
+						cffAccess: [({access: AStatic, pos: Position.nullPos} : PlacedAccess)].concat(s.d.dFlags),
+						cffKind: s.d.dData
+					}
 			];
 			var c = TypeFunctions.mkClass(m, fieldsPath, firstPos, firstPos);
 			c.isPrivate = true;
@@ -1033,23 +1264,37 @@ class ModuleLoader {
 			// `overload function` is rejected on Java as if the target had no native overloads.
 			registerFields(c, fields, ctx);
 			decls.push(TClassDecl(c));
-			ctx.declSet(Context.pathKey(fieldsPath), {decl: EClass({
-				dName: {name: fieldsPath.name, pos: firstPos}, dDoc: null, dParams: [], dMeta: [],
-				dFlags: [HPrivate], dData: fields
-			}), pos: firstPos});
+			ctx.declSet(Context.pathKey(fieldsPath), {
+				decl: EClass({
+					dName: {name: fieldsPath.name, pos: firstPos},
+					dDoc: null,
+					dParams: [],
+					dMeta: [],
+					dFlags: [HPrivate],
+					dData: fields
+				}),
+				pos: firstPos
+			});
 			m.statics = c;
 		}
 
-		if (keepTypes) m.types = m.types.concat(decls) else m.types = decls;
-		if (!deferGlobalMeta) applyGlobalMetadata(ctx, m, decls);
-		if (queueBuilds) queueClassBuilds(ctx, decls);
-		ctx.moduleImports.set(Context.pathKey(m.path), imports);
+		if (keepTypes)
+			m.types = m.types.concat(decls)
+		else
+			m.types = decls;
+		if (!deferGlobalMeta)
+			applyGlobalMetadata(ctx, m, decls);
+		if (queueBuilds)
+			queueClassBuilds(ctx, decls);
+		ctx.moduleImports.set(Context.pathKey(m.path), imports);
+
 		// Build import alias typedefs before their first use so display requests on the alias name have
 		// an answer.
 		for (ni in imports.order)
-			if (ni.aliased == true && ni.aliasName != null && ni.aliasPos != null
-					&& hxc.typing.Typer.atDisplayPos(ni.aliasPos))
-				try resolveNamedImportType(ctx, m, ni.aliasName, ni.aliasPos) catch (_:Dynamic) {}
+			if (ni.aliased == true && ni.aliasName != null && ni.aliasPos != null && hxc.typing.Typer.atDisplayPos(ni.aliasPos))
+				try
+					resolveNamedImportType(ctx, m, ni.aliasName, ni.aliasPos)
+				catch (_:Dynamic) {}
 		// Share import records so later usage marks remain visible on the module.
 		m.extra.display.importPositions = imports.importPositions;
 	}
@@ -1060,7 +1305,8 @@ class ModuleLoader {
 	// neither of those answers sees it. A null [mt] applies whatever is still pending.
 	public static function applyPendingGlobalMeta(ctx:Context, m:ModuleDef, mt:Null<ModuleType>):Void {
 		var pending = m == null ? null : m.hxcGlobalMetaPending;
-		if (pending == null) return;
+		if (pending == null)
+			return;
 		if (mt == null) {
 			m.hxcGlobalMetaPending = null;
 			applyGlobalMetadata(ctx, m, pending);
@@ -1074,7 +1320,8 @@ class ModuleLoader {
 				case [TAbstractDecl(x), TAbstractDecl(y)]: x == y;
 				case _: false;
 			};
-			if (!same) continue;
+			if (!same)
+				continue;
 			var one = pending.splice(i, 1);
 			applyGlobalMetadata(ctx, m, one);
 			return;
@@ -1082,29 +1329,40 @@ class ModuleLoader {
 	}
 
 	static function applyGlobalMetadata(ctx:Context, m:ModuleDef, decls:Array<ModuleType>):Void {
-		if (ctx.globalMetadata.length == 0) return;
+		if (ctx.globalMetadata.length == 0)
+			return;
 		// Apply global metadata only to the host world; macro-world copies must not run host metadata
 		// builds again.
-		if (ctx.isMacro) return;
+		if (ctx.isMacro)
+			return;
 		for (mt in decls) {
 			var info = TypeFunctions.tInfos(mt);
 			var sl1 = hxc.ast.Ast.fullDotPath2(m.path, info.path);
 			for (g in ctx.globalMetadata)
-				if (g.toTypes && hxc.ast.Ast.matchPath(g.recursive, sl1, g.filter)) switch (mt) {
-					case TClassDecl(c): c.meta = c.meta.after([g.meta]);
-					case TEnumDecl(e): e.meta = e.meta.after([g.meta]);
-					case TTypeDecl(t): t.meta = t.meta.after([g.meta]);
-					case TAbstractDecl(a): a.meta = a.meta.after([g.meta]);
-				}
+				if (g.toTypes && hxc.ast.Ast.matchPath(g.recursive, sl1, g.filter))
+					switch (mt) {
+						case TClassDecl(c):
+							c.meta = c.meta.after([g.meta]);
+						case TEnumDecl(e):
+							e.meta = e.meta.after([g.meta]);
+						case TTypeDecl(t):
+							t.meta = t.meta.after([g.meta]);
+						case TAbstractDecl(a):
+							a.meta = a.meta.after([g.meta]);
+					}
 			switch (mt) {
 				case TClassDecl(c):
 					function applyField(cf:TClassField):Void {
 						for (g in ctx.globalMetadata)
-							if (g.toFields && hxc.ast.Ast.matchPath(g.recursive, sl1.concat([cf.name]), g.filter)) cf.meta = cf.meta.after([g.meta]);
+							if (g.toFields && hxc.ast.Ast.matchPath(g.recursive, sl1.concat([cf.name]), g.filter))
+								cf.meta = cf.meta.after([g.meta]);
 					}
-					for (cf in c.orderedFields) applyField(cf);
-					for (cf in c.orderedStatics) applyField(cf);
-					if (c.constructor != null) applyField(c.constructor);
+					for (cf in c.orderedFields)
+						applyField(cf);
+					for (cf in c.orderedStatics)
+						applyField(cf);
+					if (c.constructor != null)
+						applyField(c.constructor);
 				case _:
 			}
 		}
@@ -1122,17 +1380,22 @@ class ModuleLoader {
 		c.constructor = null;
 		c.initField = null;
 		// Drop diagnostics from the replaced field list; check the new fields during resolution.
-		if (ctx != null) ctx.dropFieldDiagnostics(c);
+		if (ctx != null)
+			ctx.dropFieldDiagnostics(c);
 		registerFields(c, fields, ctx);
 	}
 
 	static function classFieldIsStatic(c:TClass, cff:ClassField):Bool {
 		var isStatic = false;
-		for (a in cff.cffAccess) if (a.access == AStatic) isStatic = true;
-		if (!isStatic) switch (c.kind) {
-			case KAbstractImpl(_) if (cff.cffName.name != "new"): isStatic = true;
-			case _:
-		}
+		for (a in cff.cffAccess)
+			if (a.access == AStatic)
+				isStatic = true;
+		if (!isStatic)
+			switch (c.kind) {
+				case KAbstractImpl(_) if (cff.cffName.name != "new"):
+					isStatic = true;
+				case _:
+			}
 		return isStatic;
 	}
 
@@ -1153,12 +1416,19 @@ class ModuleLoader {
 	// A function with no body (in the host a macro field has none) on an abstract field that allows no
 	// expression is never added, unless the abstract is a @:coreType.
 	static function isAbsImplDeclOnly(ctx:Null<Context>, c:TClass, cff:ClassField):Bool {
-		var a = switch (c.kind) { case KAbstractImpl(ab): ab; case _: return false; };
+		var a = switch (c.kind) {
+			case KAbstractImpl(ab): ab;
+			case _: return false;
+		};
 		var hostMacro = false;
-		if (ctx != null && !ctx.isMacro) for (acc in cff.cffAccess) if (acc.access == AMacro) hostMacro = true;
+		if (ctx != null && !ctx.isMacro)
+			for (acc in cff.cffAccess)
+				if (acc.access == AMacro)
+					hostMacro = true;
 		switch (cff.cffKind) {
 			case FFun(fd) if (fd.fExpr == null || hostMacro):
-			case _: return false;
+			case _:
+				return false;
 		}
 		return !TypeFunctions.hasMeta(":coreType", a.meta) && hxc.typing.TypeResolve.abstractFieldAllowsNoExpr(a, cff);
 	}
@@ -1167,7 +1437,8 @@ class ModuleLoader {
 	static function superHasInstanceField(sup:Null<{c:TClass, params:Array<T>}>, name:String):Bool {
 		var cur = sup;
 		while (cur != null) {
-			if (cur.c.fields.exists(name)) return true;
+			if (cur.c.fields.exists(name))
+				return true;
 			cur = cur.c.superClass;
 		}
 		return false;
@@ -1182,59 +1453,72 @@ class ModuleLoader {
 
 	public static function refreshClassFieldsFromCurrentDefines(ctx:Context, c:TClass):Array<ClassField> {
 		var file = c.module != null && c.module.extra != null ? c.module.extra.file : null;
-		if (file == null || file == "" || !FileSystem.exists(file)) return [];
+		if (file == null || file == "" || !FileSystem.exists(file))
+			return [];
 		var src = Position.getFileContent(file);
 		var pkg:Package = hxc.parser.Parser.parseModuleString(src, file, ctx.defines);
 		reportDisplayParseError(ctx, file);
-		if (!sameArray(pkg.pack, c.module.path.pack)) return [];
-		for (td in pkg.decls) switch (td.decl) {
-			case EClass(d):
-				var priv = hasClassFlag(d.dFlags, HPrivate);
-				var path:Path = priv
-					? {pack: c.module.path.pack.concat(["_" + c.module.path.name]), name: d.dName.name}
-					: {pack: c.module.path.pack, name: d.dName.name};
-				if (!sameClassPath(path, c.path)) continue;
-				var changed:Array<ClassField> = [];
-				var missing:Array<ClassField> = [];
-				var entry = ctx.declOf(c.path, "ModuleLoader.refreshClassFieldsFromCurrentDefines");
-				var oldD:Null<Definition<ClassFlag, Array<ClassField>>> = null;
-				if (entry != null) switch (entry.decl) {
-					case EClass(od): oldD = od;
-					case _:
-				}
-				for (cff in d.dData) {
-					if (!classHasFieldDeclaration(c, cff)) {
-						missing.push(cff);
-						changed.push(cff);
-					} else if (oldD != null && classFieldHasBody(cff)) {
-						for (i in 0...oldD.dData.length) {
-							var old = oldD.dData[i];
-							if (old.cffName.name == cff.cffName.name && classFieldIsStatic(c, old) == classFieldIsStatic(c, cff) && !classFieldHasBody(old)) {
-								oldD.dData[i] = cff;
-								changed.push(cff);
-								break;
+		if (!sameArray(pkg.pack, c.module.path.pack))
+			return [];
+		for (td in pkg.decls)
+			switch (td.decl) {
+				case EClass(d):
+					var priv = hasClassFlag(d.dFlags, HPrivate);
+					var path:Path = priv ? {pack: c.module.path.pack.concat(["_" + c.module.path.name]), name: d.dName.name} : {pack: c.module.path.pack,
+						name: d.dName.name};
+					if (!sameClassPath(path, c.path))
+						continue;
+					var changed:Array<ClassField> = [];
+					var missing:Array<ClassField> = [];
+					var entry = ctx.declOf(c.path, "ModuleLoader.refreshClassFieldsFromCurrentDefines");
+					var oldD:Null<Definition<ClassFlag, Array<ClassField>>> = null;
+					if (entry != null)
+						switch (entry.decl) {
+							case EClass(od): oldD = od;
+							case _:
+						}
+					for (cff in d.dData) {
+						if (!classHasFieldDeclaration(c, cff)) {
+							missing.push(cff);
+							changed.push(cff);
+						} else if (oldD != null && classFieldHasBody(cff)) {
+							for (i in 0...oldD.dData.length) {
+								var old = oldD.dData[i];
+								if (old.cffName.name == cff.cffName.name
+									&& classFieldIsStatic(c, old) == classFieldIsStatic(c, cff)
+									&& !classFieldHasBody(old)) {
+									oldD.dData[i] = cff;
+									changed.push(cff);
+									break;
+								}
 							}
 						}
 					}
-				}
-				if (missing.length > 0) {
-					registerFields(c, missing);
-					if (oldD != null)
-						for (cff in missing) oldD.dData.push(cff);
-				}
-				return changed;
-			case _:
-		}
+					if (missing.length > 0) {
+						registerFields(c, missing, ctx);
+						if (oldD != null)
+							for (cff in missing)
+								oldD.dData.push(cff);
+					}
+					return changed;
+				case _:
+			}
 		return [];
 	}
 
 	public static function registerFields(c:TClass, fields:Array<ClassField>, ?ctx:Context):Void {
 		function checkIfFeature(meta:Metadata):Array<String> {
-			for (m in meta) if (m.name == ":ifFeature")
-				return [for (p in m.params) switch (p.expr) {
-					case EConst(CString(s, _)): s;
-					case _: throw new ContextError("String expected", p.pos);
-				}];
+			for (m in meta)
+				if (m.name == ":ifFeature")
+					return [
+						for (p in m.params)
+							switch (p.expr) {
+								case EConst(CString(s, _)):
+									s;
+								case _:
+									throw new ContextError("String expected", p.pos);
+							}
+					];
 			return [];
 		}
 		var clIfFeature = checkIfFeature(c.meta);
@@ -1250,47 +1534,60 @@ class ModuleLoader {
 			var explicitPublic = false, explicitPrivate = false;
 			var overloadPos:Null<Position> = null;
 			var abstractPos:Null<Position> = null;
-			for (a in cff.cffAccess) switch (a.access) {
-				case AStatic: isStatic = true;
-				case AMacro: isMacroField = true;
-				case AExtern: isExtern = true;
-				case AFinal: isFinalField = true;
-				case APublic: explicitPublic = true;
-				case APrivate: explicitPrivate = true;
-				case AOverload: overloadPos = a.pos;
-				case AAbstract: abstractPos = a.pos;
-				case _:
-			}
+			for (a in cff.cffAccess)
+				switch (a.access) {
+					case AStatic:
+						isStatic = true;
+					case AMacro:
+						isMacroField = true;
+					case AExtern:
+						isExtern = true;
+					case AFinal:
+						isFinalField = true;
+					case APublic:
+						explicitPublic = true;
+					case APrivate:
+						explicitPrivate = true;
+					case AOverload:
+						overloadPos = a.pos;
+					case AAbstract:
+						abstractPos = a.pos;
+					case _:
+				}
 			// Apply deprecated :final and :extern metadata, warning only at real positions. One metadata
 			// traversal preserves warning order.
 			for (m in cff.cffMeta) {
-				var real = ctx != null && m.pos != null
-					&& !(m.pos.min < 0 && m.pos.max < 0 && m.pos.file == Position.nullPos.file);
+				var real = ctx != null && m.pos != null && !(m.pos.min < 0 && m.pos.max < 0 && m.pos.file == Position.nullPos.file);
 				switch (m.name) {
 					case ":final":
 						isFinalField = true;
-						if (real) ctx.warning(hxc.core.WarningList.Warning.WDeprecated,
-							hxc.core.WarningList.fromMeta(cff.cffMeta),
-							"`@:final` is deprecated in favor of `final`", m.pos);
+						if (real)
+							ctx.warning(hxc.core.WarningList.Warning.WDeprecated, hxc.core.WarningList.fromMeta(cff.cffMeta),
+								"`@:final` is deprecated in favor of `final`", m.pos);
 					case ":extern":
 						isExtern = true;
-						if (real) ctx.warning(hxc.core.WarningList.Warning.WDeprecated,
-							hxc.core.WarningList.fromMeta(cff.cffMeta),
-							"`@:extern` is deprecated in favor of `extern`", m.pos);
+						if (real)
+							ctx.warning(hxc.core.WarningList.Warning.WDeprecated, hxc.core.WarningList.fromMeta(cff.cffMeta),
+								"`@:extern` is deprecated in favor of `extern`", m.pos);
 					case _:
 				}
 			}
 			var isAbstractImplMember = false;
-			if (!isStatic) switch (c.kind) {
-				case KAbstractImpl(_): isStatic = true; isAbstractImplMember = true;
-				case _:
-			}
-			var isPublic = explicitPrivate ? false
-				: (explicitPublic
-					|| TypeFunctions.hasClassFlag(c, CExtern)
-					|| TypeFunctions.hasClassFlag(c, CInterface)
-					|| TypeFunctions.hasMeta(":publicFields", c.meta)
-					|| (switch (c.kind) { case KModuleFields(_): true; case _: false; }));
+			if (!isStatic)
+				switch (c.kind) {
+					case KAbstractImpl(_):
+						isStatic = true;
+						isAbstractImplMember = true;
+					case _:
+				}
+			var isPublic = explicitPrivate ? false : (explicitPublic
+				|| TypeFunctions.hasClassFlag(c, CExtern)
+				|| TypeFunctions.hasClassFlag(c, CInterface)
+				|| TypeFunctions.hasMeta(":publicFields", c.meta)
+				|| (switch (c.kind) {
+					case KModuleFields(_): true;
+					case _: false;
+				}));
 			// Store member macros among statics in the macro context, while isStatic remains false for
 			// member semantics and checks.
 			var addAsStatic = isStatic || (isMacroField && ctx != null && ctx.isMacro);
@@ -1303,43 +1600,66 @@ class ModuleLoader {
 			// A bodiless method's argument @:strict, which buildArgs never puts on a variable.
 			switch (cff.cffKind) {
 				case FFun(fd) if (fd.fExpr == null):
-					for (fa in fd.fArgs) for (m in fa.meta) if (m.name == ":strict") {
-						if (cf.hxcArgStrict == null) cf.hxcArgStrict = [];
-						cf.hxcArgStrict.push(m);
-					}
+					for (fa in fd.fArgs)
+						for (m in fa.meta)
+							if (m.name == ":strict") {
+								if (cf.hxcArgStrict == null)
+									cf.hxcArgStrict = [];
+								cf.hxcArgStrict.push(m);
+							}
 				case _:
 			}
 			// Every abstract MEMBER (declared in the impl class and not static) is CfImpl, whatever its
 			// kind.
-			if (isAbstractImplMember) TypeFunctions.addClassFieldFlag(cf, CfImpl);
+			if (isAbstractImplMember)
+				TypeFunctions.addClassFieldFlag(cf, CfImpl);
 			// Set CfEnum on synthesized :enum fields so reads inline-fold and patterns participate in
 			// exhaustiveness checks.
-			if (TypeFunctions.hasMeta(":enum", cff.cffMeta)) TypeFunctions.addClassFieldFlag(cf, CfEnum);
+			if (TypeFunctions.hasMeta(":enum", cff.cffMeta))
+				TypeFunctions.addClassFieldFlag(cf, CfEnum);
 			if (TypeFunctions.hasMeta(":generic", cff.cffMeta)) {
 				TypeFunctions.addClassFieldFlag(cf, CfGeneric);
 			}
-			if (isExtern) TypeFunctions.addClassFieldFlag(cf, CfExtern);
-			if (isFinalField) TypeFunctions.addClassFieldFlag(cf, CfFinal);
+			if (isExtern)
+				TypeFunctions.addClassFieldFlag(cf, CfExtern);
+			if (isFinalField)
+				TypeFunctions.addClassFieldFlag(cf, CfFinal);
 			if (c.module != null) {
-				for (s in clIfFeature) c.module.extra.ifFeature.unshift({name: s, cls: c, cf: cf, b: isStatic});
-				for (s in checkIfFeature(cff.cffMeta)) c.module.extra.ifFeature.unshift({name: s, cls: c, cf: cf, b: isStatic});
+				for (s in clIfFeature)
+					c.module.extra.ifFeature.unshift({
+						name: s,
+						cls: c,
+						cf: cf,
+						b: isStatic
+					});
+				for (s in checkIfFeature(cff.cffMeta))
+					c.module.extra.ifFeature.unshift({
+						name: s,
+						cls: c,
+						cf: cf,
+						b: isStatic
+					});
 			}
 			cf.kind = switch (cff.cffKind) {
 				case FFun(_):
 					var isInline = false, isDynamic = false, isMacro = false;
-					for (a in cff.cffAccess) switch (a.access) {
-						case AInline: isInline = true;
-						case ADynamic: isDynamic = true;
-						case AMacro: isMacro = true;
-						case _:
-					}
+					for (a in cff.cffAccess)
+						switch (a.access) {
+							case AInline: isInline = true;
+							case ADynamic: isDynamic = true;
+							case AMacro: isMacro = true;
+							case _:
+						}
 					Method(isMacro ? MethMacro : isInline ? MethInline : isDynamic ? MethDynamic : MethNormal);
 				case FVar(_, _):
 					// Inline variables are read-inline and write-never. Final instance fields permit constructor
 					// writes; final statics permit none, and both carry CfFinal.
 					var varInline = false;
-					for (a in cff.cffAccess) if (a.access == AInline) varInline = true;
-					varInline ? Var({read: AccInline, write: AccNever}) : isFinalField ? Var({read: AccNormal, write: isStatic ? AccNever : AccCtor}) : Var({read: AccNormal, write: AccNormal});
+					for (a in cff.cffAccess)
+						if (a.access == AInline)
+							varInline = true;
+					varInline ? Var({read: AccInline, write: AccNever}) : isFinalField ? Var({read: AccNormal,
+						write: isStatic ? AccNever : AccCtor}) : Var({read: AccNormal, write: AccNormal});
 				case FProp(get, set, _, _):
 					// Property reads and writes invoke get/set methods for AccCall. Defer display on accessor
 					// names to PConnectField so sibling accessor methods exist.
@@ -1362,20 +1682,27 @@ class ModuleLoader {
 					}
 					Var({read: vread, write: vwrite});
 			}
-			var isMethod = switch (cf.kind) { case Method(_): true; case _: false; };
+			var isMethod = switch (cf.kind) {
+				case Method(_): true;
+				case _: false;
+			};
 			// Without native overload support, do not flag constructors as CfOverload; merging duplicate
 			// constructors would create an unsupported shape. Record both errors without dropping the field.
 			if (overloadPos != null) {
 				if (ctx != null && ctx.platformConfig.supportsOverload) {
 					TypeFunctions.addClassFieldFlag(cf, CfOverload);
 				} else if (cf.name == "new") {
-					if (ctx != null) ctx.addDiagnostic("Invalid modifier: overload on constructor", overloadPos);
-					else throw new ContextError("Invalid modifier: overload on constructor", overloadPos);
+					if (ctx != null)
+						ctx.addDiagnostic("Invalid modifier: overload on constructor", overloadPos);
+					else
+						throw new ContextError("Invalid modifier: overload on constructor", overloadPos);
 				} else {
 					TypeFunctions.addClassFieldFlag(cf, CfOverload);
 					if (!TypeFunctions.hasClassFlag(c, CExtern) && !isExtern) {
-						if (ctx != null) ctx.addDiagnostic("Invalid modifier: overload is only supported on extern functions", overloadPos);
-						else throw new ContextError("Invalid modifier: overload is only supported on extern functions", overloadPos);
+						if (ctx != null)
+							ctx.addDiagnostic("Invalid modifier: overload is only supported on extern functions", overloadPos);
+						else
+							throw new ContextError("Invalid modifier: overload is only supported on extern functions", overloadPos);
 					}
 				}
 			}
@@ -1390,31 +1717,33 @@ class ModuleLoader {
 						TypeFunctions.addClassFieldFlag(cf, CfOverload);
 						break;
 					}
-				// abstract is not a constructor modifier, and dynamic cannot apply to an abstract member
-				// method.
-				if (abstractPos != null) {
-					if (cf.name == "new")
-						throw new ContextError("Invalid modifier: abstract on constructor", abstractPos);
-					// CfAbstract makes the C++ method virtual with a default body; without it, calls can target a
-					// null function field.
-					if (cf.kind.match(Method(_))) TypeFunctions.addClassFieldFlag(cf, CfAbstract);
-				}
-				// @:java.default off the field's metadata into fctx.default, and turns that into the
-				// CfDefault flag on the Java target. what puts the meta there: an interface method that
-				// carries a Code attribute in the jar is a default method. Without the flag every
-				// jar-loaded functional interface looks like it has several abstract methods, so registers
-				// it and no closure ever implements it.
-				if (TypeFunctions.hasMeta(":java.default", cf.meta)
-					&& ctx != null && ctx.platform == Java
-					&& TypeFunctions.hasClassFlag(c, CExtern) && TypeFunctions.hasClassFlag(c, CInterface))
-					TypeFunctions.addClassFieldFlag(cf, CfDefault);
-				if (TypeFunctions.hasClassFieldFlag(cf, CfImpl) && cf.kind.match(Method(MethDynamic)))
-					throw new ContextError("Invalid modifier: dynamic on method of abstract", cff.cffPos);
+			// abstract is not a constructor modifier, and dynamic cannot apply to an abstract member
+			// method.
+			if (abstractPos != null) {
+				if (cf.name == "new")
+					throw new ContextError("Invalid modifier: abstract on constructor", abstractPos);
+				// CfAbstract makes the C++ method virtual with a default body; without it, calls can target a
+				// null function field.
+				if (cf.kind.match(Method(_)))
+					TypeFunctions.addClassFieldFlag(cf, CfAbstract);
+			}
+			// @:java.default off the field's metadata into fctx.default, and turns that into the
+			// CfDefault flag on the Java target. what puts the meta there: an interface method that
+			// carries a Code attribute in the jar is a default method. Without the flag every
+			// jar-loaded functional interface looks like it has several abstract methods, so registers
+			// it and no closure ever implements it.
+			if (TypeFunctions.hasMeta(":java.default", cf.meta)
+				&& ctx != null
+				&& ctx.platform == Java
+				&& TypeFunctions.hasClassFlag(c, CExtern)
+				&& TypeFunctions.hasClassFlag(c, CInterface))
+				TypeFunctions.addClassFieldFlag(cf, CfDefault);
+			if (TypeFunctions.hasClassFieldFlag(cf, CfImpl) && cf.kind.match(Method(MethDynamic)))
+				throw new ContextError("Invalid modifier: dynamic on method of abstract", cff.cffPos);
 			// Keep the first overload method as primary and prepend subsequent methods and their overloads.
 			// Both primary and incoming methods must carry CfOverload.
 			var dupTable = isStatic ? c.statics : c.fields;
-			if (cf.name != "new" && TypeFunctions.hasClassFieldFlag(cf, CfOverload) && isMethod
-					&& dupTable.exists(cf.name)) {
+			if (cf.name != "new" && TypeFunctions.hasClassFieldFlag(cf, CfOverload) && isMethod && dupTable.exists(cf.name)) {
 				var mainf = dupTable.get(cf.name);
 				// The existing overload must also be a method with the modifier; report both conflicts at that
 				// existing field.
@@ -1431,7 +1760,8 @@ class ModuleLoader {
 			// methods with bodies, the body error takes precedence.
 			var hadFieldError = false;
 			function fieldError(msg:String, ep:Position):Void {
-				if (hadFieldError || ctx == null) return;
+				if (hadFieldError || ctx == null)
+					return;
 				hadFieldError = true;
 				// Choose the field's first error here, but defer reporting until the class build creates it.
 				ctx.deferFieldDiagnostic(c, msg, ep);
@@ -1439,11 +1769,14 @@ class ModuleLoader {
 			var isInterface = TypeFunctions.hasClassFlag(c, CInterface);
 			var inlineAcc:Null<PlacedAccess> = null;
 			var isMacroAcc = false;
-			for (acc in cff.cffAccess) switch (acc.access) {
-				case AInline: inlineAcc = acc;
-				case AMacro: isMacroAcc = true;
-				case _:
-			}
+			for (acc in cff.cffAccess)
+				switch (acc.access) {
+					case AInline:
+						inlineAcc = acc;
+					case AMacro:
+						isMacroAcc = true;
+					case _:
+				}
 			var bodyless = switch (cff.cffKind) {
 				case FFun(fd): fd.fExpr == null;
 				case _: true;
@@ -1473,65 +1806,84 @@ class ModuleLoader {
 					throw new ContextError("An interface cannot have a constructor", cff.cffPos);
 				if (!isStatic && cff.cffKind.match(FFun(_)) && !bodyless)
 					fieldError("An interface method cannot have a body", cff.cffPos);
-				if (inlineAcc != null) fieldError("Invalid modifier: inline on method of interface", cff.cffPos);
+				if (inlineAcc != null)
+					fieldError("Invalid modifier: inline on method of interface", cff.cffPos);
 			}
 			// Extern and interface bodies warn unless inline or macro. Require normally optional hints when
 			// no body can infer their types; inline extern expressions are exempt.
 			if (ctx != null) {
 				var fieldIsExtern = false;
-				for (acc in cff.cffAccess) if (acc.access == AExtern) fieldIsExtern = true;
+				for (acc in cff.cffAccess)
+					if (acc.access == AExtern)
+						fieldIsExtern = true;
 				var trulyExtern = (TypeFunctions.hasClassFlag(c, CExtern) || fieldIsExtern) && inlineAcc == null;
 				var needsHint = trulyExtern || isInterface;
 				var coreApi = TypeFunctions.hasMeta(":coreApi", c.meta);
 				var isFinalField = false;
-				for (acc in cff.cffAccess) if (acc.access == AFinal) isFinalField = true;
+				for (acc in cff.cffAccess)
+					if (acc.access == AFinal)
+						isFinalField = true;
 				var isEnumAbstractMember = switch (c.kind) {
 					case KAbstractImpl(ab): ab.isEnum;
 					case _: false;
 				};
 				var isAbstractFn = false;
-				for (acc in cff.cffAccess) if (acc.access == AAbstract) isAbstractFn = true;
+				for (acc in cff.cffAccess)
+					if (acc.access == AAbstract)
+						isAbstractFn = true;
 				function requireHint(th:Null<TypeHint>, hp:Position):Void {
-					if (th != null) return;
-					if (needsHint) ctx.addDiagnostic("Type required for extern classes and interfaces", hp);
-					else if (coreApi) ctx.addDiagnostic("Type required for core api classes", hp);
-					else if (isAbstractFn) ctx.addDiagnostic("Type required for abstract functions", hp);
+					if (th != null)
+						return;
+					if (needsHint)
+						ctx.addDiagnostic("Type required for extern classes and interfaces", hp);
+					else if (coreApi)
+						ctx.addDiagnostic("Type required for core api classes", hp);
+					else if (isAbstractFn)
+						ctx.addDiagnostic("Type required for abstract functions", hp);
 				}
-				if (cff.cffName.name != "__init__") switch (cff.cffKind) {
-					case FFun(fd):
-						// Constructor returns are implicitly Void and need no hint.
-						if (cff.cffName.name != "new") requireHint(fd.fType, cff.cffPos);
-						for (fa in fd.fArgs) requireHint(fa.type, fa.name.pos);
-					// Missing variable hints and initializers report at the name before extern checks. Bare
-					// enum-abstract variables are exempt because the abstract supplies their type and value.
-					case FVar(th, e) if (th == null && e == null && isEnumAbstractMember):
-					// Leave uninitialized finals to their earlier-priority check in the later phase.
-					case FVar(th, e) if (th == null && e == null && isFinalField):
-					// Report a missing inline initializer before checking its type hint, at the whole field.
-					case FVar(_, null) if (inlineAcc != null):
-						fieldError("Inline variable must be initialized", cff.cffPos);
-					case FVar(th, e) if (th == null && e == null):
-						fieldError("Variable requires type-hint or initialization", cff.cffName.pos);
-					case FProp(_, _, th, e) if (th == null && e == null):
-						throw new ContextError("Property requires type-hint or initialization", cff.cffPos);
-					// Initializers infer their types, a property's too: only functions require explicit hints
-					// here.
-					case FVar(_, _) | FProp(_, _, _, _):
-				}
+				if (cff.cffName.name != "__init__")
+					switch (cff.cffKind) {
+						case FFun(fd):
+							// Constructor returns are implicitly Void and need no hint.
+							if (cff.cffName.name != "new")
+								requireHint(fd.fType, cff.cffPos);
+							for (fa in fd.fArgs)
+								requireHint(fa.type, fa.name.pos);
+						// Missing variable hints and initializers report at the name before extern checks. Bare
+						// enum-abstract variables are exempt because the abstract supplies their type and value.
+						case FVar(th, e) if (th == null && e == null && isEnumAbstractMember):
+							// Leave uninitialized finals to their earlier-priority check in the later phase.
+						case FVar(th, e) if (th == null && e == null && isFinalField):
+							// Report a missing inline initializer before checking its type hint, at the whole field.
+						case FVar(_, null) if (inlineAcc != null):
+							fieldError("Inline variable must be initialized", cff.cffPos);
+						case FVar(th, e) if (th == null && e == null):
+							fieldError("Variable requires type-hint or initialization", cff.cffName.pos);
+						case FProp(_, _, th, e) if (th == null && e == null):
+							throw new ContextError("Property requires type-hint or initialization", cff.cffPos);
+						// Initializers infer their types, a property's too: only functions require explicit hints
+						// here.
+						case FVar(_, _) | FProp(_, _, _, _):
+					}
 			}
 			// Handle __init__ separately from ordinary extern-expression warnings.
-			if (ctx != null && !bodyless && inlineAcc == null && !isMacroAcc
-					&& cff.cffName.name != "__init__"
-					// Include a field's own extern modifier and the AExtern added to @:multiType constructors.
-					&& (isInterface || TypeFunctions.hasClassFlag(c, CExtern)
-						|| [for (acc in cff.cffAccess) if (acc.access == AExtern) true].length > 0))
+			if (ctx != null
+				&& !bodyless
+				&& inlineAcc == null
+				&& !isMacroAcc
+				&& cff.cffName.name != "__init__" // Include a field's own extern modifier and the AExtern added to @:multiType constructors.
+				&& (isInterface
+					|| TypeFunctions.hasClassFlag(c, CExtern)
+					|| [for (acc in cff.cffAccess) if (acc.access == AExtern) true].length > 0))
 				// Queue the extern-expression warning after the method's interface-body diagnostic.
-				ctx.deferFieldWarning(c, hxc.core.WarningList.Warning.WExternWithExpr, [],
-					"Extern non-inline function may not have an expression", cff.cffPos);
+				ctx.deferFieldWarning(c, hxc.core.WarningList.Warning.WExternWithExpr, [], "Extern non-inline function may not have an expression", cff.cffPos);
 			// Static interface fields warn before this error; instance interface fields report their body
 			// error before warning.
-			if (isInterface && isStatic && cff.cffName.name != "__init__"
-					&& !TypeFunctions.hasClassFlag(c, CExtern) && !TypeFunctions.hasMeta(":libType", c.meta))
+			if (isInterface
+				&& isStatic
+				&& cff.cffName.name != "__init__"
+				&& !TypeFunctions.hasClassFlag(c, CExtern)
+				&& !TypeFunctions.hasMeta(":libType", c.meta))
 				throw new ContextError("You can only declare static fields in extern interfaces", cff.cffPos);
 			// Inline variables must be static because their values are substituted without an instance.
 			if (inlineAcc != null && !isStatic && cff.cffKind.match(FVar(_, _)))
@@ -1539,18 +1891,19 @@ class ModuleLoader {
 			// Check final static methods during class build after heritage resolves; failed heritage must
 			// suppress field-modifier diagnostics. Method-only modifiers also reject variables and
 			// properties, except inline variables.
-			if (ctx != null && !TypeFunctions.hasClassFlag(c, CExtern)) for (acc in cff.cffAccess) {
-				var bad = switch [acc.access, cff.cffKind] {
-					case [APublic | APrivate | AStatic | AFinal | AExtern, _]: null;
-					case [ADynamic | AOverride | AMacro | AInline | AAbstract | AOverload, FFun(_)]: null;
-					case [AInline, FVar(_, _)]: null;
-					case [a, FVar(_, _)]: {name: accessName(a), kind: "variable"};
-					case [a, FProp(_, _, _, _)]: {name: accessName(a), kind: "property"};
-					case _: null;
-				};
-				if (bad != null)
-					ctx.addDiagnostic("Invalid accessor '" + bad.name + "' for " + bad.kind + " " + cff.cffName.name, acc.pos);
-			}
+			if (ctx != null && !TypeFunctions.hasClassFlag(c, CExtern))
+				for (acc in cff.cffAccess) {
+					var bad = switch [acc.access, cff.cffKind] {
+						case [APublic | APrivate | AStatic | AFinal | AExtern, _]: null;
+						case [ADynamic | AOverride | AMacro | AInline | AAbstract | AOverload, FFun(_)]: null;
+						case [AInline, FVar(_, _)]: null;
+						case [a, FVar(_, _)]: {name: accessName(a), kind: "variable"};
+						case [a, FProp(_, _, _, _)]: {name: accessName(a), kind: "property"};
+						case _: null;
+					};
+					if (bad != null)
+						ctx.addDiagnostic("Invalid accessor '" + bad.name + "' for " + bad.kind + " " + cff.cffName.name, acc.pos);
+				}
 			// Check static/instance collisions during class build after heritage resolves; statics also
 			// check inherited instance fields. Constructors, __init__, externs and native classes are
 			// exempt. Duplicate checks exclude merged method overloads and declaration-only abstract
@@ -1564,8 +1917,8 @@ class ModuleLoader {
 				};
 				// Drop duplicate declarations during registration but defer their diagnostics until class
 				// build.
-				ctx.deferFieldDiagnostic(c, "Duplicate " + kindPath.kind + " field declaration : "
-					+ hxc.core.Globals.sTypePath(kindPath.path) + "." + cf.name, cf.namePos);
+				ctx.deferFieldDiagnostic(c,
+					"Duplicate " + kindPath.kind + " field declaration : " + hxc.core.Globals.sTypePath(kindPath.path) + "." + cf.name, cf.namePos);
 				ctx.droppedFieldDecls.set(cff, true);
 				continue;
 			}
@@ -1574,8 +1927,7 @@ class ModuleLoader {
 				// enters the field table.
 				if (c.initField != null) {
 					if (ctx != null) {
-						ctx.deferFieldDiagnostic(c, "Duplicate class field declaration : "
-							+ hxc.core.Globals.sTypePath(c.path) + "." + cf.name, cf.namePos);
+						ctx.deferFieldDiagnostic(c, "Duplicate class field declaration : " + hxc.core.Globals.sTypePath(c.path) + "." + cf.name, cf.namePos);
 						ctx.droppedFieldDecls.set(cff, true);
 					}
 					continue;
@@ -1584,7 +1936,8 @@ class ModuleLoader {
 			} else if (addAsStatic) {
 				c.statics.set(cf.name, cf);
 				c.orderedStatics.push(cf);
-				if (declOnly) declOnlyCfs.set(cf, true);
+				if (declOnly)
+					declOnlyCfs.set(cf, true);
 			} else if (cf.name == "new") {
 				// Every constructor declared over the final constructor of a non-extern superclass is
 				// reported (as a printed error), once heritage is known.
@@ -1592,8 +1945,10 @@ class ModuleLoader {
 					var ctorField = cf;
 					ctx.deferFieldCheck(c, function() {
 						var sup = c.superClass;
-						if (sup != null && sup.c.constructor != null && !TypeFunctions.hasClassFlag(sup.c, CExtern)
-								&& TypeFunctions.hasClassFieldFlag(sup.c.constructor, CfFinal))
+						if (sup != null
+							&& sup.c.constructor != null
+							&& !TypeFunctions.hasClassFlag(sup.c, CExtern)
+							&& TypeFunctions.hasClassFieldFlag(sup.c.constructor, CfFinal))
 							ctx.addPrintedError("Cannot override final constructor", ctorField.pos);
 					});
 				}
@@ -1623,20 +1978,29 @@ class ModuleLoader {
 
 	static function accessName(a:Access):String {
 		return switch (a) {
-			case APublic: "public"; case APrivate: "private"; case AStatic: "static";
-			case AOverride: "override"; case ADynamic: "dynamic"; case AInline: "inline";
-			case AMacro: "macro"; case AFinal: "final"; case AExtern: "extern";
-			case AAbstract: "abstract"; case AOverload: "overload";
+			case APublic: "public";
+			case APrivate: "private";
+			case AStatic: "static";
+			case AOverride: "override";
+			case ADynamic: "dynamic";
+			case AInline: "inline";
+			case AMacro: "macro";
+			case AFinal: "final";
+			case AExtern: "extern";
+			case AAbstract: "abstract";
+			case AOverload: "overload";
 		};
 	}
 
 	// The accessor field the identifier names answers through the field display, as the class's own (Self),
 	// static or member as the property is.
 	static function delayAccessorDisplay(ctx:Context, c:TClass, name:String, p:Position, isStatic:Bool):Void {
-		if (ctx == null) return;
+		if (ctx == null)
+			return;
 		ctx.delay(Context.PConnectField, function() {
 			var cf = isStatic ? c.statics.get(name) : c.fields.get(name);
-			if (cf == null) return;
+			if (cf == null)
+				return;
 			hxc.typing.Typer.displayField(hxc.core.CompletionItem.ClassFieldOrigin.Self(TClassDecl(c)),
 				isStatic ? hxc.core.Type.ClassFieldScope.CFSStatic : hxc.core.Type.ClassFieldScope.CFSMember, cf, p);
 		});
@@ -1682,10 +2046,12 @@ class ModuleLoader {
 	// entries the reused context still refers to. Reported at the module's position - for
 	// Context.defineModule its first definition's.
 	static function checkModuleTypes(ctx:Context, m:ModuleDef, mt:ModuleType, ?pos:Position):Void {
-		if (pos == null) pos = Position.nullPos;
+		if (pos == null)
+			pos = Position.nullPos;
 		var key = Context.pathKey(TypeFunctions.tPath(mt));
 		var prev = ctx.typeToModule.get(key);
-		if (prev == null || ctx.typeToModuleEpoch.get(key) != ctx.compilationEpoch) return;
+		if (prev == null || ctx.typeToModuleEpoch.get(key) != ctx.compilationEpoch)
+			return;
 		// There is no same-module exemption: `Context.defineType` of a name already defined this
 		// compilation - the same module path included - is "Type name X is redefined from module X
 		// (<sign>)". The lookup below reads the module the name was registered by, so the caller
@@ -1694,17 +2060,17 @@ class ModuleLoader {
 		var hex1 = m.extra != null && m.extra.sign != null ? m.extra.sign : "";
 		var hex2 = mPrev != null && mPrev.extra != null && mPrev.extra.sign != null ? mPrev.extra.sign : "";
 		if (Context.pathKey(prev) != Context.pathKey(m.path)
-				&& Context.sTypePath(prev).toLowerCase() == Context.sTypePath(m.path).toLowerCase())
-			throw new ContextError("Module " + Context.sTypePath(prev) + " is loaded with a different case than "
-				+ Context.sTypePath(m.path), pos);
+			&& Context.sTypePath(prev).toLowerCase() == Context.sTypePath(m.path).toLowerCase())
+			throw new ContextError("Module " + Context.sTypePath(prev) + " is loaded with a different case than " + Context.sTypePath(m.path), pos);
 		var s = hex1 == hex2 ? hex1 : "was " + hex2 + ", is " + hex1;
-		throw new ContextError("Type name " + Context.sTypePath(TypeFunctions.tPath(mt))
-			+ " is redefined from module " + Context.sTypePath(prev) + " (" + s + ")", pos);
+		throw new ContextError("Type name " + Context.sTypePath(TypeFunctions.tPath(mt)) + " is redefined from module " + Context.sTypePath(prev) + " (" + s
+			+ ")", pos);
 	}
 
 	static function addModule(ctx:Context, m:ModuleDef, ?pos:Position):Void {
 		// The names are checked against what the tables hold before this module replaces it.
-		for (mt in m.types) checkModuleTypes(ctx, m, mt, pos);
+		for (mt in m.types)
+			checkModuleTypes(ctx, m, mt, pos);
 		ctx.moduleLut.set(Context.pathKey(m.path), m);
 		ctx.modules.push(m);
 		for (mt in m.types) {
@@ -1721,13 +2087,14 @@ class ModuleLoader {
 	}
 
 	static function handleImportHx(ctx:Context, m:ModuleDef, decls:Array<TypeDecl>, ?p:Position):Array<TypeDecl> {
-		if (p == null) p = Position.nullPos;
+		if (p == null)
+			p = Position.nullPos;
 		// The file's path parts, module name dropped, innermost first: one import.hx per package level and
 		// one more, while there are directories left.
 		var file = m.extra.file == null ? "" : m.extra.file;
-		var parts = file.length > 3 && file.substr(file.length - 3) == ".hx"
-			? StringTools.replace(file.substr(0, file.length - 3), "\\", "/").split("/")
-			: (file == "" ? [] : file.split("."));
+		var parts = file.length > 3
+			&& file.substr(file.length - 3) == ".hx" ? StringTools.replace(file.substr(0, file.length - 3), "\\", "/")
+				.split("/") : (file == "" ? [] : file.split("."));
 		parts.reverse();
 		var pathSplit = parts.length == 0 ? [] : parts.slice(1);
 		var sep = Sys.systemName() == "Windows" ? "\\" : "/";
@@ -1740,11 +2107,13 @@ class ModuleLoader {
 		var candidates:Array<String> = [];
 		var pi = 0;
 		for (_ in 0...m.path.pack.length) {
-			if (pi >= pathSplit.length) break;
+			if (pi >= pathSplit.length)
+				break;
 			candidates.push(join(pathSplit.slice(pi)));
 			pi++;
 		}
-		if (pi >= m.path.pack.length) candidates.push(join(pathSplit.slice(pi)));
+		if (pi >= m.path.pack.length)
+			candidates.push(join(pathSplit.slice(pi)));
 		// makeImportModule: the parsed declarations go to the parser cache and a module named by the file
 		// path itself registers for the file.
 		function makeImportModule(path:String, r:Array<TypeDecl>):ModuleDef {
@@ -1761,15 +2130,18 @@ class ModuleLoader {
 			var mimport = r == null ? null : ctx.moduleLut.get(Context.pathKey({pack: [], name: path}));
 			if (r != null && mimport != null) {
 				// A file met before is not read again; one that exists makes the module depend on it.
-				if (mimport.extra.kind != MFake) addDependency(m, mimport);
+				if (mimport.extra.kind != MFake)
+					addDependency(m, mimport);
 			} else if (FileSystem.exists(candidate) && !FileSystem.isDirectory(candidate)) {
 				// Read like any module: a display request's unsaved import.hx is what applies, not the copy
 				// on disk.
 				var pkg = parseModuleFile(ctx, moduleFileContent(ctx, path), path);
-				for (decl in pkg.decls) switch (decl.decl) {
-					case EImport(_) | EUsing(_):
-					case _: throw new TypingError("Only import and using is allowed in import.hx files", decl.pos);
-				}
+				for (decl in pkg.decls)
+					switch (decl.decl) {
+						case EImport(_) | EUsing(_):
+						case _:
+							throw new TypingError("Only import and using is allowed in import.hx files", decl.pos);
+					}
 				r = pkg.decls;
 				addDependency(m, makeImportModule(path, r));
 			} else {
@@ -1785,10 +2157,12 @@ class ModuleLoader {
 	// Every class's build is queued as its declaration is reached, an abstract's implementation included
 	// (it is declared right after the abstract).
 	static function queueClassBuilds(ctx:Context, decls:Array<ModuleType>):Void {
-		for (mt in decls) switch (mt) {
-			case TClassDecl(c): hxc.typing.TypeFields.queueClassBuild(ctx, c);
-			case _:
-		}
+		for (mt in decls)
+			switch (mt) {
+				case TClassDecl(c):
+					hxc.typing.TypeFields.queueClassBuild(ctx, c);
+				case _:
+			}
 	}
 
 	// Make module, register, build types.
@@ -1797,7 +2171,10 @@ class ModuleLoader {
 	static function typeModule(ctx:Context, mpath:Path, file:String, tdecls:Array<TypeDecl>, ?p:Position):ModuleDef {
 		var savedPass = ctx.currentPass;
 		ctx.currentPass = Context.PBuildModule;
-		var m = try typeModuleInner(ctx, mpath, file, tdecls, p) catch (e:Dynamic) { ctx.currentPass = savedPass; throw e; };
+		var m = try typeModuleInner(ctx, mpath, file, tdecls, p) catch (e:Dynamic) {
+			ctx.currentPass = savedPass;
+			throw e;
+		};
 		ctx.currentPass = savedPass;
 		return m;
 	}
@@ -1816,7 +2193,12 @@ class ModuleLoader {
 			addDependency(m, std);
 			var old = ctx.currentModule;
 			ctx.currentModule = m;
-			try hxc.typing.Typeload.loadCoreType(ctx, "String") catch (e:Dynamic) { ctx.currentModule = old; throw e; }
+			try
+				hxc.typing.Typeload.loadCoreType(ctx, "String")
+			catch (e:Dynamic) {
+				ctx.currentModule = old;
+				throw e;
+			}
 			ctx.currentModule = old;
 		}
 		// The type parameters are typed here, after the module's types and before any import, so is where
@@ -1828,31 +2210,41 @@ class ModuleLoader {
 			// order: when one raises, its own type and every later one have none yet.
 			function setParams(mt:ModuleType, ps:TypeParams):Void {
 				switch (mt) {
-					case TClassDecl(c): c.params = ps;
-					case TEnumDecl(e): e.params = ps;
-					case TTypeDecl(t): t.params = ps;
-					case TAbstractDecl(a): a.params = ps;
+					case TClassDecl(c):
+						c.params = ps;
+					case TEnumDecl(e):
+						e.params = ps;
+					case TTypeDecl(t):
+						t.params = ps;
+					case TAbstractDecl(a):
+						a.params = ps;
 				}
 			}
 			var cleared:Array<{mt:ModuleType, ps:TypeParams}> = [];
 			for (mt in m.types) {
 				var inf = TypeFunctions.tInfos(mt);
-				if (cleared.length == 0 && Context.pathKey(inf.path) != Context.pathKey(tpd.owner)) continue;
+				if (cleared.length == 0 && Context.pathKey(inf.path) != Context.pathKey(tpd.owner))
+					continue;
 				cleared.push({mt: mt, ps: inf.params});
 				setParams(mt, []);
 			}
 			// ...and it runs before module typing has reached any import.
 			var imps = ctx.moduleImports.get(Context.pathKey(m.path));
 			var oldAt = imps == null ? -1 : imps.pathDisplayAt;
-			if (imps != null) imps.pathDisplayAt = 0;
+			if (imps != null)
+				imps.pathDisplayAt = 0;
 			function restore():Void {
-				for (x in cleared) setParams(x.mt, x.ps);
-				if (imps != null) imps.pathDisplayAt = oldAt;
+				for (x in cleared)
+					setParams(x.mt, x.ps);
+				if (imps != null)
+					imps.pathDisplayAt = oldAt;
 			}
 			var old = ctx.currentModule;
 			ctx.currentModule = m;
 			hxc.typing.TypeResolve.moduleLevelRaise++;
-			try hxc.typing.Typeload.displayTypeInScope(ctx, tpd.t, tpd.p, tpd.scope) catch (e:Dynamic) {
+			try
+				hxc.typing.Typeload.displayTypeInScope(ctx, tpd.t, tpd.p, tpd.scope)
+			catch (e:Dynamic) {
 				hxc.typing.TypeResolve.moduleLevelRaise--;
 				ctx.currentModule = old;
 				restore();
@@ -1882,7 +2274,8 @@ class ModuleLoader {
 	// the one being typed. Only a module with no file at all keeps the placeholder.
 	static function macroDefFile(ctx:Context, mdep:Null<ModuleDef>):String {
 		var src = mdep != null ? mdep : ctx.currentModule;
-		if (src == null || src.extra == null) return "<macro>";
+		if (src == null || src.extra == null)
+			return "<macro>";
 		var f = src.extra.file;
 		return (f == null || f == "") ? "<macro>" : f;
 	}
@@ -1898,27 +2291,62 @@ class ModuleLoader {
 		// The path check applies to Context.defineType too.
 		checkModulePath(ctx, mpath, pos);
 		m.extra.kind = MFake;
-		if (debugTnf) Sys.println("[tnf] CLEAR " + (ctx.isMacro ? "macro" : "host") + " define");
+		if (debugTnf)
+			Sys.println("[tnf] CLEAR " + (ctx.isMacro ? "macro" : "host") + " define");
 		ctx.moduleNonexistentLut.clear(); // Clear the host and macro worlds' shared memo in place.
 		return m;
 	}
 
 	/** Add macro-created declarations to an existing module without replacing its types. */
-	public static function addTypeDeclsToModule(ctx:Context, m:ModuleDef, types:Array<TypeDecl>, imports:Array<Import>, usings:Array<PlacedTypePath>, pos:Position):Array<ModuleType> {
+	public static function addTypeDeclsToModule(ctx:Context, m:ModuleDef, types:Array<TypeDecl>, imports:Array<Import>, usings:Array<PlacedTypePath>,
+			pos:Position):Array<ModuleType> {
 		var decls:Array<TypeDecl> = [];
-		for (imp in imports) decls.push({decl: EImport(imp), pos: pos});
+		for (imp in imports)
+			decls.push({decl: EImport(imp), pos: pos});
 		for (u in usings) {
 			var names = u.path.tpackage.concat([u.path.tname]);
-			if (u.path.tsub != null) names.push(u.path.tsub);
-			decls.push({decl: EUsing([for (n in names) ({name: n, pos: u.pos} : PlacedName)]), pos: u.pos});
+			if (u.path.tsub != null)
+				names.push(u.path.tsub);
+			decls.push({decl: EUsing([
+				for (n in names) ({
+					name:n, pos:u.pos
+				} : PlacedName)
+			]), pos: u.pos});
 		}
 		decls = decls.concat(types);
 		var old = m.types;
+		var key = Context.pathKey(m.path);
+		var prevImports = ctx.moduleImports.get(key);
 		createModuleTypes(ctx, m, handleImportHx(ctx, m, decls));
+		if (prevImports != null) {
+			var newImports = ctx.moduleImports.get(key);
+			if (newImports != null && newImports != prevImports) {
+				for (k in newImports.names.keys())
+					prevImports.names.set(k, newImports.names.get(k));
+				for (o in newImports.order)
+					prevImports.order.push(o);
+				for (w in newImports.wildcards)
+					prevImports.wildcards.push(w);
+				for (u in newImports.usings)
+					prevImports.usings.push(u);
+				for (k in newImports.globals.keys())
+					prevImports.globals.set(k, newImports.globals.get(k));
+				for (ri in newImports.rawImports)
+					prevImports.rawImports.push(ri);
+				for (ru in newImports.rawUsings)
+					prevImports.rawUsings.push(ru);
+				for (uc in newImports.usingClasses)
+					prevImports.usingClasses.push(uc);
+				for (ip in newImports.importPositions)
+					prevImports.importPositions.push(ip);
+				ctx.moduleImports.set(key, prevImports);
+			} else if (newImports == null) {
+				ctx.moduleImports.set(key, prevImports);
+			}
+		}
 		var added = m.types;
 		m.types = old.concat(added);
 		for (mt in added) {
-			m.types.push(mt);
 			ctx.types.push(mt);
 			checkModuleTypes(ctx, m, mt, pos);
 			ctx.typeToModule.set(Context.pathKey(TypeFunctions.tPath(mt)), m.path);
@@ -1928,13 +2356,20 @@ class ModuleLoader {
 	}
 
 	/** Register a macro-created module (`Context.defineModule`) from decoded AST declarations. */
-	public static function defineModuleDecls(ctx:Context, mpath:Path, types:Array<TypeDecl>, imports:Array<Import>, usings:Array<PlacedTypePath>, pos:Position, ?mdep:ModuleDef):ModuleDef {
+	public static function defineModuleDecls(ctx:Context, mpath:Path, types:Array<TypeDecl>, imports:Array<Import>, usings:Array<PlacedTypePath>,
+			pos:Position, ?mdep:ModuleDef):ModuleDef {
 		var decls:Array<TypeDecl> = [];
-		for (imp in imports) decls.push({decl: EImport(imp), pos: pos});
+		for (imp in imports)
+			decls.push({decl: EImport(imp), pos: pos});
 		for (u in usings) {
 			var names = u.path.tpackage.concat([u.path.tname]);
-			if (u.path.tsub != null) names.push(u.path.tsub);
-			decls.push({decl: EUsing([for (n in names) ({name: n, pos: u.pos} : PlacedName)]), pos: u.pos});
+			if (u.path.tsub != null)
+				names.push(u.path.tsub);
+			decls.push({decl: EUsing([
+				for (n in names) ({
+					name:n, pos:u.pos
+				} : PlacedName)
+			]), pos: u.pos});
 		}
 		decls = decls.concat(types);
 		// Use the calling module's file, as defineTypeDecl does.
@@ -1942,7 +2377,8 @@ class ModuleLoader {
 		// The path check reports at the first decoded type's position.
 		checkModulePath(ctx, mpath, types.length > 0 ? types[0].pos : pos);
 		m.extra.kind = MFake;
-		if (debugTnf) Sys.println("[tnf] CLEAR " + (ctx.isMacro ? "macro" : "host") + " define");
+		if (debugTnf)
+			Sys.println("[tnf] CLEAR " + (ctx.isMacro ? "macro" : "host") + " define");
 		ctx.moduleNonexistentLut.clear(); // Clear the host and macro worlds' shared memo in place.
 		return m;
 	}
@@ -1973,26 +2409,32 @@ class ModuleLoader {
 
 	// The package name check, invalid characters included.
 	static function packagePartError(x:String):Null<String> {
-		if (x.length == 0) return "Package name must not be empty";
+		if (x.length == 0)
+			return "Package name must not be empty";
 		var c0 = x.charCodeAt(0);
-		if ((c0 < "a".code || c0 > "z".code) && c0 != "_".code) return "Package name must start with a lowercase letter";
+		if ((c0 < "a".code || c0 > "z".code) && c0 != "_".code)
+			return "Package name must start with a lowercase letter";
 		for (i in 1...x.length) {
 			var c = x.charCodeAt(i);
-			var ok = (c >= "A".code && c <= "Z".code) || (c >= "a".code && c <= "z".code)
-				|| (c >= "0".code && c <= "9".code) || c == "_".code || c == ".".code;
-			if (!ok) return "Invalid character: " + hxc.core.StringHelper.sEscape(x.charAt(i));
+			var ok = (c >= "A".code && c <= "Z".code) || (c >= "a".code && c <= "z".code) || (c >= "0".code && c <= "9".code) || c == "_".code || c == ".".code;
+			if (!ok)
+				return "Invalid character: " + hxc.core.StringHelper.sEscape(x.charAt(i));
 		}
 		return null;
 	}
 
 	// Identifier validity by character shape only; keyword names cannot reach a module path.
 	static function isValidIdentName(s:String):Bool {
-		if (s.length == 0) return false;
-		inline function isAlphaUnderscore(c:Int) return (c >= "a".code && c <= "z".code) || (c >= "A".code && c <= "Z".code) || c == "_".code;
-		if (!isAlphaUnderscore(s.charCodeAt(0))) return false;
+		if (s.length == 0)
+			return false;
+		inline function isAlphaUnderscore(c:Int)
+			return (c >= "a".code && c <= "z".code) || (c >= "A".code && c <= "Z".code) || c == "_".code;
+		if (!isAlphaUnderscore(s.charCodeAt(0)))
+			return false;
 		for (i in 1...s.length) {
 			var c = s.charCodeAt(i);
-			if (!isAlphaUnderscore(c) && !(c >= "0".code && c <= "9".code)) return false;
+			if (!isAlphaUnderscore(c) && !(c >= "0".code && c <= "9".code))
+				return false;
 		}
 		return true;
 	}
@@ -2009,7 +2451,8 @@ class ModuleLoader {
 	// Record mdep in m's deps (self and null-module loads record nothing).
 	// The null module, the host typer's module, records none.
 	public static function addDependency(m:Null<ModuleDef>, mdep:ModuleDef):Void {
-		if (m == null || m == TypeFunctions.nullModule || m == mdep) return;
+		if (m == null || m == TypeFunctions.nullModule || m == mdep)
+			return;
 		if (traceDeps)
 			Sys.println("[dep] " + m.path.pack.concat([m.path.name]).join(".") + " -> " + mdep.path.pack.concat([mdep.path.name]).join("."));
 		m.extra.deps.set(mdep.id, mdep);
@@ -2031,11 +2474,10 @@ class ModuleLoader {
 	// that does not parse is ParseError, no declarations.
 	static function parseHook(ctx:Context, file:String, p:Position):Array<hxc.ast.Ast.TypeDecl> {
 		var cached = hxc.context.ServerCache.cachedParse(ctx, file);
-		if (cached != null) return cached;
+		if (cached != null)
+			return cached;
 		var src = try moduleFileContent(ctx, file) catch (_:Dynamic) throw new ContextError("Could not open " + file, p);
-		var pkg = try parseModuleFile(ctx, src, file, false)
-			catch (_:hxc.parser.ParserError) return []
-			catch (_:hxc.parser.LexerError) return [];
+		var pkg = try parseModuleFile(ctx, src, file, false) catch (_:hxc.parser.ParserError) return [] catch (_:hxc.parser.LexerError) return [];
 		hxc.context.ServerCache.cacheParsedFile(ctx, file, pkg.pack, pkg.decls);
 		return pkg.decls;
 	}
@@ -2062,14 +2504,17 @@ class ModuleLoader {
 				case EStatic(def): def.dMeta;
 				case EImport(_) | EUsing(_): continue;
 			};
-			for (mm in meta) if (mm.name == ":noPackageRestrict") return true;
+			for (mm in meta)
+				if (mm.name == ":noPackageRestrict")
+					return true;
 			return false;
 		}
 		return false;
 	}
 
 	static function addForbidReference(fp:hxc.core.TypingError.ForbidPackage, p:Position):Void {
-		if (p != null && !(p.file == Position.nullPos.file && p.min < 0 && p.max < 0)) fp.addReference(p);
+		if (p != null && !(p.file == Position.nullPos.file && p.min < 0 && p.max < 0))
+			fp.addReference(p);
 	}
 
 	public static function loadModule(ctx:Context, m:Path, p:Position):ModuleDef {
@@ -2113,14 +2558,18 @@ class ModuleLoader {
 		var existing = ctx.moduleLut.get(key);
 		// Every module load records the loaded module as a dependency of the requesting module.
 		if (existing != null) {
-			if (ctx.isMacro && hxc.context.ServerCache.enabled) hxc.context.ServerCache.markMacroModuleReused(ctx, existing);
+			if (ctx.isMacro && hxc.context.ServerCache.enabled)
+				hxc.context.ServerCache.markMacroModuleReused(ctx, existing);
 			addDependency(ctx.currentModule, existing);
 			return existing;
 		}
 		// While a compilation server request runs, a cache-valid module is reused instead of parsed.
 		if (hxc.context.ServerCache.enabled) {
 			var cached = hxc.context.ServerCache.typeModule(ctx, m, p);
-			if (cached != null) { addDependency(ctx.currentModule, cached); return cached; }
+			if (cached != null) {
+				addDependency(ctx.currentModule, cached);
+				return cached;
+			}
 		}
 		// While a module is being RETYPED nothing new may be loaded - a path that is not already cached is
 		// what tells the retyper its signature depends on something the compilation no longer has (Could
@@ -2128,7 +2577,15 @@ class ModuleLoader {
 		if (loadOnlyCachedModules)
 			return null;
 		if (ctx.moduleNonexistentLut.exists(key)) {
-			if (debugTnf) Sys.println("[tnf] memo-hit " + (ctx.isMacro ? "macro" : "host") + " " + key + " n=" + Lambda.count(ctx.moduleNonexistentLut) + " from=" + (ctx.currentModule == null ? "null" : hxc.core.Globals.sTypePath(ctx.currentModule.path)));
+			if (debugTnf)
+				Sys.println("[tnf] memo-hit "
+					+ (ctx.isMacro ? "macro" : "host")
+					+ " "
+					+ key
+					+ " n="
+					+ Lambda.count(ctx.moduleNonexistentLut)
+					+ " from="
+					+ (ctx.currentModule == null ? "null" : hxc.core.Globals.sTypePath(ctx.currentModule.path)));
 			return null;
 		}
 
@@ -2140,10 +2597,24 @@ class ModuleLoader {
 			// Nothing to parse, so the extern-type loaders get a turn. The first one that answers names the
 			// module's file; only an exhausted list is not-found.
 			file = null;
-			if (debugTnf) Sys.println("[tnf] miss " + (ctx.isMacro ? "macro" : "host") + " " + key + " hooks=" + ctx.loadExternType.length + " n=" + Lambda.count(ctx.moduleNonexistentLut) + " from=" + (ctx.currentModule == null ? "null" : hxc.core.Globals.sTypePath(ctx.currentModule.path)));
+			if (debugTnf)
+				Sys.println("[tnf] miss "
+					+ (ctx.isMacro ? "macro" : "host")
+					+ " "
+					+ key
+					+ " hooks="
+					+ ctx.loadExternType.length
+					+ " n="
+					+ Lambda.count(ctx.moduleNonexistentLut)
+					+ " from="
+					+ (ctx.currentModule == null ? "null" : hxc.core.Globals.sTypePath(ctx.currentModule.path)));
 			for (h in ctx.loadExternType) {
 				var r = h.load(m, p);
-				if (r != null) { file = h.name; externDecls = r; break; }
+				if (r != null) {
+					file = h.name;
+					externDecls = r;
+					break;
+				}
 			}
 			if (externDecls == null) {
 				ctx.moduleNonexistentLut.set(key, true);
@@ -2154,7 +2625,10 @@ class ModuleLoader {
 		// The decls the loader produced are typed as an extern module.
 		if (externDecls != null) {
 			var requester0 = ctx.currentModule;
-			var loaded0 = try typeModule(ctx, m, file, externDecls, p) catch (fp:hxc.core.TypingError.ForbidPackage) { addForbidReference(fp, p); throw fp; };
+			var loaded0 = try typeModule(ctx, m, file, externDecls, p) catch (fp:hxc.core.TypingError.ForbidPackage) {
+				addForbidReference(fp, p);
+				throw fp;
+			};
 			loaded0.extra.kind = MExtern;
 			addDependency(requester0, loaded0);
 			return loaded0;
@@ -2176,7 +2650,8 @@ class ModuleLoader {
 			|| Lambda.exists(ctx.fileContents, fc -> hxc.core.PathKey.same(fc.file, file));
 		var cachedPkg = isDisplayFile ? null : hxc.context.ServerCache.cachedFile(ctx, file);
 		var pkg:Package;
-		if (cachedPkg != null) pkg = {pack: cachedPkg.pack, decls: cachedPkg.decls};
+		if (cachedPkg != null)
+			pkg = {pack: cachedPkg.pack, decls: cachedPkg.decls};
 		else {
 			var src = try moduleFileContent(ctx, file) catch (_:Dynamic) throw new ContextError("Could not open " + file, p);
 			pkg = parseModuleFile(ctx, src, file, false);
@@ -2191,20 +2666,20 @@ class ModuleLoader {
 			// (a null position), and both are RECORDED and let typing continue rather than aborting - the
 			// compile goes on to report what the mismatched module could not resolve.
 			if (p == null || (p.min < 0 && p.max < 0 && p.file == Position.nullPos.file)) {
-				ctx.addDiagnostic("Invalid commandline class : " + Context.sTypePath(m)
-					+ " should be " + Context.sTypePath({pack: pkg.pack, name: m.name}), p);
+				ctx.addDiagnostic("Invalid commandline class : " + Context.sTypePath(m) + " should be " + Context.sTypePath({pack: pkg.pack, name: m.name}), p);
 			} else {
-				var spack = function(l:Array<String>)
-					return l.length == 0 ? "`package;`" : "`package " + l.join(".") + ";`";
-				ctx.addDiagnostic(spack(pkg.pack) + " in " + file + " should be " + spack(m.pack),
-					new Position(p.file, p.min, p.min));
+				var spack = function(l:Array<String>) return l.length == 0 ? "`package;`" : "`package " + l.join(".") + ";`";
+				ctx.addDiagnostic(spack(pkg.pack) + " in " + file + " should be " + spack(m.pack), new Position(p.file, p.min, p.min));
 			}
 		}
 		var requester = ctx.currentModule;
 		// A forbidden package met while typing this module adds the position this module was requested at
 		// ("referenced here"), unless that is the null position.
 		var decls = sameArray(remap, m.pack) ? pkg.decls : remapDecls(pkg.decls, remap, m);
-		var loaded = try typeModule(ctx, m, file, decls, p) catch (fp:hxc.core.TypingError.ForbidPackage) { addForbidReference(fp, p); throw fp; };
+		var loaded = try typeModule(ctx, m, file, decls, p) catch (fp:hxc.core.TypingError.ForbidPackage) {
+			addForbidReference(fp, p);
+			throw fp;
+		};
 		addDependency(requester, loaded);
 		return loaded;
 	}
@@ -2213,26 +2688,60 @@ class ModuleLoader {
 	// Dynamic - after an import of the real module.
 	static function remapDecls(decls:Array<hxc.ast.Ast.TypeDecl>, remap:Array<String>, m:Path):Array<hxc.ast.Ast.TypeDecl> {
 		var np = Position.nullPos;
-		var acc:Array<hxc.ast.Ast.TypeDecl> = [{decl: EImport({path: [for (s in remap.concat([m.name])) ({name: s, pos: np} : hxc.ast.Ast.PlacedName)], mode: INormal}), pos: np}];
+		var acc:Array<hxc.ast.Ast.TypeDecl> = [
+			{decl: EImport({path: [
+				for (s in remap.concat([m.name])) ({
+					name:s, pos:np
+				} : hxc.ast.Ast.PlacedName)
+			], mode: INormal}), pos: np}
+		];
 		function build<F, D>(priv:Bool, d:hxc.ast.Ast.Definition<F, D>, p:Position):Void {
-			var tp:hxc.ast.Ast.TypePath = priv ? {tpackage: [], tname: "Dynamic", tparams: [], tsub: null} : {
+			var tp:hxc.ast.Ast.TypePath = priv ? {
+				tpackage: [],
+				tname: "Dynamic",
+				tparams: [],
+				tsub: null
+			} : {
 				tpackage: remap,
 				tname: d.dName.name,
-				tparams: [for (tp in d.dParams) TPType({ct: CTPath({tpackage: [], tname: tp.tpName.name, tparams: [], tsub: null}), pos: np})],
+				tparams: [
+					for (tp in d.dParams) TPType({ct: CTPath({
+						tpackage: [],
+						tname: tp.tpName.name,
+						tparams: [],
+						tsub: null
+					}), pos: np})
+				],
 				tsub: null
-			};
-			acc.push({decl: ETypedef({dName: d.dName, dDoc: null, dMeta: [], dParams: d.dParams, dFlags: priv ? [EPrivate] : [],
-				dData: {ct: CTPath(tp), pos: np}}), pos: p});
+				};
+			acc.push({
+				decl: ETypedef({
+					dName: d.dName,
+					dDoc: null,
+					dMeta: [],
+					dParams: d.dParams,
+					dFlags: priv ? [EPrivate] : [],
+					dData: {ct: CTPath(tp), pos: np}
+				}),
+				pos: p
+			});
 		}
-		for (td in decls) switch (td.decl) {
-			case EClass(d): build(Lambda.exists(d.dFlags, f -> f.match(HPrivate)), d, td.pos);
-			case EEnum(d): build(Lambda.exists(d.dFlags, f -> f.match(EPrivate)), d, td.pos);
-			case ETypedef(d): build(Lambda.exists(d.dFlags, f -> f.match(EPrivate)), d, td.pos);
-			case EAbstract(d): build(Lambda.exists(d.dFlags, f -> f.match(AbPrivate)), d, td.pos);
-			// Matches an AStatic access at the null position, compared by value.
-			case EStatic(d): build(Lambda.exists(d.dFlags, a -> a.access.match(AStatic) && a.pos.file == np.file && a.pos.min == np.min && a.pos.max == np.max), d, td.pos);
-			case EImport(_) | EUsing(_):
-		}
+		for (td in decls)
+			switch (td.decl) {
+				case EClass(d):
+					build(Lambda.exists(d.dFlags, f -> f.match(HPrivate)), d, td.pos);
+				case EEnum(d):
+					build(Lambda.exists(d.dFlags, f -> f.match(EPrivate)), d, td.pos);
+				case ETypedef(d):
+					build(Lambda.exists(d.dFlags, f -> f.match(EPrivate)), d, td.pos);
+				case EAbstract(d):
+					build(Lambda.exists(d.dFlags, f -> f.match(AbPrivate)), d, td.pos);
+				// Matches an AStatic access at the null position, compared by value.
+				case EStatic(d):
+					build(Lambda.exists(d.dFlags, a -> a.access.match(AStatic) && a.pos.file == np.file && a.pos.min == np.min && a.pos.max == np.max), d,
+						td.pos);
+				case EImport(_) | EUsing(_):
+			}
 		return acc;
 	}
 
@@ -2240,29 +2749,40 @@ class ModuleLoader {
 	// parser-error diagnostic instead of aborting, which is how a file with a syntax error still gets a
 	// report.
 	static function reportDisplayParseError(ctx:Context, file:String):Void {
-		if (hxc.parser.Parser.syntaxErrors.length == 0) return;
-		if (!hxc.parser.Parser.matchesDisplayFile(file)) return;
-		if (ctx.displaySpec == null || ctx.displaySpec.indexOf("@diagnostics") < 0) return;
+		if (hxc.parser.Parser.syntaxErrors.length == 0)
+			return;
+		if (!hxc.parser.Parser.matchesDisplayFile(file))
+			return;
+		if (ctx.displaySpec == null || ctx.displaySpec.indexOf("@diagnostics") < 0)
+			return;
 		var e = hxc.parser.Parser.syntaxErrors[0];
-		ctx.diagnostics.push({message: hxc.parser.ParserError.errorMsg(e.msg), pos: e.pos, depth: 0,
-			severity: hxc.core.Globals.MessageSeverity.Error, kind: 4});
+		ctx.diagnostics.push({
+			message: hxc.parser.ParserError.errorMsg(e.msg),
+			pos: e.pos,
+			depth: 0,
+			severity: hxc.core.Globals.MessageSeverity.Error,
+			kind: 4
+		});
 	}
 
 	public static function loadTypeDef(ctx:Context, path:Path, p:Position, ?sub:String):ModuleType {
-		if (hxc.core.PerfCount.on) hxc.core.PerfCount.bump("loadTypeDef");
+		if (hxc.core.PerfCount.on)
+			hxc.core.PerfCount.bump("loadTypeDef");
 		var tname = sub != null ? sub : path.name;
 		// In-module sibling type: a bare unqualified name (no pack, no sub) is resolved
 		// `ctx.m.curmod` before the filesystem). This makes a module-level `enum`/class/etc.
 		// Declared alongside the main class resolvable without a same-named `.hx` file.
 		if (sub == null && path.pack.length == 0 && ctx.currentModule != null) {
 			for (mt in ctx.currentModule.types) {
-				if (TypeFunctions.tPath(mt).name == tname) return mt;
+				if (TypeFunctions.tPath(mt).name == tname)
+					return mt;
 			}
 			// The module's own types and then its local IMPORTS are checked, both before any filesystem
 			// lookup. Going to disk first would make an imported name that also names a root module load
 			// that module too: `import haxe.ds.List` in Lambda would pull in the root List typedef as well.
 			var imported = resolveNamedImportType(ctx, ctx.currentModule, tname, p);
-			if (imported != null) return imported;
+			if (imported != null)
+				return imported;
 		}
 		// An unqualified path, with or without a sub-type, walks the current PACKAGE up to the root, the
 		// root last. Trying the root first would let a root `Printer.hx` shadow haxe.macro.Printer inside
@@ -2272,13 +2792,15 @@ class ModuleLoader {
 		if (path.pack.length == 0 && ctx.currentModule != null) {
 			if (sub == null) {
 				var r = resolveBareType(ctx, ctx.currentModule, tname, p);
-				if (r != null) return r;
+				if (r != null)
+					return r;
 			} else {
 				var cpack = ctx.currentModule.path.pack;
 				var i = cpack.length;
 				while (i >= 1) {
 					var r = tryLoadSub(ctx, {pack: cpack.slice(0, i), name: path.name}, sub, p);
-					if (r != null) return r;
+					if (r != null)
+						return r;
 					i--;
 				}
 			}
@@ -2312,7 +2834,9 @@ class ModuleLoader {
 					var mpack = path.pack.slice(0, path.pack.length - 1);
 					var m = try loadModuleOpt(ctx, {pack: mpack, name: mname}, p) catch (_:ContextError) null;
 					if (m != null) {
-						try { return findTypeInModule(ctx, m, path.name, p); } catch (_:ContextError) {}
+						try {
+							return findTypeInModule(ctx, m, path.name, p);
+						} catch (_:ContextError) {}
 					}
 					throw e;
 				case _:
@@ -2322,7 +2846,8 @@ class ModuleLoader {
 	}
 
 	static function isModuleName(seg:String):Bool {
-		if (seg.length == 0) return false;
+		if (seg.length == 0)
+			return false;
 		var c = seg.charCodeAt(0);
 		return c >= "A".code && c <= "Z".code;
 	}
@@ -2331,14 +2856,14 @@ class ModuleLoader {
 	// finding none at all are two different errors, with two different wordings.
 	public static function findTypeInModule(ctx:Context, m:ModuleDef, tname:String, p:Position):ModuleType {
 		for (mt in m.types) {
-			if (TypeFunctions.tPath(mt).name != tname) continue;
+			if (TypeFunctions.tPath(mt).name != tname)
+				continue;
 			if (ctx.currentModule != TypeFunctions.tModule(mt) && TypeFunctions.tPrivate(mt))
-				throw new ContextError("Cannot access private type " + tname + " in module " + Context.sTypePath(m.path),
-					p, TypeNotFound({pack: m.path.pack, name: tname}));
+				throw new ContextError("Cannot access private type " + tname + " in module " + Context.sTypePath(m.path), p,
+					TypeNotFound({pack: m.path.pack, name: tname}));
 			return mt;
 		}
-		throw new ContextError("Module " + Context.sTypePath(m.path) + " does not define type " + tname,
-			p, TypeNotFound({pack: m.path.pack, name: tname}));
+		throw new ContextError("Module " + Context.sTypePath(m.path) + " does not define type " + tname, p, TypeNotFound({pack: m.path.pack, name: tname}));
 	}
 
 	/** (non-raising): the public sub-type named `tname` in `m`, or null. */
@@ -2348,10 +2873,12 @@ class ModuleLoader {
 			var idx = m.hxcNameIndex;
 			if (idx == null || m.hxcNameIndexOf != types || m.hxcNameIndexLen != types.length) {
 				idx = new haxe.ds.StringMap();
-				for (mt in types) if (!TypeFunctions.tPrivate(mt)) {
-					var n = TypeFunctions.tPath(mt).name;
-					if (!idx.exists(n)) idx.set(n, mt);
-				}
+				for (mt in types)
+					if (!TypeFunctions.tPrivate(mt)) {
+						var n = TypeFunctions.tPath(mt).name;
+						if (!idx.exists(n))
+							idx.set(n, mt);
+					}
 				m.hxcNameIndex = idx;
 				m.hxcNameIndexOf = types;
 				m.hxcNameIndexLen = types.length;
@@ -2359,13 +2886,15 @@ class ModuleLoader {
 			return idx.get(tname);
 		}
 		for (mt in types) {
-			if (!TypeFunctions.tPrivate(mt) && TypeFunctions.tPath(mt).name == tname) return mt;
+			if (!TypeFunctions.tPrivate(mt) && TypeFunctions.tPath(mt).name == tname)
+				return mt;
 		}
 		return null;
 	}
 
 	public static function resolveQualifiedType(ctx:Context, cur:ModuleDef, path:Path, p:Position):Null<ModuleType> {
-		if (cur == null) return null;
+		if (cur == null)
+			return null;
 
 		function fullMatch(mt:ModuleType):Bool {
 			var tp = TypeFunctions.tPath(mt);
@@ -2373,7 +2902,8 @@ class ModuleLoader {
 		}
 
 		for (mt in cur.types) {
-			if (!TypeFunctions.tPrivate(mt) && fullMatch(mt)) return mt;
+			if (!TypeFunctions.tPrivate(mt) && fullMatch(mt))
+				return mt;
 		}
 
 		var imports = ctx.moduleImports.get(Context.pathKey(cur.path));
@@ -2385,11 +2915,23 @@ class ModuleLoader {
 				if (ni.sub != null) {
 					// `import M.Sub;` binds only that sub-type, match its full path directly.
 					var r = tryLoadSubFull(ctx, ni.modulePath, path, p);
-					if (r != null) { imports.markImport(ni.impIdx); return r; }
+					if (r != null) {
+						imports.markImport(ni.impIdx);
+						return r;
+					}
 					continue;
 				}
-				var m = { var _m = try loadModuleOpt(ctx, ni.modulePath, p) catch (_:ContextError) null; if (_m == null) continue; _m; };
-				for (mt in m.types) if (!TypeFunctions.tPrivate(mt) && fullMatch(mt)) { imports.markImport(ni.impIdx); return mt; }
+				var m = {
+					var _m = try loadModuleOpt(ctx, ni.modulePath, p) catch (_:ContextError) null;
+					if (_m == null)
+						continue;
+					_m;
+				};
+				for (mt in m.types)
+					if (!TypeFunctions.tPrivate(mt) && fullMatch(mt)) {
+						imports.markImport(ni.impIdx);
+						return mt;
+					}
 			}
 		}
 		return null;
@@ -2399,10 +2941,12 @@ class ModuleLoader {
 	// qualified-path-via-imports resolver above.
 	static function tryLoadSubFull(ctx:Context, mp:Path, want:Path, p:Position):Null<ModuleType> {
 		var m = try loadModuleOpt(ctx, mp, p) catch (_:ContextError) return null;
-		if (m == null) return null;
+		if (m == null)
+			return null;
 		for (mt in m.types) {
 			var tp = TypeFunctions.tPath(mt);
-			if (tp.name == want.name && samePack(tp.pack, want.pack)) return mt;
+			if (tp.name == want.name && samePack(tp.pack, want.pack))
+				return mt;
 		}
 		return null;
 	}
@@ -2412,24 +2956,33 @@ class ModuleLoader {
 	// typedef, at (pack + ["_" + module], alias).
 	public static function resolveImportTypeByPath(ctx:Context, cur:ModuleDef, path:Path, p:Position):Null<ModuleType> {
 		var imports = ctx.moduleImports.get(Context.pathKey(cur.path));
-		if (imports == null) return null;
+		if (imports == null)
+			return null;
 		var k = imports.order.length - 1;
 		while (k >= 0) {
 			var ni = imports.order[k--];
 			var mt:Null<ModuleType> = null;
 			if (ni.aliased == true && ni.aliasName != null) {
-				if (ni.aliasName != path.name) continue;
-				if (!samePack(path.pack, ni.modulePath.pack.concat(["_" + ni.modulePath.name]))) continue;
-				if (ni.aliasTypedef == null) try resolveNamedImportType(ctx, cur, ni.aliasName, p) catch (_:Dynamic) {}
+				if (ni.aliasName != path.name)
+					continue;
+				if (!samePack(path.pack, ni.modulePath.pack.concat(["_" + ni.modulePath.name])))
+					continue;
+				if (ni.aliasTypedef == null)
+					try
+						resolveNamedImportType(ctx, cur, ni.aliasName, p)
+					catch (_:Dynamic) {}
 				mt = ni.aliasTypedef;
 			} else if (ni.sub != null) {
-				if (ni.sub != path.name) continue;
+				if (ni.sub != path.name)
+					continue;
 				mt = tryImportedSub(ctx, ni.modulePath, ni.sub, p);
 			} else {
 				mt = tryImportedSub(ctx, ni.modulePath, path.name, p);
 			}
-			if (mt == null) continue;
-			if (TypeFunctions.tPrivate(mt) && TypeFunctions.tModule(mt) != cur) continue;
+			if (mt == null)
+				continue;
+			if (TypeFunctions.tPrivate(mt) && TypeFunctions.tModule(mt) != cur)
+				continue;
 			var mtPath = TypeFunctions.tPath(mt);
 			if (mtPath.name == path.name && samePack(mtPath.pack, path.pack)) {
 				imports.markImport(ni.impIdx);
@@ -2444,7 +2997,8 @@ class ModuleLoader {
 	// names.
 	public static function resolveNamedImportType(ctx:Context, cur:ModuleDef, name:String, p:Position):Null<ModuleType> {
 		var imports = ctx.moduleImports.get(Context.pathKey(cur.path));
-		if (imports == null) return null;
+		if (imports == null)
+			return null;
 		// A PRIVATE type never binds through an import from another module: the import itself is the error,
 		// and the name stays unbound.
 		inline function visible(r:Null<ModuleType>):Null<ModuleType>
@@ -2462,14 +3016,21 @@ class ModuleLoader {
 		var k = imports.order.length - 1;
 		while (k >= 0) {
 			var ni = imports.order[k--];
-			if (!committed(ni)) continue;
+			if (!committed(ni))
+				continue;
 			// An ALIAS binds its alias name and nothing else; a SUB-import binds that sub name.
 			if (ni.aliased == true && ni.aliasName != null) {
-				if (ni.aliasName == name) { named = ni; break; }
+				if (ni.aliasName == name) {
+					named = ni;
+					break;
+				}
 				continue;
 			}
 			if (ni.sub != null) {
-				if (ni.sub == name) { named = ni; break; }
+				if (ni.sub == name) {
+					named = ni;
+					break;
+				}
 				continue;
 			}
 			// A plain module import exposes the module's TYPES by their own names - it does not bind the
@@ -2479,9 +3040,13 @@ class ModuleLoader {
 			// `import hxc.typing.AccessKind` that really does declare `typedef FieldAccess`. A module that
 			// does have a same-named type still resolves, through this same probe.
 			var rsub = visible(tryImportedSub(ctx, ni.modulePath, name, p));
-			if (rsub != null) { imports.markImport(ni.impIdx); return rsub; }
+			if (rsub != null) {
+				imports.markImport(ni.impIdx);
+				return rsub;
+			}
 		}
-		if (named == null) named = imports.names.get(name);
+		if (named == null)
+			named = imports.names.get(name);
 		if (named != null && committed(named)) {
 			// Alias/sub or module-name exact binding. An aliased module import binds the module's
 			// main type, not a type named after the alias.
@@ -2499,8 +3064,13 @@ class ModuleLoader {
 					// then fails to unify with its own supertypes.
 					try {
 						hxc.typing.TypeResolve.resolveModule(ctx, mi.module);
-						switch (r) { case TClassDecl(rc): hxc.typing.TypeResolve.forceQueuedBuild(rc); case _: }
-					} catch (e:Dynamic) hxc.core.TypingError.FatalError.pass(e);
+						switch (r) {
+							case TClassDecl(rc):
+								hxc.typing.TypeResolve.forceQueuedBuild(rc);
+							case _:
+						}
+					} catch (e:Dynamic)
+						hxc.core.TypingError.FatalError.pass(e);
 					var tPath:Path = {pack: mi.module.path.pack.concat(["_" + mi.module.path.name]), name: named.aliasName};
 					// The typedef sits at the ALIAS's own position, which is the declaration every request
 					// through the alias reports.
@@ -2516,7 +3086,10 @@ class ModuleLoader {
 				imports.markImport(named.impIdx);
 				return named.aliasTypedef;
 			}
-			if (r != null) { imports.markImport(named.impIdx); return r; }
+			if (r != null) {
+				imports.markImport(named.impIdx);
+				return r;
+			}
 		}
 		return null;
 	}
@@ -2527,30 +3100,40 @@ class ModuleLoader {
 	// moving on to the next package when the module or the type is missing.
 	public static function resolveWildcardImportType(ctx:Context, cur:ModuleDef, name:String, p:Position, ?sub:String):Null<ModuleType> {
 		var imports = ctx.moduleImports.get(Context.pathKey(cur.path));
-		if (imports == null) return null;
+		if (imports == null)
+			return null;
 		for (i in 0...imports.wildcards.length) {
 			var wp = imports.wildcards[i];
 			// Only the declarations before it, as in resolveNamedImportType.
-			if (imports.pathDisplayAt >= 0 && i < imports.wildcardImp.length && imports.wildcardImp[i] >= imports.pathDisplayAt) continue;
+			if (imports.pathDisplayAt >= 0 && i < imports.wildcardImp.length && imports.wildcardImp[i] >= imports.pathDisplayAt)
+				continue;
 			var mp:Path = {pack: wp.pack.concat([wp.name]), name: name};
 			var r:Null<ModuleType> = null;
-			if (sub == null) r = tryLoadModuleMain(ctx, mp, p);
-			else r = tryLoadModuleSub(ctx, mp, sub, p);
-			if (r != null) { imports.markWildcard(wp); return r; }
+			if (sub == null)
+				r = tryLoadModuleMain(ctx, mp, p);
+			else
+				r = tryLoadModuleSub(ctx, mp, sub, p);
+			if (r != null) {
+				imports.markWildcard(wp);
+				return r;
+			}
 		}
 		return null;
 	}
 
 	public static function resolveBareType(ctx:Context, cur:ModuleDef, name:String, p:Position):Null<ModuleType> {
-		if (cur == null) return null;
+		if (cur == null)
+			return null;
 
 		for (mt in cur.types) {
-			if (TypeFunctions.tPath(mt).name == name) return mt;
+			if (TypeFunctions.tPath(mt).name == name)
+				return mt;
 		}
 
 		{
 			var r = resolveNamedImportType(ctx, cur, name, p);
-			if (r != null) return r;
+			if (r != null)
+				return r;
 		}
 
 		// Every module's imports are seeded with the std module's types, so the core types are always
@@ -2562,13 +3145,15 @@ class ModuleLoader {
 			var std = ctx.moduleLut.get(Context.pathKey({pack: [], name: "StdTypes"}));
 			if (std != null && std != cur) {
 				for (mt in std.types)
-					if (TypeFunctions.tPath(mt).name == name) return mt;
+					if (TypeFunctions.tPath(mt).name == name)
+						return mt;
 			}
 		}
 
 		{
 			var r = resolveWildcardImportType(ctx, cur, name, p);
-			if (r != null) return r;
+			if (r != null)
+				return r;
 		}
 
 		var pack = cur.path.pack;
@@ -2578,7 +3163,8 @@ class ModuleLoader {
 			// Skip re-loading the current module itself (already searched in (A)).
 			if (!(tryPack.length == cur.path.pack.length && name == cur.path.name && samePack(tryPack, cur.path.pack))) {
 				var r = tryLoadModuleMain(ctx, {pack: tryPack, name: name}, p);
-				if (r != null) return r;
+				if (r != null)
+					return r;
 			}
 			i--;
 		}
@@ -2586,7 +3172,8 @@ class ModuleLoader {
 	}
 
 	public static function resolveSamePackageSibling(ctx:Context, cur:ModuleDef, name:String, p:Position):Null<ModuleType> {
-		if (cur == null) return null;
+		if (cur == null)
+			return null;
 		var pack = cur.path.pack;
 		var i = pack.length;
 		while (i >= 1) { // I >= 1: never reach the root level (handled by the top-level lookup)
@@ -2600,10 +3187,16 @@ class ModuleLoader {
 				// so a module
 				// `pack/Name.hx` is only a hit when it actually declares the type `Name`.
 				var tp:Path = {pack: tryPack, name: name};
-				var m = try loadModuleOpt(ctx, tp, p) catch (e:ContextError) { if (missFor(e, tp)) null else throw e; };
+				var m = try loadModuleOpt(ctx, tp, p) catch (e:ContextError) {
+					if (missFor(e, tp))
+						null
+					else
+						throw e;
+				};
 				if (m != null) {
 					var r = findTypeInModuleOpt(m, name);
-					if (r != null) return r;
+					if (r != null)
+						return r;
 				}
 			}
 			i--;
@@ -2622,7 +3215,8 @@ class ModuleLoader {
 	// non-throwing, used by the speculative bare-name resolution above.
 	static function tryLoadSub(ctx:Context, mp:Path, sub:String, p:Position):Null<ModuleType> {
 		var m = try loadModuleOpt(ctx, mp, p) catch (_:ContextError) return null;
-		if (m == null) return null;
+		if (m == null)
+			return null;
 		return findTypeInModuleOpt(m, sub);
 	}
 
@@ -2643,20 +3237,33 @@ class ModuleLoader {
 	}
 
 	static function tryLoadModuleSub(ctx:Context, mp:Path, sub:String, p:Position):Null<ModuleType> {
-		var m = try loadModuleOpt(ctx, mp, p) catch (e:ContextError) { if (missFor(e, mp)) return null; throw e; };
-		if (m == null) return null;
+		var m = try loadModuleOpt(ctx, mp, p) catch (e:ContextError) {
+			if (missFor(e, mp))
+				return null;
+			throw e;
+		};
+		if (m == null)
+			return null;
 		return findTypeInModuleOpt(m, sub);
 	}
 
 	static function tryLoadModuleMain(ctx:Context, mp:Path, p:Position):Null<ModuleType> {
-		var m = try loadModuleOpt(ctx, mp, p) catch (e:ContextError) { if (missFor(e, mp)) return null; throw e; };
-		if (m == null) return null;
+		var m = try loadModuleOpt(ctx, mp, p) catch (e:ContextError) {
+			if (missFor(e, mp))
+				return null;
+			throw e;
+		};
+		if (m == null)
+			return null;
 		return findTypeInModuleOpt(m, mp.name);
 	}
 
 	static function samePack(a:Array<String>, b:Array<String>):Bool {
-		if (a.length != b.length) return false;
-		for (i in 0...a.length) if (a[i] != b[i]) return false;
+		if (a.length != b.length)
+			return false;
+		for (i in 0...a.length)
+			if (a[i] != b[i])
+				return false;
 		return true;
 	}
 
@@ -2671,22 +3278,27 @@ class ModuleLoader {
 		// the compiler looked.
 		var stdTypes = try loadModule(ctx, {pack: [], name: "StdTypes"}, p) catch (_:ContextError) {
 			var env = Sys.getEnv("HAXE_STD_PATH");
-			throw new hxc.core.TypingError(env != null
-				? "Standard library not found. Please check your `HAXE_STD_PATH` environment variable (current value: \"" + env + "\")"
-				: "Standard library not found. You may need to set your `HAXE_STD_PATH` environment variable", Position.nullPos);
+			throw new hxc.core.TypingError(env != null ? "Standard library not found. Please check your `HAXE_STD_PATH` environment variable (current value: \""
+				+ env
+				+ "\")" : "Standard library not found. You may need to set your `HAXE_STD_PATH` environment variable",
+				Position.nullPos);
 		};
 		function abstractOf(m:ModuleDef, name:String):TAbstract {
-			for (mt in m.types) switch (mt) {
-				case TAbstractDecl(a) if (a.path.name == name): return a;
-				case _:
-			}
+			for (mt in m.types)
+				switch (mt) {
+					case TAbstractDecl(a) if (a.path.name == name):
+						return a;
+					case _:
+				}
 			throw new ContextError("core abstract " + name + " not found in " + Context.sTypePath(m.path), p);
 		}
 		function classOf(m:ModuleDef, name:String):TClass {
-			for (mt in m.types) switch (mt) {
-				case TClassDecl(c) if (c.path.name == name): return c;
-				case _:
-			}
+			for (mt in m.types)
+				switch (mt) {
+					case TClassDecl(c) if (c.path.name == name):
+						return c;
+					case _:
+				}
 			throw new ContextError("core class " + name + " not found in " + Context.sTypePath(m.path), p);
 		}
 
@@ -2696,8 +3308,15 @@ class ModuleLoader {
 		// enter their dependencies - which a server request re-adds over StdTypes. The record is this
 		// context's own (the macro context gets a copy), so it is bound field by field.
 		var b = ctx.basic;
-		var basic:BasicTypes = {tvoid: b.tvoid, tint: b.tint, tfloat: b.tfloat, tbool: b.tbool, tnull: b.tnull,
-			tstring: b.tstring, tarray: b.tarray};
+		var basic:BasicTypes = {
+			tvoid: b.tvoid,
+			tint: b.tint,
+			tfloat: b.tfloat,
+			tbool: b.tbool,
+			tnull: b.tnull,
+			tstring: b.tstring,
+			tarray: b.tarray
+		};
 		ctx.basic = basic;
 		basic.tvoid = TAbstract(abstractOf(stdTypes, "Void"), []);
 		basic.tfloat = TAbstract(abstractOf(stdTypes, "Float"), []);
@@ -2705,7 +3324,8 @@ class ModuleLoader {
 		basic.tbool = TAbstract(abstractOf(stdTypes, "Bool"), []);
 		// StdTypes' Dynamic abstract is what a bare Dynamic displays as.
 		var aDynamic = abstractOf(stdTypes, "Dynamic");
-		if (aDynamic != null) TypeFunctions.tDynamicDef.value = TAbstract(aDynamic, TypeFunctions.extractParamTypes(aDynamic.params));
+		if (aDynamic != null)
+			TypeFunctions.tDynamicDef.value = TAbstract(aDynamic, TypeFunctions.extractParamTypes(aDynamic.params));
 		basic.tnull = TypeFunctions.mkNull.bind(abstractOf(stdTypes, "Null"));
 		var stringMod = loadModule(ctx, {pack: [], name: "String"}, p);
 		basic.tstring = TInst(classOf(stringMod, "String"), []);
@@ -2716,7 +3336,14 @@ class ModuleLoader {
 		// global metadata registered by one never reaches it: `addGlobalMetadata("", "@:build(...)")`
 		// does not build it.
 		var enumTools = loadModule(ctx, {pack: ["haxe"], name: "EnumTools"}, p);
-		ctx.globalUsing = [for (mt in enumTools.types) switch (mt) { case TClassDecl(c): c; case _: null; }].filter(c -> c != null);
+		ctx.globalUsing = [
+			for (mt in enumTools.types) switch (mt) {
+				case TClassDecl(c):
+					c;
+				case _:
+					null;
+			}
+		].filter(c -> c != null);
 		// haxe.Exception is always loaded at typer creation (its closure pulls CallStack/ReadOnlyArray,
 		// whose `to Iterable` unify marks Array.iterator)
 		loadModule(ctx, {pack: ["haxe"], name: "Exception"}, p);
@@ -2729,8 +3356,12 @@ class ModuleLoader {
 	// display check of a KAbstractImpl class).
 	public static function registerAbstractImplDecl(ctx:Context, c:TClass, a:TAbstract, d:Definition<AbstractFlag, Array<ClassField>>):Void {
 		var implDef:Definition<ClassFlag, Array<ClassField>> = {
-			dName: {name: c.path.name, pos: c.pos}, dDoc: null, dParams: [], dMeta: c.meta,
-			dFlags: [HPrivate], dData: abstractImplFields(ctx, c, a, d)
+			dName: {name: c.path.name, pos: c.pos},
+			dDoc: null,
+			dParams: [],
+			dMeta: c.meta,
+			dFlags: [HPrivate],
+			dData: abstractImplFields(ctx, c, a, d)
 		};
 		ctx.declSet(Context.pathKey(c.path), {decl: EClass(implDef), pos: c.pos});
 	}
@@ -2740,25 +3371,45 @@ class ModuleLoader {
 	public static function abstractImplFields(ctx:Context, c:TClass, a:TAbstract, d:Definition<AbstractFlag, Array<ClassField>>):Array<ClassField> {
 		var p = c.pos;
 		var aTParams:Array<TypeParamOrConst> = [
-			for (tp in d.dParams) TPType({ct: CTPath({tpackage: [], tname: tp.tpName.name, tparams: [], tsub: null}), pos: p})
+			for (tp in d.dParams)
+				TPType({ct: CTPath({
+					tpackage: [],
+					tname: tp.tpName.name,
+					tparams: [],
+					tsub: null
+				}), pos: p})
 		];
-		var aT:TypeHint = hxc.typing.Typeload.synthesizedHint({ct: CTPath({tpackage: [], tname: d.dName.name, tparams: aTParams, tsub: null}), pos: p});
+		var aT:TypeHint = hxc.typing.Typeload.synthesizedHint({ct: CTPath({
+			tpackage: [],
+			tname: d.dName.name,
+			tparams: aTParams,
+			tsub: null
+		}), pos: p});
 		var thisT:TypeHint = aT;
-		for (fl in d.dFlags) switch (fl) { case AbOver(t): thisT = t; break; case _: }
+		for (fl in d.dFlags)
+			switch (fl) {
+				case AbOver(t):
+					thisT = t;
+					break;
+				case _:
+			}
 		return [for (f in d.dData) transformAbstractField(thisT, aT, a, f, ctx)];
 	}
 
 	public static function transformAbstractField(thisT:TypeHint, aT:TypeHint, a:TAbstract, f:ClassField, ?com:Context):ClassField {
 		var stat = false;
-		for (acc in f.cffAccess) if (acc.access == AStatic) stat = true;
+		for (acc in f.cffAccess)
+			if (acc.access == AStatic)
+				stat = true;
 		var p = f.cffPos;
 		switch (f.cffKind) {
 			// A non-static abstract property may only read through get or never and write through set or
 			// never. An abstract has no storage to back anything else, and an @:enum field is exempt
 			// because it is a constant, not a property.
-			case FProp(get, set, _, _) if (!stat
-				&& !((get.name == "get" || get.name == "never") && (set.name == "set" || set.name == "never"))
-				&& !TypeFunctions.hasMeta(":enum", f.cffMeta)):
+			case FProp(get, set, _, _)
+				if (!stat
+					&& !((get.name == "get" || get.name == "never") && (set.name == "set" || set.name == "never"))
+					&& !TypeFunctions.hasMeta(":enum", f.cffMeta)):
 				throw new ContextError("Member property accessors must be get/set or never", p);
 			// @:isVar asks for exactly the storage an abstract does not have. Reporting it here keeps its
 			// order relative to the accessor check above, which runs first either way.
@@ -2773,20 +3424,26 @@ class ModuleLoader {
 				// storage or reflection is generated for it.
 				var access = f.cffAccess;
 				if (TypeFunctions.hasMeta(":multiType", a.meta)) {
-					for (acc in access) if (acc.access == AInline)
-						throw new ContextError("inline on MultiType constructor", f.cffPos);
+					for (acc in access)
+						if (acc.access == AInline)
+							throw new ContextError("inline on MultiType constructor", f.cffPos);
 					if (fu.fExpr != null && com != null)
 						com.addDiagnostic("MultiType constructors cannot have a body", f.cffPos);
 					access = [({access: AExtern, pos: Position.nullPos} : PlacedAccess)].concat(access);
 				}
-				for (acc in f.cffAccess) if (acc.access == AMacro)
-					throw new ContextError("Invalid modifier: macro on abstract constructor", acc.pos);
+				for (acc in f.cffAccess)
+					if (acc.access == AMacro)
+						throw new ContextError("Invalid modifier: macro on abstract constructor", acc.pos);
 				// The synthetic `this` var has no position of its own. Giving it the field's would make it
 				// enclose the whole constructor body, and a display question anywhere inside would be answered
 				// by it instead.
 				var thisVar:EVar = {
-					evName: {name: "this", pos: Position.nullPos}, evFinal: false, evStatic: false,
-					evType: thisT, evExpr: null, evMeta: [{name: ":this", params: [], pos: Position.nullPos}]
+					evName: {name: "this", pos: Position.nullPos},
+					evFinal: false,
+					evStatic: false,
+					evType: thisT,
+					evExpr: null,
+					evMeta: [{name: ":this", params: [], pos: Position.nullPos}]
 				};
 				// The generated expression positions must not shadow the real code: every node this rewrite
 				// injects, and the block it wraps them in, is built at a ZERO-WIDTH position. With the
@@ -2801,18 +3458,29 @@ class ModuleLoader {
 				var newExpr:Null<Expr> = switch (fu.fExpr) {
 					case null: null;
 					case e: switch (e.expr) {
-						case EBlock(el): new Expr(EBlock([initE].concat(el).concat([retE])), pgen);
-						case _: new Expr(EBlock([initE, e, retE]), pgen);
-					}
+							case EBlock(el): new Expr(EBlock([initE].concat(el).concat([retE])), pgen);
+							case _: new Expr(EBlock([initE, e, retE]), pgen);
+						}
 				};
-				var fu2:Func = {fParams: fu.fParams, fArgs: fu.fArgs, fType: aT, fExpr: newExpr};
+				var fu2:Func = {
+					fParams: fu.fParams,
+					fArgs: fu.fArgs,
+					fType: aT,
+					fExpr: newExpr
+				};
 				// The injected entry gets the null position, not the field's own.
-				var meta = f.cffMeta.after([({name: ":noCompletion", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)]);
+				var meta = f.cffMeta.after([
+					({name: ":noCompletion", params: [], pos: Position.nullPos} : hxc.ast.Ast.MetadataEntry)
+				]);
 				// Renamed to `_new` and otherwise as declared: not being static is what makes it an
 				// abstract member.
 				var cff:ClassField = {
-					cffName: {name: "_new", pos: f.cffName.pos}, cffDoc: f.cffDoc, cffPos: f.cffPos,
-					cffMeta: meta, cffAccess: access, cffKind: FFun(fu2)
+					cffName: {name: "_new", pos: f.cffName.pos},
+					cffDoc: f.cffDoc,
+					cffPos: f.cffPos,
+					cffMeta: meta,
+					cffAccess: access,
+					cffKind: FFun(fu2)
 				};
 				return cff;
 			case FFun(fu) if (!stat):
@@ -2823,8 +3491,12 @@ class ModuleLoader {
 				// Only the kind is replaced by the function: a member stays as declared. Its `this` argument is
 				// added to the typed arguments only.
 				return {
-					cffName: f.cffName, cffDoc: f.cffDoc, cffPos: f.cffPos, cffMeta: f.cffMeta,
-					cffAccess: f.cffAccess, cffKind: FFun(fu)
+					cffName: f.cffName,
+					cffDoc: f.cffDoc,
+					cffPos: f.cffPos,
+					cffMeta: f.cffMeta,
+					cffAccess: f.cffAccess,
+					cffKind: FFun(fu)
 				};
 			case _:
 				return f;
@@ -2837,13 +3509,18 @@ class ModuleLoader {
 		var c = a.impl;
 		var modeInt = hxc.core.TypeUnification.doesUnify(a.thisType, basic.tint);
 		var modeString = !modeInt && hxc.core.TypeUnification.doesUnify(a.thisType, basic.tstring);
-		var intCounter = 0;                  
+		var intCounter = 0;
 
 		inline function fieldIsSet(field:ClassField):Bool {
 			return switch (field.cffKind) {
-				case FVar(t, e) if (t != null && e != null && (switch (e.expr) { case ECast(_, _): true; case _: false; })):
+				case FVar(t, e) if (t != null && e != null && (switch (e.expr) {
+					case ECast(_, _): true;
+					case _: false;
+				})):
 					var hasInline = false;
-					for (acc in field.cffAccess) if (acc.access == AInline) hasInline = true;
+					for (acc in field.cffAccess)
+						if (acc.access == AInline)
+							hasInline = true;
 					hasInline;
 				case _: false;
 			};
@@ -2858,29 +3535,36 @@ class ModuleLoader {
 			switch (field.cffKind) {
 				case FVar(ct, eo):
 					var isStatic = false;
-					for (acc in field.cffAccess) if (acc.access == AStatic) isStatic = true;
-					if (isStatic || fieldIsSet(field)) continue;
+					for (acc in field.cffAccess)
+						if (acc.access == AStatic)
+							isStatic = true;
+					if (isStatic || fieldIsSet(field))
+						continue;
 
 					// APrivate / APublic (recorded; conflict -> error). Result drives cffAccess.
 					// VUnknown -> default APublic.
 					var visibility:Null<PlacedAccess> = null; // Null => VUnknown
-					for (acc in field.cffAccess) switch (acc.access) {
-						case AExtern:
-							// The error is recorded and the access loop continues, so a second extern member reports
-							// too; raising would end the module at the first one. Same shape as the Value required arm
-							// below.
-							if (com != null) com.addDiagnostic("Invalid modifier: extern on field of enum abstract", acc.pos);
-						case APrivate | APublic:
-							// A second visibility reports against the previous one, then becomes the
-							// tracked visibility itself.
-							if (visibility != null && com != null) {
-								var name = switch (visibility.access) { case APublic: "public"; case _: "private"; };
-								com.addDiagnostic("Conflicting access modifier " + name, acc.pos);
-								com.addDiagnostic("Conflicts with this", visibility.pos, 1);
-							}
-							visibility = acc;
-						case _:
-					}
+					for (acc in field.cffAccess)
+						switch (acc.access) {
+							case AExtern:
+								// The error is recorded and the access loop continues, so a second extern member reports
+								// too; raising would end the module at the first one. Same shape as the Value required arm
+								// below.
+								if (com != null) com.addDiagnostic("Invalid modifier: extern on field of enum abstract", acc.pos);
+							case APrivate | APublic:
+								// A second visibility reports against the previous one, then becomes the
+								// tracked visibility itself.
+								if (visibility != null && com != null) {
+									var name = switch (visibility.access) {
+										case APublic: "public";
+										case _: "private";
+									};
+									com.addDiagnostic("Conflicting access modifier " + name, acc.pos);
+									com.addDiagnostic("Conflicts with this", visibility.pos, 1);
+								}
+								visibility = acc;
+							case _:
+						}
 					field.cffAccess = [visibility != null ? visibility : {access: APublic, pos: Position.nullPos}];
 					// An abstract member var gets `:impl` prepended, which is what an enum abstract value is (it
 					// is not declared static). It goes on after `:enum` and before the `:value` the
@@ -2889,9 +3573,10 @@ class ModuleLoader {
 					// enum abstract becomes a property instead, which goes through property creation and never
 					// gets it - `:enum` alone prints there.
 					var staysVar = !(eo == null && TypeFunctions.hasClassFlag(c, CExtern));
-					var added:Metadata = staysVar
-						? [{name: ":impl", params: [], pos: Position.nullPos}, {name: ":enum", params: [], pos: Position.nullPos}]
-						: [{name: ":enum", params: [], pos: Position.nullPos}];
+					var added:Metadata = staysVar ? [
+						{name: ":impl", params: [], pos: Position.nullPos},
+						{name: ":enum", params: [], pos: Position.nullPos}
+					] : [{name: ":enum", params: [], pos: Position.nullPos}];
 					field.cffMeta = added.concat(field.cffMeta);
 					var effCt:TypeHint = ct != null ? ct : aT;
 
@@ -2919,16 +3604,18 @@ class ModuleLoader {
 								// raise would cascade into every sibling enum abstract reading as "Cannot access private
 								// field", because their impls were never built. The member simply gets no synthesised
 								// value.
-								if (com != null) com.addDiagnostic("Value required", field.cffPos);
+								if (com != null)
+									com.addDiagnostic("Value required", field.cffPos);
 							}
 						case e:
 							// Re-syncs the counter to that+1.
-							if (modeInt) switch (e.expr) {
-								case EConst(CInt(s, null)):
-									var iv = Std.parseInt(s);
-									if (iv != null) intCounter = iv + 1;
-								case _:
-							}
+							if (modeInt)
+								switch (e.expr) {
+									case EConst(CInt(s, null)):
+										var iv = Std.parseInt(s);
+										if (iv != null) intCounter = iv + 1;
+									case _:
+								}
 							setField(field, effCt, e);
 					}
 				case _:
@@ -2937,21 +3624,33 @@ class ModuleLoader {
 	}
 
 	static function hasClassFlag(flags:Array<ClassFlag>, f:ClassFlag):Bool {
-		for (x in flags) if (Type.enumEq(x, f)) return true;
+		for (x in flags)
+			if (Type.enumEq(x, f))
+				return true;
 		return false;
 	}
+
 	static function hasEnumFlag(flags:Array<EnumFlag>, f:EnumFlag):Bool {
-		for (x in flags) if (Type.enumEq(x, f)) return true;
+		for (x in flags)
+			if (Type.enumEq(x, f))
+				return true;
 		return false;
 	}
+
 	static function hasAbstractFlag(flags:Array<AbstractFlag>, f:AbstractFlag):Bool {
 		// AbFrom/AbTo/AbOver carry args; we only test the niladic AbPrivate/AbEnum/AbExtern.
-		for (x in flags) if (Type.enumEq(x, f)) return true;
+		for (x in flags)
+			if (Type.enumEq(x, f))
+				return true;
 		return false;
 	}
+
 	static function sameArray(a:Array<String>, b:Array<String>):Bool {
-		if (a.length != b.length) return false;
-		for (i in 0...a.length) if (a[i] != b[i]) return false;
+		if (a.length != b.length)
+			return false;
+		for (i in 0...a.length)
+			if (a[i] != b[i])
+				return false;
 		return true;
 	}
 }

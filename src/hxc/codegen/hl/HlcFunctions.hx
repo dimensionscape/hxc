@@ -465,6 +465,7 @@ class HlcFunctions {
 					expr(reg(r) + " = " + reg(a) + " - " + reg(b));
 				case OMul(r, a, b):
 					expr(reg(r) + " = " + reg(a) + " * " + reg(b));
+				// As in Haxe, a 64-bit division has no zero check, and the unsigned casts are 32-bit.
 				case OSDiv(r, a, b):
 					switch rtype(r) {
 						case HUI8 | HUI16 | HI32:

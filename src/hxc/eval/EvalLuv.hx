@@ -1187,6 +1187,7 @@ class EvalLuv {
 		// F.readdir: the count (1024 by default), then the directory; its entries live to the clean-up
 		function readdir(vcount:EvalValue, vdir:EvalValue, l:Null<LuvObject>) {
 			var count = vcount == VNull ? 1024 : EvalStdLib.decodeInt(ctx, vcount);
+			if (count < 0) invalidArgument("Dir.read: negative count");
 			var d = decodeDir(ctx, vdir);
 			var ents = Luv.fsDirents(d, count);
 			return {run: (r:LuvObject) -> Luv.fsReaddir(l, r, d), cleanup: () -> Luv.fsFree(ents)};
@@ -1666,7 +1667,7 @@ class EvalLuv {
 			var b = decodeBuffer(ctx, arg(a, 0));
 			var offset = EvalStdLib.decodeInt(ctx, arg(a, 1));
 			var length = EvalStdLib.decodeInt(ctx, arg(a, 2));
-			if (offset < 0 || length < 0 || offset + length > b.length) invalidArgument("Bigarray.sub: bad sub-array");
+			if (offset < 0 || length < 0 || offset > b.length - length) invalidArgument("Bigarray.sub: bad sub-array");
 			encodeBuffer(new LuvSys.LuvBuffer(b.bytes, b.offset + offset, length));
 		}));
 		reg(buf, "blit", vfn(a -> {

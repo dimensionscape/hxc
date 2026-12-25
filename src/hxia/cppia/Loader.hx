@@ -27,7 +27,7 @@ class Loader {
 		var strings = readTable();
 		var types = readTable();
 		var classCount = Std.parseInt(readTextLine());
-		if (classCount == null)
+		if (classCount == null || classCount < 0 || classCount > b.length - pos)
 			throw new LoaderError("bad class count");
 		var body = b.sub(pos, b.length - pos);
 		return new ModuleIR(magic, strings, types, classCount, body);
@@ -36,12 +36,14 @@ class Loader {
 	// A count line followed by that many `<byteLen> <content>\n` entries.
 	function readTable():Array<Bytes> {
 		var n = Std.parseInt(readTextLine());
-		if (n == null)
+		if (n == null || n < 0 || n > b.length - pos)
 			throw new LoaderError("bad table count at " + pos);
 		var out = [];
 		for (_ in 0...n) {
 			var len = readInt();
 			expect(SP);
+			if (len < 0 || len > b.length - pos)
+				throw new LoaderError("table entry length " + len + " out of bounds at " + pos);
 			var content = b.sub(pos, len);
 			pos += len;
 			expect(NL);
@@ -56,7 +58,10 @@ class Loader {
 		var start = pos;
 		while (pos < b.length && b.get(pos) != NL)
 			pos++;
-		var s = b.getString(start, pos - start);
+		var end = pos;
+		if (end > start && b.get(end - 1) == 0x0D)
+			end--;
+		var s = b.getString(start, end - start);
 		if (pos < b.length)
 			pos++; // Consume '\n'
 		return s;
@@ -73,7 +78,10 @@ class Loader {
 		}
 		if (pos == start)
 			throw new LoaderError("expected integer at " + pos);
-		return Std.parseInt(b.getString(start, pos - start));
+		var v = Std.parseInt(b.getString(start, pos - start));
+		if (v == null || v < 0)
+			throw new LoaderError("invalid integer at " + start);
+		return v;
 	}
 
 	function expect(byte:Int):Void {

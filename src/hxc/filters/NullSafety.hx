@@ -307,16 +307,16 @@ class NullSafety {
 					traverse(positive, l);
 					traverse(positive, r);
 				case TBinop(OpBoolAnd, l, r) if (!positive):
-					for (_ in 0...2) {
-						var res = processCondition(mode, l, isNullableExpr, callback);
+					for (side in [l, r]) {
+						var res = processCondition(mode, side, isNullableExpr, callback);
 						for (x in res.notNulls) add(true, x);
 					}
 				case TBinop(OpBoolOr, l, r) if (!positive):
 					traverse(positive, l);
 					traverse(positive, r);
 				case TBinop(OpBoolOr, l, r) if (positive):
-					for (_ in 0...2) {
-						var res = processCondition(mode, l, isNullableExpr, callback);
+					for (side in [l, r]) {
+						var res = processCondition(mode, side, isNullableExpr, callback);
 						for (x in res.nulls) add(true, x);
 					}
 				case TParenthesis(e1): traverse(positive, e1);

@@ -95,7 +95,7 @@ class PeInput {
 	}
 
 	inline function need(n:Int):Void {
-		if (pos < 0 || pos + n > bytes.length) throw "No more input";
+		if (n < 0 || pos < 0 || pos > bytes.length || n > bytes.length - pos) throw "No more input";
 	}
 
 	public function readByte():Int {

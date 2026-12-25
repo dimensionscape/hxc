@@ -64,22 +64,34 @@ class Interp implements hxia.ScriptWorld {
 		#end
 	}
 
-	public function new(ir:ModuleIR, registry:HostRegistry, ?limits:Limits, ?mediator:Mediator) {
+	var disposed:Bool = false;
+
+	public function dispose():Void {
+		disposed = true;
+	}
+
+	public function new(ir:ModuleIR, registry:HostRegistry, ?limits:Limits, ?mediator:Mediator,
+			?predecodedTree:ModuleTree, ?installStdSerializer:Bool, ?allowHostType:String->Bool) {
 		this.registry = registry;
 		this.mediator = mediator != null ? mediator : new Mediator(null, function(t, m) return registry.memberBinding(t, m));
 		this.strings = [for (b in ir.strings) normStr(b.getString(0, b.length))];
 		this.types = [for (b in ir.types) b.getString(0, b.length)];
-		this.tree = Decoder.decode(ir);
+		this.tree = predecodedTree != null ? predecodedTree : Decoder.decode(ir);
 		index();
-		installSerialization();
-		installResources();
+		if (installStdSerializer != false)
+			installSerialization(allowHostType);
+		if (predecodedTree == null)
+			installResources();
 		this.mainCall = tree.hasMain ? tree.main : null;
 		this.fuelLimit = limits != null && limits.fuelPerCall != null ? limits.fuelPerCall : 100000000;
-		this.maxDepth = limits != null && limits.maxCallDepth != null ? limits.maxCallDepth : 2000;
+		this.maxDepth = limits != null && limits.maxCallDepth != null ? limits.maxCallDepth : 256;
 		this.maxAlloc = limits != null && limits.maxAllocBytes != null ? limits.maxAllocBytes : 1000000000;
+		this.fuel = this.fuelLimit;
 	}
 
 	inline function burnFuel():Void {
+		if (disposed)
+			throw new InterpError("hxia: module disposed");
 		if (--fuel < 0)
 			throw new BudgetError(Fuel, "?", {file: "?", line: 0});
 	}
@@ -159,10 +171,20 @@ class Interp implements hxia.ScriptWorld {
 			// A class with only static members is still registered so `new`/dispatch can find it.
 			scriptClasses.set(className, sc);
 		}
-		// Resolve super links now that every class is registered.
+		// Resolve super links now that every class is registered, rejecting inheritance cycles.
 		for (sc in scriptClasses)
 			if (sc.superName != null)
 				sc.superClass = scriptClasses.get(sc.superName);
+		for (sc in scriptClasses) {
+			var slow = sc;
+			var fast = sc;
+			while (fast != null && fast.superClass != null) {
+				slow = slow.superClass;
+				fast = fast.superClass.superClass;
+				if (slow == fast)
+					throw new InterpError("hxia: cyclic class inheritance involving " + sc.name);
+			}
+		}
 	}
 
 	// Evaluate static-var initializers once, before main. Declaration order across the module;
@@ -180,7 +202,8 @@ class Interp implements hxia.ScriptWorld {
 		boot();
 		if (mainCall == null)
 			return;
-		compile(mainCall)(new Frame());
+		fuel = fuelLimit;
+		compileCached(mainCall)(new Frame());
 	}
 
 	// Static vars + class initializers, without main: the embedding API's explicit boot step
@@ -188,11 +211,10 @@ class Interp implements hxia.ScriptWorld {
 	// host that boots explicitly and then calls run does not initialize twice.
 	public function boot():Void {
 		fuel = fuelLimit;
-		alloc = 0;
 		if (booted)
 			return;
-		booted = true;
 		initStatics();
+		booted = true;
 	}
 
 	var booted:Bool = false;
@@ -201,9 +223,20 @@ class Interp implements hxia.ScriptWorld {
 	function invokeFun(fun:OpNode, thisv:Dynamic, args:Array<Dynamic>):Dynamic
 		return runFun(fun, new Frame(thisv), args);
 
+	inline function compileCached(n:OpNode):Frame->Dynamic {
+		var fn:Frame->Dynamic = n.compiled;
+		if (fn == null) {
+			fn = compile(n);
+			n.compiled = fn;
+		}
+		return fn;
+	}
+
 	// Run a FUN body in a freshly entered frame (its parent, if any, is the captured scope).
 	// Binds args by their per-arg id, meters depth, and unwraps the return signal.
 	function runFun(fun:OpNode, frame:Frame, args:Array<Dynamic>):Dynamic {
+		if (depth == 0)
+			fuel = fuelLimit;
 		burnFuel();
 		if (++depth > maxDepth) {
 			depth--;
@@ -216,25 +249,25 @@ class Interp implements hxia.ScriptWorld {
 		var argc = fun.ints[1];
 		var idx = 2;
 		var defaultKid = 0;
-		for (i in 0...argc) {
-			var vId = fun.ints[idx + 1];
-			var marker = fun.ints[idx + 4];
-			var v:Dynamic = i < args.length ? args[i] : null;
-			if (marker == 1) {
-				var defExpr = fun.kids[defaultKid++];
-				if (v == null)
-					v = compile(defExpr)(frame);
-			}
-			frame.declare(vId, v);
-			idx += 5;
-		}
 		var body = fun.kids[fun.kids.length - 1];
 		try {
-			compile(body)(frame);
+			for (i in 0...argc) {
+				var vId = fun.ints[idx + 1];
+				var marker = fun.ints[idx + 4];
+				var v:Dynamic = i < args.length ? args[i] : null;
+				if (marker == 1) {
+					var defExpr = fun.kids[defaultKid++];
+					if (v == null)
+						v = compileCached(defExpr)(frame);
+				}
+				frame.declare(vId, v);
+				idx += 5;
+			}
+			compileCached(body)(frame);
 		} catch (r:ReturnSignal) {
 			depth--;
 			return r.value;
-		} catch (e:haxe.Exception) {
+		} catch (e:Dynamic) {
 			depth--;
 			throw e;
 		}
@@ -320,6 +353,7 @@ class Interp implements hxia.ScriptWorld {
 				}
 				var argcs = [for (k in n.kids) compile(k)];
 				return function(f) {
+					burnFuel();
 					var args = [for (c in argcs) c(f)];
 					return wrapHostEnum(callStatic(typeName, member, args));
 				};
@@ -408,6 +442,7 @@ class Interp implements hxia.ScriptWorld {
 				var superType = types[n.ints[0]];
 				var argcs = [for (k in n.kids) compile(k)];
 				return function(f) {
+					burnFuel();
 					var args = [for (c in argcs) c(f)];
 					var sc = scriptClasses.get(superType);
 					if (sc != null && sc.ctor != null)
@@ -418,6 +453,7 @@ class Interp implements hxia.ScriptWorld {
 				var typeName = types[n.ints[0]];
 				var argcs = [for (k in n.kids) compile(k)];
 				return function(f) {
+					burnFuel();
 					countAlloc(16);
 					var args = [for (c in argcs) c(f)];
 					return construct(typeName, args);
@@ -452,22 +488,21 @@ class Interp implements hxia.ScriptWorld {
 			case "THIS":
 				return function(f) return f.thisv;
 			case "CLASSOF":
-				// A script class resolves to its descriptor (the token used by the script-aware
-				// isOfType); primitives (Int/Float/Bool/...) have no runtime Class on js, so carry
-				// a marker the script-aware isOfType dispatches by name; a host class resolves to a
-				// runtime Class.
+				// A script class resolves to its descriptor; primitives carry a PrimType marker;
+				// a host class resolves ONLY if allowed by the registry (never arbitrary Type.resolveClass).
 				var typeName = types[n.ints[0]];
 				var token:Dynamic = if (scriptClasses.exists(typeName)) scriptClasses.get(typeName);
 					else if (scriptEnums.exists(typeName)) scriptEnums.get(typeName);
 					else if (PrimType.isPrimitive(typeName)) PrimType.of(typeName);
 					else {
-						// Prefer the real host class; a meta-type with no runtime Class on this target
-						// (Class/Enum on js) falls back to a name token so the type reference does not
-						// fail.
-						var rc = tryResolveClass(typeName);
-						if (rc != null)
-							hostTokenNames.set(rc, stripPath(typeName));
-						rc != null ? (rc : Dynamic) : new PrimType(stripPath(typeName));
+						var dotted = stripPath(typeName);
+						var rc = registry.neutralStaticClass(dotted);
+						if (rc != null) {
+							hostTokenNames.set(rc, dotted);
+							(rc : Dynamic);
+						} else {
+							new PrimType(dotted);
+						}
 					}
 				return function(f) return token;
 			case "POSINFO":
@@ -730,13 +765,23 @@ class Interp implements hxia.ScriptWorld {
 				var arr = compile(arrKid);
 				// Haxe evaluates `a[i] = v` left to right: array, then index, then value. Evaluating rhs
 				// first flips the order and breaks side-effecting subexpressions like `a[x++] = x++`.
-				return function(f) { var a:Array<Dynamic> = arr(f); var i:Int = idx(f); var v = rhs(f); a[i] = v; return v; };
-			case "FLINK", "FNAME", "FTHISINST":
-				var name = strings[lv.ints[1]];
-				var obj = lv.op == "FTHISINST" ? null : compile(lv.kids[0]);
 				return function(f) {
+					var a:Array<Dynamic> = arr(f);
+					var i:Int = idx(f);
 					var v = rhs(f);
-					setMember(obj != null ? obj(f) : f.thisv, name, v);
+					if (i >= a.length)
+						countAlloc((i - a.length + 1) * 8);
+					a[i] = v;
+					return v;
+				};
+			case "FLINK", "FNAME", "FTHISINST", "FTHISNAME":
+				var name = strings[lv.ints[1]];
+				var isThis = lv.op == "FTHISINST" || lv.op == "FTHISNAME";
+				var obj = isThis ? null : compile(lv.kids[0]);
+				return function(f) {
+					var target = obj != null ? obj(f) : f.thisv;
+					var v = rhs(f);
+					setMember(target, name, v);
 					return v;
 				};
 			case "FSTATIC":
@@ -889,25 +934,84 @@ class Interp implements hxia.ScriptWorld {
 		}
 		if (type == "Reflect") {
 			// Script-value cases are the shared WorldReflect policy (the same code runs on T1);
-			// host-value cases keep this tier's seams below.
+			// host-value cases keep this tier's mediated seams below (never raw Reflect).
 			var handled = hxia.WorldReflect.reflect(this, member, args);
 			if (handled != hxia.WorldReflect.NotHandled)
 				return handled;
-			switch (member) {
-				case "field": return getMember(args[0], args[1]);
-				case "setField": setMember(args[0], args[1], args[2]); return null;
-				case "getProperty": return getMember(args[0], args[1]);
-				case "setProperty": setMember(args[0], args[1], args[2]); return null;
-				case "fields": return mediator.fields(args[0]);
-				case "hasField": return Reflect.hasField(args[0], args[1]);
+			return switch (member) {
+				case "field": getMember(args[0], args[1]);
+				case "setField": setMember(args[0], args[1], args[2]); null;
+				case "getProperty": getMember(args[0], args[1]);
+				case "setProperty": setMember(args[0], args[1], args[2]); null;
+				case "fields": mediator.fields(args[0]);
+				case "hasField": mediator.hasField(args[0], args[1]);
+				case "deleteField": mediator.deleteField(args[0], args[1]);
+				case "isFunction": Reflect.isFunction(args[0]);
+				case "isObject": Reflect.isObject(args[0]);
+				case "isEnumValue": Std.isOfType(args[0], EnumValue) || Reflect.isEnumValue(args[0]);
+				case "compare": Reflect.compare(args[0], args[1]);
+				case "compareMethods": Reflect.compareMethods(args[0], args[1]);
+				case "callMethod":
+					var obj = args[0], fn = args[1], callArgs:Array<Dynamic> = args[2];
+					if (fn == null || !Reflect.isFunction(fn))
+						throw new InterpError("hxia: Reflect.callMethod target is not a function");
+					if (obj != null) mediator.fields(obj); // policy-check receiver
+					Reflect.callMethod(obj, fn, callArgs != null ? callArgs : []);
+				case "copy":
+					var src = args[0];
+					if (src == null) null;
+					else {
+						var copy:Dynamic = {};
+						for (k in mediator.fields(src))
+							Reflect.setField(copy, k, mediator.getField(src, k));
+						copy;
+					}
 				case _:
-			}
+					throw new InterpError("hxia: unsupported Reflect." + member);
+			};
 		}
-		// Type reflection must understand script classes and enums (they are not host types).
+		// Type reflection must understand script classes and enums and restrict host type resolution
+		// to classes explicitly exposed in the HostRegistry.
 		if (type == "Type") {
 			var handled = hxia.WorldReflect.type(this, member, args);
 			if (handled != hxia.WorldReflect.NotHandled)
 				return handled;
+			return switch (member) {
+				case "resolveClass":
+					var name:String = args[0];
+					var cls = name != null ? registry.neutralStaticClass(name) : null;
+					(cls : Dynamic);
+				case "resolveEnum":
+					null;
+				case "createInstance":
+					var c:Dynamic = args[0];
+					var cname = try Type.getClassName(cast c) catch (_:Dynamic) null;
+					if (cname == null || !registry.hasNew(cname))
+						throw new InterpError("hxia: Type.createInstance denied for " + Std.string(c));
+					registry.construct(cname, args[1] != null ? args[1] : []);
+				case "createEmptyInstance":
+					throw new InterpError("hxia: Type.createEmptyInstance denied for host classes");
+				case "typeof":
+					wrapHostEnum(Type.typeof(args[0]));
+				case "getClass":
+					var c = Type.getClass(args[0]);
+					var cname = c != null ? Type.getClassName(c) : null;
+					(cname != null && registry.neutralStaticClass(cname) != null) ? (c : Dynamic) : null;
+				case "getClassName":
+					Type.getClassName(cast args[0]);
+				case "getEnumName":
+					Type.getEnumName(cast args[0]);
+				case "enumEq":
+					Type.enumEq(args[0], args[1]);
+				case "enumConstructor":
+					Type.enumConstructor(args[0]);
+				case "enumParameters":
+					Type.enumParameters(args[0]);
+				case "enumIndex":
+					Type.enumIndex(args[0]);
+				case _:
+					throw new InterpError("hxia: Type." + member + " denied for host types");
+			};
 		}
 		return hxia.HostCore.callStaticTail(registry, mediator, type, member, args);
 	}
@@ -976,8 +1080,8 @@ class Interp implements hxia.ScriptWorld {
 	// and cannot see script classes/enums. Bind them to the shims, which reconstruct script
 	// values via this interpreter's descriptors. Wired here (not in NeutralStd) because the
 	// script tables are only known after index().
-	function installSerialization():Void {
-		NeutralSerializer.install(registry, this);
+	function installSerialization(?allowHostType:String->Bool):Void {
+		NeutralSerializer.install(registry, this, allowHostType);
 	}
 
 	// ---- hxia.ScriptWorld: the tier-neutral script-value surface, answered with the interpreter's
@@ -1350,6 +1454,10 @@ class Interp implements hxia.ScriptWorld {
 			scriptStaticClosures.set(key, closure);
 			return closure;
 		}
+		// Never fall through to host classes when a script type with this name exists (prevents
+		// decl-shadowing bypasses of the Linker).
+		if (scriptClasses.exists(type) || scriptEnums.exists(type))
+			return null;
 		// Math constants are inline/property statics on js, so reflection reads null; return the
 		// literal values.
 		if (type == "Math") {
@@ -1361,19 +1469,25 @@ class Interp implements hxia.ScriptWorld {
 				case _:
 			}
 		}
-		var cls = resolveClass(type);
-		return mediator.getField(cls, name);
+		var dotted = stripPath(type);
+		if (registry.hasStatic(dotted, name)) {
+			if (scriptStaticClosures.exists(key))
+				return scriptStaticClosures.get(key);
+			var closure = Reflect.makeVarArgs(function(args:Array<Dynamic>) return registry.staticCall(dotted, name, args));
+			scriptStaticClosures.set(key, closure);
+			return closure;
+		}
+		var neutral = registry.neutralStaticClass(dotted);
+		if (neutral != null)
+			return mediator.getField(neutral, name);
+		throw new InterpError("hxia: static access to " + dotted + "." + name + " denied by policy");
 	}
 
 	function setStatic(key:String, type:String, name:String, v:Dynamic):Void {
-		// A static of a script class writes to our own store, never the host: the class exists only
-		// in the cppia. This also covers reassigning a `dynamic static function` (stored in
-		// scriptStatics as a body); the new value lands in scriptStaticVars, which getStatic reads
-		// first, so the override wins over the original body.
 		if (scriptStaticVars.exists(key) || scriptClasses.exists(type))
 			scriptStaticVars.set(key, v);
 		else
-			mediator.setField(resolveClass(type), name, v);
+			throw new InterpError("hxia: mutating host static " + stripPath(type) + "." + name + " is denied");
 	}
 
 	function enumIdxOf(enumTypeId:Int, ctorNameId:Int):Int {

@@ -547,11 +547,14 @@ class TexprToIl {
 		} else if (ta != null) {
 			if (from.match(LObject)) {
 				ofDynamic(to);
+			} else if (isTypeParam(from) && !IlPaths.sigEq(from, ta)) {
+				code.opToken(IlOps.BOX, g.typeTokenOf(from), 1, 1);
+				ofDynamic(to);
 			} else {
 				convert(from, ta);
 				newNull(to);
 			}
-		} else if (isReference(to)) {
+		} else if (isReference(to) || (isTypeParam(to) && !IlPaths.sigEq(fa, to))) {
 			nullToDynamic(from);
 			convert(LObject, to);
 		} else {
@@ -915,7 +918,8 @@ class TexprToIl {
 		}
 		// A value type or a String cast to a class or interface, which C# can't write directly: gencs goes
 		// through object, `(Base)(object)i`, so the cast still checks wherever the value goes.
-		if (from != null && to != null && (DotnetTypes.isValueType(from) || from.match(LString)) && to.match(LClass(_, _))
+		if (from != null && to != null && (DotnetTypes.isValueType(from) || from.match(LString))
+			&& to.match(LClass(_, _) | LVector(_) | LArray(_, _))
 			&& !g.isGenericHaxeClass(to)) {
 			texpr(RValue(LObject), e1);
 			castTo(to);

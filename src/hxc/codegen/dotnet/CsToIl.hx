@@ -916,13 +916,23 @@ class CsToIl {
 		if (suffix != "" && suffix != "u" && suffix != "l" && suffix != "ul" && suffix != "lu") return null;
 		var hex = body.length > 2 && (body.substr(0, 2) == "0x" || body.substr(0, 2) == "0X");
 		var digits = hex ? body.substr(2).toLowerCase() : body;
-		// At most 16 hex or 19 decimal digits, which fit in a ulong.
-		if (digits.length == 0 || digits.length > (hex ? 16 : 19)) return null;
+		if (digits.length == 0) return null;
+		var lead = 0;
+		while (lead + 1 < digits.length && digits.charCodeAt(lead) == "0".code) lead++;
+		digits = digits.substr(lead);
+		if (digits.length > (hex ? 16 : 20)) return null;
 		var v:haxe.Int64 = 0;
+		var maxDiv10 = haxe.Int64.make(0x19999999, 0x99999999);
 		for (i in 0...digits.length) {
 			var d = (hex ? "0123456789abcdef" : "0123456789").indexOf(digits.charAt(i));
 			if (d < 0) return null;
-			v = hex ? (v << 4) | d : v * 10 + d;
+			if (hex) {
+				v = (v << 4) | d;
+			} else {
+				var cmp = haxe.Int64.ucompare(v, maxDiv10);
+				if (cmp > 0 || (cmp == 0 && d > 5)) return null;
+				v = v * 10 + d;
+			}
 		}
 		var unsigned = suffix.indexOf("u") >= 0, long = suffix.indexOf("l") >= 0;
 		inline function fits(high:Int, low:Int) return haxe.Int64.ucompare(v, haxe.Int64.make(high, low)) <= 0;
@@ -1514,7 +1524,7 @@ class CsToIl {
 						return r;
 					case "*":
 						var r = a * b;
-						if (a != 0 && (r / a != b || a == -1 && b == min)) overflow();
+						if ((a == -1 && b == min) || (a != 0 && r / a != b)) overflow();
 						return r;
 					case "/":
 						if (a == min && b == -1) overflow();

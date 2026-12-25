@@ -11,6 +11,8 @@ class OpNode {
 	// line. 0/0 on binary modules, which carry no positions (writer debug = asciiOut).
 	public var file:Int = 0;
 	public var line:Int = 0;
+	// Cached compiled closure (Frame->Dynamic) populated lazily by Interp.compile.
+	public var compiled:Null<Dynamic> = null;
 
 	public function new(op:String, ?ints:Array<Int>, ?kids:Array<OpNode>) {
 		this.op = op;

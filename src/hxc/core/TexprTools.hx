@@ -230,16 +230,15 @@ class TexprTools {
 					((flag == DoWhile || isTrueExpr(cond)) && bodyDead) ? DE_DEAD : DE_ALIVE;
 				}
 			case TTry(e1, catches):
-				if (catches.length == 0) deadEndState(e1);
-				else {
-					var out = DE_DEAD;
+				var out = deadEndState(e1);
+				if (out != DE_ALIVE) {
 					for (c in catches) {
 						var cr = deadEndState(c.expr);
-						if (cr == DE_BREAK_CONTINUE) { out = DE_BREAK_CONTINUE; break; }
 						if (cr == DE_ALIVE) { out = DE_ALIVE; break; }
+						if (cr == DE_BREAK_CONTINUE) out = DE_BREAK_CONTINUE;
 					}
-					out;
 				}
+				out;
 			case TArray(e1, e2) | TBinop(_, e1, e2):
 				seq(deadEndState(e1), function() return deadEndState(e2));
 			case TField(e1, _) | TParenthesis(e1) | TUnop(_, _, e1) | TCast(e1, _) | TMeta(_, e1) | TEnumParameter(e1, _, _) | TEnumIndex(e1):

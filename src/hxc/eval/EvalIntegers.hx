@@ -55,7 +55,7 @@ static int hxc_parse64(const unsigned char *s, int len, int uonly, unsigned long
 		if (sign >= 0) { if (res >= (1ULL << 63)) return 0; }
 		else { if (res > (1ULL << 63)) return 0; }
 	}
-	*out = sign < 0 ? (unsigned long long)(-(long long)res) : res;
+	*out = sign < 0 ? (0ULL - res) : res;
 	return 1;
 }
 ')

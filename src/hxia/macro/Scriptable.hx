@@ -55,17 +55,18 @@ class Scriptable {
 		return fields;
 	}
 
-	// A method's extern signature line: `function name(args):Ret;`, or a var's `var name:T;`.
+	// A method's extern signature line: `public [static ]function name(args):Ret;`, or a var's `public [static ]var name:T;`.
 	static function fieldSignature(printer:haxe.macro.Printer, f:Field):Null<String> {
+		var prefix = "public " + (f.access.indexOf(AStatic) >= 0 ? "static " : "");
 		return switch (f.kind) {
 			case FFun(fn):
-				var args = [for (a in fn.args) a.name + (a.opt ? ":" : ":") + printer.printComplexType(a.type)];
+				var args = [for (a in fn.args) (a.opt ? "?" : "") + a.name + ":" + (a.type == null ? "Dynamic" : printer.printComplexType(a.type))];
 				var ret = fn.ret == null ? "Void" : printer.printComplexType(fn.ret);
-				"function " + f.name + "(" + args.join(", ") + "):" + ret + ";";
+				prefix + "function " + f.name + "(" + args.join(", ") + "):" + ret + ";";
 			case FVar(t, _) if (t != null):
-				"var " + f.name + ":" + printer.printComplexType(t) + ";";
+				prefix + "var " + f.name + ":" + printer.printComplexType(t) + ";";
 			case FProp(get, set, t, _) if (t != null):
-				"var " + f.name + "(" + get + ", " + set + "):" + printer.printComplexType(t) + ";";
+				prefix + "var " + f.name + "(" + get + ", " + set + "):" + printer.printComplexType(t) + ";";
 			case _:
 				null;
 		};

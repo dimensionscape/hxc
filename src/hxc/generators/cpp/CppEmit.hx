@@ -445,6 +445,7 @@ class CppEmit {
 					}
 				}
 				if (isDyn) out(")");
+				// As in Haxe, popped even when nothing was pushed: the next line then starts with "/*?*/".
 				writer.popIndent();
 			// CppClosure use: instantiate the local closure struct, passing `this` (if captured) and each
 			// captured (undeclared) variable by name.
@@ -487,6 +488,7 @@ class CppEmit {
 							case TCppString:
 								outI(elseStr + "if (_hx_e.IsClass< ::String >() && _hx_e->toString()!=null() )");
 							case _:
+								// Haxe compares with "Dynamic", so a `::Dynamic` catch keeps its test and the rethrow.
 								if (typeName == "Dynamic") { seenDynamic = true; outI(elseStr); }
 								else outI(elseStr + "if (_hx_e.IsClass< " + typeName + " >() )");
 						}
@@ -758,7 +760,7 @@ class CppEmit {
 			case FuncSuper(_, TCppInst(klass, p), field) if (CppTypeOf.isNativeClass(klass)):
 				out(CppTypeText.cppClassPathOf(klass, p) + "::" + CppTypeText.cppMemberNameOf(field));
 			case FuncSuper(thiz, _, field):
-				out((thiz.match(ThisReal) ? "this->" : "__->") + "super::" + CppTypeText.cppMemberNameOf(field));
+				out((thiz.match(ThisReal) ? "this->" : "__this->") + "super::" + CppTypeText.cppMemberNameOf(field));
 			// FuncSuperConstruct: chain to the superclass constructor; a native super needs no call at all.
 			case FuncSuperConstruct(TCppInst(klass, _)) if (CppTypeOf.isNativeClass(klass)):
 				doCall = false;
@@ -885,7 +887,7 @@ class CppEmit {
 			}
 			case CppExternRef(name, isGlobal): if (isGlobal) out(" ::"); out(name);
 			case CppDynamicRef(e, name):
-				var objPtr = e.ctype.match(TCppVariant) ? "getObject()" : ".mPtr";
+				var objPtr = e.ctype.match(TCppVariant) ? ".getObject()" : ".mPtr";
 				out("::hx::FieldRef(("); gen(e); out(")" + objPtr + "," + CppTypeText.strq(smartStrings, name) + ")");
 		}
 	}

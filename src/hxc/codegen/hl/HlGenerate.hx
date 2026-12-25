@@ -64,7 +64,7 @@ class HlGenerate {
 					case _: "";
 				}
 				var curVer = ctx.com.defines.rawDefined("hl_ver") ? ctx.com.defines.rawDefinedValue("hl_ver") : "";
-				if (hxc.core.StringSort.compare(curVer, ver) < 0) {
+				if (compareVersion(curVer, ver) < 0) {
 					makeBody(function() {
 						ctx.op(OThrow(HlCasts.makeString(ctx, "Requires compiling with -D hl-ver=" + ver + ".0 or higher", Position.nullPos)));
 					});
@@ -631,7 +631,7 @@ class HlGenerate {
 			}
 			var tNative = hxc.core.Timer.timer(["nativecompile", "hl"]);
 			if (!com.defines.rawDefined("no_compilation")
-				&& hxc.Compiler.runCommand(com, "haxelib run hashlink build " + escapeCommand(com.file)) != 0) {
+				&& hxc.Compiler.runCommandArgs(com, "haxelib", ["run", "hashlink", "build", com.file]) != 0) {
 				// The command's stderr waits in HostRuntime's buffer, and the error is written past it: flush
 				// it first, so haxelib's message comes before "Build failed" as it does in Haxe.
 				hxc.compiler.HostRuntime.stderrFlush();
@@ -644,7 +644,24 @@ class HlGenerate {
 		}
 		tWrite();
 		if (com.defines.rawDefined("run")) {
-			if (Sys.command("haxelib run hashlink run " + escapeCommand(com.file)) != 0) throw "Failed to run HL";
+			if (Sys.command("haxelib", ["run", "hashlink", "run", com.file]) != 0) throw "Failed to run HL";
 		}
+	}
+
+	static function compareVersion(a:String, b:String):Int {
+		if (a == "" && b == "") return 0;
+		if (a == "") return -1;
+		if (b == "") return 1;
+		var pa = a.split(".");
+		var pb = b.split(".");
+		var n = pa.length > pb.length ? pa.length : pb.length;
+		for (i in 0...n) {
+			var va = i < pa.length ? Std.parseInt(pa[i]) : 0;
+			var vb = i < pb.length ? Std.parseInt(pb[i]) : 0;
+			if (va == null) va = 0;
+			if (vb == null) vb = 0;
+			if (va != vb) return va < vb ? -1 : 1;
+		}
+		return 0;
 	}
 }

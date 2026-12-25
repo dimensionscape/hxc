@@ -845,7 +845,10 @@ class HlExpr {
 			}
 			var all = [for (c in cases) loop(c)];
 			if (def == null) {
-				if (!isVoid) ctx.op(ONull(r));
+				if (!isVoid) {
+					if (HlCodeUtils.isDynamic(rt)) ctx.op(ONull(r));
+					else ctx.setDefault(r);
+				}
 			} else {
 				var rdef = HlCasts.evalTo(ctx, def, rt);
 				if (!isVoid) ctx.op(OMov(r, rdef));

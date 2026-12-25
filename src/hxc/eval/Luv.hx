@@ -244,13 +244,17 @@ static void hxc_luv_exit(uv_process_t *h, int64_t status, int signal) {
 static void hxc_luv_work(uv_work_t *r) {
 	int hxc_top = 0;
 	hx::SetTopOfStack(&hxc_top, true);
-	::hxc::eval::Luv_obj::dispatchWork((int)(intptr_t)uv_req_get_data((uv_req_t*)r));
+	bool hxc_exited = ::hxc::eval::Luv_obj::dispatchWork((int)(intptr_t)uv_req_get_data((uv_req_t*)r));
+	// cThreadExit unregisters the thread itself, and needs it registered when called.
+	if (hxc_exited) ::hxc::compiler::HostRuntime_obj::cThreadExit();
 	hx::UnregisterCurrentThread();
 }
 static void hxc_luv_thread(void *arg) {
 	int hxc_top = 0;
 	hx::SetTopOfStack(&hxc_top, true);
-	::hxc::eval::Luv_obj::dispatchThread((int)(intptr_t)arg);
+	bool hxc_exited = ::hxc::eval::Luv_obj::dispatchThread((int)(intptr_t)arg);
+	// cThreadExit unregisters the thread itself, and needs it registered when called.
+	if (hxc_exited) ::hxc::compiler::HostRuntime_obj::cThreadExit();
 	hx::UnregisterCurrentThread();
 }
 // The fs_poll trampoline: the status and both stats
@@ -325,8 +329,13 @@ static void hxc_luv_fs_event(uv_fs_event_t *h, const char *filename, int events,
 static void hxc_luv_alloc(uv_handle_t *h, size_t suggested, uv_buf_t *buf) {
 	hx::ExitGCFreeZone();
 	::hxc::eval::LuvBuffer b = ::hxc::eval::Luv_obj::dispatchAlloc((int)(intptr_t)uv_handle_get_data(h), (int)suggested);
-	buf->base = (char*)b->bytes->b->GetBase() + b->offset;
-	buf->len = b->length;
+	if (hx::IsNull(b) || hx::IsNull(b->bytes)) {
+		buf->base = NULL;
+		buf->len = 0;
+	} else {
+		buf->base = (char*)b->bytes->b->GetBase() + b->offset;
+		buf->len = b->length;
+	}
 	hx::EnterGCFreeZone();
 }
 ')
@@ -718,24 +727,32 @@ class Luv {
 
 	// No catchExceptions around it; an exception leaves through uv_once.
 	public static function once(o:LuvObject, f:Void->Void):Void {
-		onceCallback.value = f;
+		var caught:Dynamic = null;
+		onceCallback.value = function() {
+			try f() catch (e:Dynamic) caught = e;
+		};
 		untyped __cpp__("uv_once((uv_once_t*){0}, hxc_luv_once)", o.ptr);
+		onceCallback.value = null;
+		if (caught != null) throw caught;
 	}
 
-	// ---- requests: a request is retained like a handle until its callback runs ----
+	// ---- requests: a request is retained while in flight until its callback runs ----
 
 	static function newRequest(size:Int):LuvObject {
 		var o = own(untyped __cpp__("calloc(1, (size_t){0})", size));
 		retainedLock.acquire();
 		o.id = nextId++;
-		retained.set(o.id, o);
 		retainedLock.release();
 		untyped __cpp__("uv_req_set_data((uv_req_t*){0}, (void*)(intptr_t){1})", o.ptr, o.id);
 		return o;
 	}
 
+	// Retain the request for this submission (supports reusing explicit request handles safely).
 	// The request is released before its callback runs.
 	static function setRequestCallback(r:LuvObject, callback:Int->Void):Void {
+		retainedLock.acquire();
+		retained.set(r.id, r);
+		retainedLock.release();
 		r.refs[0] = function(status:Int) {
 			release(r);
 			callback(status);
@@ -755,7 +772,7 @@ class Luv {
 	}
 
 	// The alloc trampoline: the allocate callback's buffer is where libuv reads into
-	@:keep public static function dispatchAlloc(id:Int, suggested:Int):LuvSys.LuvBuffer {
+	@:keep public static function dispatchAlloc(id:Int, suggested:Int):Null<LuvSys.LuvBuffer> {
 		var s = runStack();
 		var reacquire = s.length > 0 && s[s.length - 1];
 		if (reacquire) EvalStdLib.gilReacquire();
@@ -763,7 +780,10 @@ class Luv {
 		var o = retained.get(id);
 		retainedLock.release();
 		var f:Dynamic = o == null ? null : o.refs[2];
-		var b:LuvSys.LuvBuffer = f(suggested);
+		var b:Null<LuvSys.LuvBuffer> = null;
+		if (f != null) {
+			try b = f(suggested) catch (e:Dynamic) exceptionHandler(e);
+		}
 		if (reacquire) EvalStdLib.gilRelease();
 		return b;
 	}
@@ -779,7 +799,12 @@ class Luv {
 		var storage:Null<haxe.io.Bytes> = null;
 		if (addr != null) {
 			storage = LuvSys.newSockaddr();
-			untyped __cpp__("memcpy({0}->b->GetBase(), {1}, sizeof(struct sockaddr_storage))", storage, addr);
+			untyped __cpp__("{
+				const struct sockaddr *hxc_sa = (const struct sockaddr*){1};
+				size_t hxc_len = hxc_sa->sa_family == AF_INET ? sizeof(struct sockaddr_in)
+					: (hxc_sa->sa_family == AF_INET6 ? sizeof(struct sockaddr_in6) : sizeof(struct sockaddr));
+				memcpy({0}->b->GetBase(), hxc_sa, hxc_len);
+			}", storage, addr);
 		}
 		var f:Dynamic = o == null ? null : o.refs[0];
 		if (f != null) f(nread, storage, flags);
@@ -1053,11 +1078,11 @@ class Luv {
 		var mmsgFree:Int = untyped __cpp__("UV_UDP_MMSG_FREE");
 		u.refs[0] = function(nread:Int, sockaddr:Null<haxe.io.Bytes>, flags:Int) {
 			var b = last;
-			last = null;
+			if ((flags & mmsgChunk) == 0) last = null;
 			if (nread < 0) {
 				callback(nread, null, null, null);
 			} else {
-				if (b.length > nread) b = new LuvSys.LuvBuffer(b.bytes, b.offset, nread);
+				if (b != null && b.length > nread) b = new LuvSys.LuvBuffer(b.bytes, b.offset, nread);
 				var list = [];
 				if (flags & partial != 0) list.unshift(0);
 				if (flags & mmsgChunk != 0) list.unshift(1);
@@ -1466,8 +1491,9 @@ class Luv {
 
 	// The entries array the call fills, which the caller frees
 	public static function fsDirents(dir:LuvObject, count:Int):cpp.RawPointer<cpp.Void> {
-		var a:cpp.RawPointer<cpp.Void> = untyped __cpp__("calloc((size_t)({0} > 0 ? {0} : 1), sizeof(uv_dirent_t))", count);
-		untyped __cpp__("((uv_dir_t*){0})->dirents = (uv_dirent_t*){1}; ((uv_dir_t*){0})->nentries = (size_t){2}", dir.ptr, a, count);
+		var n = count > 0 ? count : 0;
+		var a:cpp.RawPointer<cpp.Void> = untyped __cpp__("calloc((size_t)({0} > 0 ? {0} : 1), sizeof(uv_dirent_t))", n);
+		untyped __cpp__("((uv_dir_t*){0})->dirents = (uv_dirent_t*){1}; ((uv_dir_t*){0})->nentries = (size_t){2}", dir.ptr, a, n);
 		return a;
 	}
 
@@ -1863,7 +1889,10 @@ class Luv {
 			untyped __cpp__("UV_PROCESS_WINDOWS_HIDE"), untyped __cpp__("UV_PROCESS_WINDOWS_HIDE_CONSOLE"), untyped __cpp__("UV_PROCESS_WINDOWS_HIDE_GUI")];
 		for (i in 0...5) if (flagSet[i]) flags |= named[i];
 		var count = 3;
-		for (r in redirect) if (r.fd > count) count = r.fd;
+		for (r in redirect) {
+			if (r.fd < 0 || r.fd > 65535) return untyped __cpp__("UV_EINVAL");
+			if (r.fd >= count) count = r.fd + 1;
+		}
 		var stdio:cpp.RawPointer<cpp.Void> = untyped __cpp__("calloc((size_t){0}, sizeof(uv_stdio_container_t))", count);
 		for (i in 0...count) {
 			var found:Null<Redirection> = null;
@@ -1944,7 +1973,7 @@ class Luv {
 	}
 
 	// The work trampoline, from a thread the runtime registers for the call
-	@:keep public static function dispatchWork(id:Int):Void {
+	@:keep public static function dispatchWork(id:Int):Bool {
 		// The thread registers itself: it takes the next ident (and starts the tick if nothing has).
 		hxc.compiler.HostRuntime.threadStarted(hxc.compiler.HostRuntime.threadCreated());
 		EvalStdLib.gilEnter();
@@ -1957,9 +1986,9 @@ class Luv {
 		try if (f != null) f() catch (e:EvalExceptions.EvalSysExit) hxc.compiler.HostRuntime.exit(e.code) catch (e:EvalExceptions.EvalThreadExit) exited = true;
 		EvalStdLib.gilLeave();
 		hxc.compiler.HostRuntime.threadEnded();
-		// Thread.exit ends the pool's thread itself, and libuv never hears back: the work's after-work
-		// callback does not run.
-		if (exited) hxc.compiler.HostRuntime.cThreadExit();
+		// Thread.exit ends the pool's thread itself (hxc_luv_work does that), and libuv never hears back:
+		// the work's after-work callback does not run.
+		return exited;
 	}
 
 
@@ -1990,7 +2019,7 @@ class Luv {
 	}
 
 	// The thread trampoline: the root is released before the function runs
-	@:keep public static function dispatchThread(id:Int):Void {
+	@:keep public static function dispatchThread(id:Int):Bool {
 		// The thread registers itself: it takes the next ident (and starts the tick if nothing has).
 		hxc.compiler.HostRuntime.threadStarted(hxc.compiler.HostRuntime.threadCreated());
 		EvalStdLib.gilEnter();
@@ -2003,7 +2032,7 @@ class Luv {
 		try if (f != null) f() catch (e:EvalExceptions.EvalSysExit) hxc.compiler.HostRuntime.exit(e.code) catch (e:EvalExceptions.EvalThreadExit) exited = true;
 		EvalStdLib.gilLeave();
 		hxc.compiler.HostRuntime.threadEnded();
-		if (exited) hxc.compiler.HostRuntime.cThreadExit();
+		return exited;
 	}
 
 	// A blocking call
