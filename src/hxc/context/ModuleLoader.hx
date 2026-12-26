@@ -875,7 +875,7 @@ class ModuleLoader {
 
 				case EAbstract(d):
 					var name = d.dName.name;
-					checkName(name, d.dName.pos);
+					checkName(name, p);
 					var priv = hasAbstractFlag(d.dFlags, AbPrivate);
 					var path = makePath(name, priv, p);
 					// A type patch on an abstract reaches its fields and the metadata of its implementation

@@ -219,7 +219,7 @@ class ForLoopFaithful {
 			TypeFunctions.mk(TField(eit, faNext), TypeFunctions.tfun([], v.type), p),
 			[], v.type, p)), basic.tvoid, p);
 		var eblock = switch (e2.expr) {
-			case TBlock(el): TypeFunctions.mk(TBlock([enext].concat(el)), basic.tvoid, e2.pos);
+			case TBlock(el): TypeFunctions.mk(TBlock([enext].concat(el)), e2.type, e2.pos);
 			case _: TypeFunctions.mk(TBlock([enext, e2]), basic.tvoid, p);
 		};
 		return TypeFunctions.mk(TBlock([
