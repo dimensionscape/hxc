@@ -653,6 +653,8 @@ class Lexer {
 			}
 			copyChar(buf);
 		}
+		// The token ends at the closing slash and its options lie past it.
+		var pmax = pos;
 		var opt = new StringBuf();
 		while (true) {
 			var c = peek();
@@ -663,7 +665,9 @@ class Lexer {
 				case _ if (isLower(c)):
 					throw new LexerError(InvalidOption, mkPos(pos, pos));
 				case _:
-					return mk(start, Const(CRegexp(buf.toString(), opt.toString())));
+					var ti = new TokenInfo(Const(CRegexp(buf.toString(), opt.toString())), mkPos(start, pmax));
+					ti.rawPmin = start;
+					return ti;
 			}
 		}
 	}

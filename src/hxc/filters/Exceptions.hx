@@ -386,12 +386,13 @@ class Exceptions {
 		}
 		var cfg = com.platformConfig;
 		function resolved(mt:ModuleType):ModuleType {
-			// A type loaded on demand at filter time needs its signatures resolved and its field bodies
-			// typed; the load-time typing passes have already run
+			// A type loaded on demand at filter time still has to be built, since the load-time passes have
+			// already run. Its bodies stay delayed, as no pass runs them after this: following a field's
+			// type is what types that field.
 			var m = TypeFunctions.tModule(mt);
 			try hxc.typing.TypeResolve.resolveModule(com, m) catch (_:Dynamic) {}
 			for (t in m.types) switch (t) {
-				case TClassDecl(c): try hxc.typing.TypeFields.forceClassFields(com, c) catch (_:Dynamic) {}
+				case TClassDecl(c): try hxc.typing.TypeResolve.forceBuild(com, c) catch (_:Dynamic) {}
 				case _:
 			}
 			return mt;
@@ -412,9 +413,13 @@ class Exceptions {
 			// The filters' context's module, nullModule included: addDependency ignores that one.
 			var saved = com.currentModule;
 			com.currentModule = tctx.filterModule;
+			// The program's type list is final once typing ends. A module first loaded here joins the
+			// module table only, so its types are not generated.
+			var known = com.types.length;
 			var t = try hxc.typing.Typeload.loadInstance(com, [], tp(dotted), Position.nullPos, true)
 				catch (e:Dynamic) { com.currentModule = saved; throw e; };
 			com.currentModule = saved;
+			com.types.resize(known);
 			var mt = try TypeFunctions.moduleTypeOfType(t) catch (_:hxc.core.ExitException) null;
 			if (mt != null) resolved(mt);
 			return t;

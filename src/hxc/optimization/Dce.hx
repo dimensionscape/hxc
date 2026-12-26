@@ -327,6 +327,13 @@ class Dce {
 		return TypeFunctions.applyParams(a.params, pl, a.thisType);
 	}
 
+	// The class a @:multiType abstract stands for is kept wherever the abstract is a value's type, created
+	// there or not. A type with no specialization keeps nothing.
+	function multiTypeOf(a:TAbstract, pl:TParams, p:Position):Null<T> {
+		return try hxc.typing.Typer.findMultitypeSpecialization(com, a, pl, p).m
+			catch (_:hxc.core.TypingError) null;
+	}
+
 	// Mark a type as kept.
 	function markT(p:Position, t:T):Void {
 		var seen = false;
@@ -351,9 +358,8 @@ class Dce {
 				markEnum(e);
 				for (pp in pl) markT(p, pp);
 			case TAbstract(a, pl) if (hasMeta(DceMeta.MultiType, a.meta)):
-				// Hxc does not populate the multitype specialization table, so the @:to specialization cannot
-				// be resolved. The failure is swallowed here; follow the underlying defensively (the concrete
-				// map type the typer already lowered to is reached via the exprs).
+				var spec = multiTypeOf(a, pl, p);
+				if (spec != null) markT(p, spec);
 			case TAbstract(a, pl):
 				markAbstract(a);
 				for (pp in pl) markT(p, pp);
@@ -510,7 +516,8 @@ class Dce {
 				markDirectlyUsedEnum(e);
 				for (pp in pl) markDirectlyUsedT(p, pp);
 			case TAbstract(a, pl) if (hasMeta(DceMeta.MultiType, a.meta)):
-				// Multitype specialization unavailable in hxc (see markT), skip.
+				var spec = multiTypeOf(a, pl, p);
+				if (spec != null) markDirectlyUsedT(p, spec);
 			case TAbstract(a, pl):
 				for (pp in pl) markDirectlyUsedT(p, pp);
 				if (!hasMeta(DceMeta.CoreType, a.meta)) markDirectlyUsedT(p, getUnderlyingType(a, pl));
