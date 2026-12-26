@@ -69,6 +69,16 @@ class HostCore {
 		throw new hxia.interp.InterpError("hxia: " + cls + " extends the host class " + hostClass
 			+ ", which a sandboxed module cannot do");
 
+	// Whether a checked cast to a type has to look at the value. A class of the module or one the
+	// application exposed does; an interface of the module or a class of the std lets a host value
+	// through, since host isOfType is unreliable across the neutral-static seam.
+	public static function testsCast(registry:HostRegistry, type:String, declared:Bool, isInterface:Bool, ofScript:Bool):Bool
+		return registry.exposes(type) || (declared && (ofScript || !isInterface));
+
+	// The exception behind an instance of a script class that extends haxe.Exception
+	public static function newError(message:Dynamic, before:Dynamic):haxe.Exception
+		return new haxe.Exception(hxia.interp.Values.text(message), Std.isOfType(before, haxe.Exception) ? before : null);
+
 	// The neutral std shims stand in for host types that cannot be used directly across the
 	// script boundary, so `is` against the real type must hold for them. Returns the type
 	// names a value answers to, or null when it is not a shim.

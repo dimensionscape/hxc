@@ -147,33 +147,17 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 	}
 
 	// hxcpp's words. Its cppia refuses null too, where a compiled cast gives null back
-	public function badCast():Dynamic
+	public function badCast(?to:String):Dynamic
 		throw "Invalid Cast";
 
-	// An object read as an Int: an Int64 gives its low half, anything else 0
 	public function lowInt(v:Dynamic):Int
-		return haxe.Int64.isInt64(v) ? (v : haxe.Int64).low : 0;
+		return JsValues.lowInt(v);
 
 	public function int64(v:Dynamic):Dynamic
 		return Std.isOfType(v, Float) ? haxe.Int64.ofInt(v) : v;
 
-	// The value a catch sees: what was thrown, out of the exception js carried it in
-	public function raw(e:Dynamic):Dynamic {
-		if (Std.isOfType(e, haxe.ValueException))
-			return (e : haxe.ValueException).value;
-		if (js.Syntax.instanceof(e, js.lib.Error.TypeError) && !Std.isOfType(e, haxe.Exception)) {
-			// hxcpp's words for a member of null
-			var text:String = e.message;
-			if (text.indexOf("of null") >= 0 || text.indexOf("of undefined") >= 0 || text.indexOf("not a function") >= 0) {
-				onNull(e);
-				return "Null Object Reference";
-			}
-		}
-		return e;
-	}
-
-	// The js error behind a "Null Object Reference", for a host that wants to log it
-	public static dynamic function onNull(e:js.lib.Error):Void {}
+	public function raw(e:Dynamic):Dynamic
+		return JsValues.raw(e);
 
 	public function stringIterator(s:String):Dynamic
 		return new haxe.iterators.StringIterator(s);

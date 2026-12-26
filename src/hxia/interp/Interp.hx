@@ -654,8 +654,7 @@ class Interp implements hxia.ScriptWorld {
 
 	function castFits(v:Dynamic, rawType:String):Bool {
 		var sc = scriptClasses.get(rawType);
-		var known = Std.isOfType(v, ScriptObject) ? sc != null || registry.exposes(rawType)
-			: (sc != null && !sc.isInterface && tryResolveClass(rawType) == null) || registry.exposes(rawType);
+		var known = hxia.HostCore.testsCast(registry, rawType, sc != null, sc != null && sc.isInterface, Std.isOfType(v, ScriptObject));
 		return !known || isOfTypeNamed(v, rawType);
 	}
 
@@ -996,7 +995,7 @@ class Interp implements hxia.ScriptWorld {
 		var before:Dynamic = args[1];
 		if (Std.isOfType(before, ScriptObject))
 			before = (before : ScriptObject).error;
-		return new haxe.Exception(Values.text(args[0]), Std.isOfType(before, haxe.Exception) ? before : null);
+		return hxia.HostCore.newError(args[0], before);
 	}
 
 	// What an instance prints as: its own toString, or like any hxcpp object its class's name

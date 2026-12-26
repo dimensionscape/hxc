@@ -11,8 +11,12 @@ class Mediator {
 	// (typeName, member) -> typed instance binding, for methods reflection cannot reach.
 	final memberResolver:Null<(String, String) -> Null<(Dynamic, Array<Dynamic>) -> Dynamic>>;
 
+	// Whether there is a policy to ask at all
+	public final guarded:Bool;
+
 	public function new(?policy:(String, String) -> Bool,
 			?memberResolver:(String, String) -> Null<(Dynamic, Array<Dynamic>) -> Dynamic>) {
+		this.guarded = policy != null;
 		this.policy = policy != null ? policy : function(_, _) return true;
 		this.memberResolver = memberResolver;
 	}

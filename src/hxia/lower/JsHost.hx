@@ -33,61 +33,85 @@ class JsHost implements hxia.ScriptWorld {
 		this.mkEnum = mk;
 	}
 
-	// A host enum constructor referenced from the script (haxe.ds.Option.Some, ...): build the same
-	// {__e, __i, __n, __p} wrapper the lowered module uses for its own enums, so a switch reads __i
-	// off either kind identically - the interpreter's mkHostEnum. __he keeps the real Enum for the
-	// boundary; no-arg constructors are interned so `None == None` holds.
-	final hostEnumSingletons:Map<String, Dynamic> = new Map();
-
-	public function hostEnum(type:String, ctor:String, args:Array<Dynamic>):Dynamic {
-		var dotted = StringTools.replace(StringTools.startsWith(type, "::") ? type.substr(2) : type, "::", ".");
+	// A host enum's constructor named by the script. On js a host enum value is itself on both sides, so
+	// it also crosses inside an array, an object or a closure's result; $ix and $pr read either kind.
+	public function hostEnum(type:String, ctor:String, args:Array<Dynamic>, isRef:Bool):Dynamic {
+		var dotted = hxia.HostCore.typeName(type);
 		var he = Type.resolveEnum(dotted);
 		if (he == null)
 			throw "hxia: cannot resolve host enum '" + dotted + "'";
-		var idx = Type.getEnumConstructs(he).indexOf(ctor);
-		if (idx < 0)
+		if (Type.getEnumConstructs(he).indexOf(ctor) < 0)
 			throw "No such constructor " + ctor;
-		if (args.length == 0) {
-			var key = dotted + "." + ctor;
-			var s = hostEnumSingletons.get(key);
-			if (s == null) {
-				s = mkWrapper(dotted, idx, ctor, [], he);
-				hostEnumSingletons.set(key, s);
-			}
-			return s;
-		}
-		return mkWrapper(dotted, idx, ctor, args, he);
+		if (isRef && !hxia.HostCore.isConstant(he, ctor))
+			return Reflect.makeVarArgs(function(a:Array<Dynamic>) return Type.createEnum(he, ctor, a));
+		return Type.createEnum(he, ctor, args);
 	}
 
-	function mkWrapper(e:String, i:Int, n:String, p:Array<Dynamic>, he:Enum<Dynamic>):Dynamic {
-		var o:Dynamic = {};
-		Reflect.setField(o, "__e", e);
-		Reflect.setField(o, "__i", i);
-		Reflect.setField(o, "__n", n);
-		Reflect.setField(o, "__p", p);
-		Reflect.setField(o, "__he", he);
-		return o;
+	public function enumIndexOf(v:Dynamic):Int
+		return Type.enumIndex(v);
+
+	public function enumParam(v:Dynamic, i:Int):Dynamic
+		return Type.enumParameters(v)[i];
+
+	// What the lowered code prints any value with
+	public function text(v:Dynamic):String
+		return hxia.interp.Values.text(v);
+
+	public function badCast(to:String):Dynamic
+		throw "Cannot cast to " + to;
+
+	public function lowInt(v:Dynamic):Int
+		return JsValues.lowInt(v);
+
+	public function raw(e:Dynamic):Dynamic
+		return JsValues.raw(e);
+
+	public function wrapValue(v:Dynamic):Dynamic
+		return new haxe.ValueException(v);
+
+	public function refuseSuper(cls:String, hostClass:String):Dynamic
+		return hxia.HostCore.refuseSuper(cls, hostClass);
+
+	// The exception behind an instance of a script class that extends haxe.Exception
+	public function newError(args:Array<Dynamic>):haxe.Exception
+		return hxia.HostCore.newError(args[0], isScriptValue(args[1]) ? args[1].__err : args[1]);
+
+	// The checked cast to a class, an interface or an enum
+	public function castTo(v:Dynamic, type:String):Dynamic {
+		var c = Reflect.field(SC, type);
+		if (v == null || !hxia.HostCore.testsCast(registry, type, c != null, c != null && c.__iface == true, isScriptValue(v)) || isOfAny(v, type))
+			return v;
+		return badCast(hxia.HostCore.typeName(type));
+	}
+
+	// `is` by name, for a type of the module or of the host
+	public function isOfAny(v:Dynamic, type:String):Bool
+		return isScriptValue(v) ? type == "Dynamic" || instanceIsOfClass(v, type)
+			: Reflect.field(ED, type) != null ? isWrapper(v) && v.__e == type : isOfType(v, type);
+
+	// Whether an application's policy has to be asked before a host value's field is touched
+	public var guarded(get, never):Bool;
+
+	function get_guarded():Bool
+		return mediator.guarded;
+
+	public function getField(o:Dynamic, name:String):Dynamic
+		return mediator.getField(o, name);
+
+	public function setField(o:Dynamic, name:String, v:Dynamic):Dynamic {
+		mediator.setField(o, name, v);
+		return v;
 	}
 
 	static inline function isWrapper(v:Dynamic):Bool
 		return v != null && Reflect.field(v, "__e") != null && Reflect.field(v, "__i") != null;
 
-	// A host enum value RETURNED from a host call (Type.typeof -> ValueType, ...) is wrapped so the
-	// lowered code's __Index reads and switches see the wrapper shape (the interpreter's wrapHostEnum).
-	function wrapRet(v:Dynamic):Dynamic {
-		// The script's value world has null, not undefined. A js host hands back undefined for an absent
-		// value (haxe.ds.StringMap.get on a missing key), and while it compares equal to null it does not
-		// print as one: the script would see "undefined" where T3 and every other host say "null".
-		// Normalize at the seam, which is the only place it can leak in.
-		if (v == null)
-			return null;
-		if (!isWrapper(v) && Reflect.isEnumValue(v)) {
-			var he = Type.getEnum(v);
-			return mkWrapper(Type.getEnumName(he), Type.enumIndex(v), Type.enumConstructor(v),
-				[for (p in Type.enumParameters(v)) wrapRet(p)], he);
-		}
-		return v;
-	}
+	// The script's value world has null, not undefined. A js host hands back undefined for an absent
+	// value (haxe.ds.StringMap.get on a missing key), and while it compares equal to null it does not
+	// print as one: the script would see "undefined" where T3 and every other host say "null".
+	// Normalize at the seam, which is the only place it can leak in.
+	static inline function wrapRet(v:Dynamic):Dynamic
+		return v == null ? null : v;
 
 	// A host static: a registry binding first, else a reflective call on an authority-free std class
 	// through the mediated seam (the same two-step the interpreter uses).
@@ -114,6 +138,10 @@ class JsHost implements hxia.ScriptWorld {
 				case _:
 			}
 		}
+		// The host would wrap an instance of a script's own exception class as a mere value
+		if (type == "haxe.Exception" && (member == "caught" || member == "thrown") && isScriptValue(args[0])
+			&& instanceIsOfClass(args[0], "haxe.Exception"))
+			return args[0];
 		return wrapRet(hxia.HostCore.callStaticTail(registry, mediator, type, member, args));
 	}
 
@@ -199,7 +227,8 @@ class JsHost implements hxia.ScriptWorld {
 			case "Enum": isEnumDesc(v);
 			case _:
 				var cls = Type.resolveClass(t);
-				cls != null && Std.isOfType(v, cls);
+				var he = cls == null ? Type.resolveEnum(t) : null;
+				he != null ? Reflect.isEnumValue(v) && Type.getEnum(v) == he : cls != null && Std.isOfType(v, cls);
 		};
 	}
 
@@ -219,7 +248,7 @@ class JsHost implements hxia.ScriptWorld {
 			return cls;
 		var tok = primTokens.get(t);
 		if (tok == null) {
-			tok = {__ptype: t};
+			tok = {__ptype: t, toString: function() return t};
 			primTokens.set(t, tok);
 		}
 		return tok;
@@ -235,7 +264,7 @@ class JsHost implements hxia.ScriptWorld {
 		return Reflect.field(v, "__cname");
 
 	public function instanceFieldNames(v:Dynamic):Array<String>
-		return Reflect.fields(v).filter(function(f) return f != "__sc" && f != "__cname" && f != "__b");
+		return Reflect.fields(v).filter(function(f) return f != "__sc" && f != "__cname" && f != "__b" && f != "__err");
 
 	public function getInstanceField(v:Dynamic, name:String):Dynamic
 		return Reflect.field(v, name);
@@ -247,7 +276,7 @@ class JsHost implements hxia.ScriptWorld {
 		return SC != null && Reflect.field(SC, name) != null;
 
 	public function createEmpty(name:String):Dynamic
-		return Type.createEmptyInstance(Reflect.field(SC, name));
+		return js.Syntax.construct(Reflect.field(SC, name));
 
 	public function isEnumVal(v:Dynamic):Bool
 		return isWrapper(v);
@@ -362,7 +391,7 @@ class JsHost implements hxia.ScriptWorld {
 		return Reflect.field(v, "__he");
 
 	public function newHostEnum(he:Enum<Dynamic>, name:String, index:Int, ctor:String, params:Array<Dynamic>):Dynamic
-		return mkWrapper(name, index, ctor, params, he);
+		return Type.createEnum(he, ctor, params);
 
 	public function isPrimToken(v:Dynamic):Bool
 		return v != null && Reflect.field(v, "__ptype") != null;
@@ -393,20 +422,12 @@ class JsHost implements hxia.ScriptWorld {
 		return Reflect.field(SS, key);
 	}
 
+	// A lowered class's js constructor only fills the fields with their types' zeros, as cpp does
 	function instantiate(cls:Dynamic, args:Null<Array<Dynamic>>):Dynamic {
-		var o = Type.createEmptyInstance(cls);
+		var o = js.Syntax.construct(cls);
 		var ctor = Reflect.field(o, "__ctor");
 		if (ctor != null && args != null)
 			Reflect.callMethod(o, ctor, args);
-		// createEmptyInstance skips the constructor, and cpp zero-initialises value-typed fields;
-		// the lowered class carries those defaults (__vdef) so the cpp-compiled cppia's assertions
-		// hold - the interpreter's emptyFieldDefault.
-		if (args == null) {
-			var vd = Reflect.field(cls, "__vdef");
-			if (vd != null)
-				for (f in Reflect.fields(vd))
-					Reflect.setField(o, f, Reflect.field(vd, f));
-		}
 		return o;
 	}
 

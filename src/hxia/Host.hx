@@ -193,5 +193,5 @@ class Host {
 	}
 
 	public function makeMediator(reg:HostRegistry):Mediator
-		return new Mediator(makePolicy(reg), function(t, m) return reg.memberBinding(t, m));
+		return new Mediator(std ? null : makePolicy(reg), function(t, m) return reg.memberBinding(t, m));
 }

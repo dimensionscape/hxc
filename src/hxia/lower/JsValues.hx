@@ -6,16 +6,17 @@ import hxia.cppia.Kind;
 // text says so. Shared by both js tiers: the conversions, sums and comparisons here are the answers
 // libhxcpp's cppia gives, and hxia.interp.Values gives the interpreter the same ones.
 class JsValues {
-	// Expects `$std`, a function to print any value with, and `$host.badCast()`, which throws
+	// Expects `$std`, a function to print any value with, and a `$host` with `lowInt`
+	// and with `badCast`, which throws
 	public static final PRELUDE = "
-function $f(v){ return typeof v === \"number\" ? v : v == null ? 0 : $host.badCast(); }
+function $f(v){ return typeof v === \"number\" ? v : v == null ? 0 : $host.badCast(\"Float\"); }
 function $i(v){ return typeof v === \"number\" ? v | 0 : $int(v); }
 function $int(v){ return typeof v === \"string\" || typeof v === \"boolean\" ? v | 0 : v == null ? 0 : $host.lowInt(v); }
 function $b(v){ return typeof v === \"boolean\" ? v : $i(v) !== 0; }
 function $s(v){ return typeof v === \"string\" ? v : v == null ? null : $str(v); }
-function $castInt(v){ return typeof v === \"number\" && (v | 0) === v ? v : v == null ? 0 : $host.badCast(); }
-function $castBool(v){ return typeof v === \"boolean\" ? v : v == null ? false : $host.badCast(); }
-function $castText(v){ return typeof v === \"string\" ? v : v == null ? null : $host.badCast(); }
+function $castInt(v){ return typeof v === \"number\" && (v | 0) === v ? v : v == null ? 0 : $host.badCast(\"Int\"); }
+function $castBool(v){ return typeof v === \"boolean\" ? v : v == null ? false : $host.badCast(\"Bool\"); }
+function $castText(v){ return typeof v === \"string\" ? v : v == null ? null : $host.badCast(\"String\"); }
 function $str(v){ return typeof v === \"string\" ? v : typeof v === \"number\" ? $num(v) : v == null ? \"null\" : $std(v); }
 function $num(v){
 	if ((v | 0) === v && v !== 0) return \"\" + v;
@@ -37,6 +38,29 @@ function $add(a, b){
 	return $str(a) + $str(b);
 }
 ";
+
+	#if js
+	// Called with an error js raised for a member of null, before it becomes hxcpp's words for that
+	public static dynamic function onNull(e:Dynamic):Void {}
+
+	// The value a catch sees: what was thrown, out of the exception js carried it in
+	public static function raw(e:Dynamic):Dynamic {
+		if (Std.isOfType(e, haxe.ValueException))
+			return (e : haxe.ValueException).value;
+		if (js.Syntax.instanceof(e, js.lib.Error.TypeError) && !Std.isOfType(e, haxe.Exception)) {
+			var text:String = e.message;
+			if (text.indexOf("of null") >= 0 || text.indexOf("of undefined") >= 0 || text.indexOf("not a function") >= 0) {
+				onNull(e);
+				return "Null Object Reference";
+			}
+		}
+		return e;
+	}
+
+	// An object read as an Int: an Int64 gives its low half, anything else 0
+	public static function lowInt(v:Dynamic):Int
+		return haxe.Int64.isInt64(v) ? (v : haxe.Int64).low : 0;
+	#end
 
 	// What a var or field of a kind holds before anything is stored in it
 	public static function zero(k:Kind):String

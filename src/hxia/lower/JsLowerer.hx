@@ -3,6 +3,9 @@ package hxia.lower;
 import hxia.cppia.ModuleIR;
 import hxia.cppia.OpTree;
 import hxia.cppia.Decoder;
+import hxia.cppia.Kind;
+import hxia.cppia.Typer;
+import hxia.lower.JsValues.*;
 
 // T1 tier: lower a decoded ModuleIR to JS source, evaluated at load. This is the trusted-fast
 // counterpart to the T3 interpreter (src/hxia/interp): the same ModuleIR, but each op is emitted as
@@ -11,9 +14,11 @@ import hxia.cppia.Decoder;
 //
 // COVERED: literals, locals, all binary/unary ops, blocks, if/while/switch, break/continue, return,
 // try/throw, local closures, arrays, script classes (constructors + prototype methods +
-// inheritance), statics, and script enums. not covered: host enums, the ValueException wrapping the
-// interpreter does at a catch boundary, and reflection. An unhandled op throws a LowerError naming
-// it, so a gap is visible rather than silently emitting wrong code.
+// inheritance), statics, script enums and host enums. An unhandled op throws a LowerError naming it, so
+// a gap is visible rather than silently emitting wrong code.
+//
+// js has one number, so the kinds a Typer reads from the module decide where an Int wraps, where a null
+// is 0 and which of the checks in JsValues a comparison needs.
 //
 // The emitted module is a function `($host) => { ...decls...; run main }`. Script classes live in
 // SC (JS constructor functions), script statics in SS, static vars in SV, interned no-arg enum
@@ -25,11 +30,16 @@ class LowerError {
 	public function new(m:String) this.message = m;
 }
 
-// Output buffer that also tracks the generated line number and remembers, per generated
-// line, the first source anchor emitted on it (file id into the string table + 1-based
-// line). Anchors only exist when the module came from a text (debug) artifact - binary
-// cppia carries no positions - and feed the source map appended after emission.
+// Output buffer that also remembers the source anchors (file id into the string table + 1-based line).
+// An anchor travels as a mark inside the text, so a piece of js can be rendered on its own and put
+// anywhere; finish() takes the marks out and finds the generated line each ended up on. Anchors only
+// exist when the module came from a text (debug) artifact - binary cppia carries no positions - and
+// feed the source map appended after emission.
 private class MapBuf {
+	// Characters that JSON escapes, so no literal of the module's holds one
+	static inline final OPEN = "\x01";
+	static inline final CLOSE = "\x02";
+
 	final b = new StringBuf();
 	public var line:Int = 0;
 	public final anchors:Map<Int, {f:Int, l:Int}> = new Map();
@@ -37,27 +47,43 @@ private class MapBuf {
 
 	public function new() {}
 
-	public function add(s:String):Void {
+	public inline function add(s:String):Void
 		b.add(s);
-		var i = s.indexOf("\n");
-		while (i >= 0) {
-			line++;
-			i = s.indexOf("\n", i + 1);
-		}
-	}
+
+	public function mark(f:Int, l:Int):Void
+		if (f != 0)
+			b.add(OPEN + f + ":" + l + CLOSE);
 
 	// First anchor on a generated line wins: it is the statement/expression the line starts
 	// with, which is what a stack trace pointing at this line should resolve to.
-	public function mark(f:Int, l:Int):Void {
-		if (f == 0 || anchors.exists(line))
-			return;
-		anchors.set(line, {f: f, l: l});
-		hasAnchors = true;
+	public function finish():String {
+		var text = b.toString();
+		if (text.indexOf(OPEN) < 0)
+			return text;
+		var out = new StringBuf();
+		for (i => piece in text.split(OPEN)) {
+			if (i > 0) {
+				var at = piece.indexOf(CLOSE), colon = piece.indexOf(":");
+				if (!anchors.exists(line))
+					anchors.set(line, {f: Std.parseInt(piece.substr(0, colon)), l: Std.parseInt(piece.substring(colon + 1, at))});
+				hasAnchors = true;
+				piece = piece.substr(at + 1);
+			}
+			out.add(piece);
+			var nl = piece.indexOf("\n");
+			while (nl >= 0) {
+				line++;
+				nl = piece.indexOf("\n", nl + 1);
+			}
+		}
+		return out.toString();
 	}
 
 	public function toString():String
 		return b.toString();
 }
+
+private typedef Place = {read:String, write:String->String, once:String->String};
 
 class JsLowerer {
 	final strings:Array<String>;
@@ -78,12 +104,23 @@ class JsLowerer {
 	// inlined internals that do not work off-target, so a call to one must go to the host - the same
 	// rule the interpreter applies via registry.neutralStaticClass.
 	final isNeutralStatic:String->Bool;
+	// Sets the kind of every op, which the js needs where an Int wraps or a null is a number
+	final typer:Typer;
+	// "Class.var" of every static var the module declares; any other is the host's
+	final scriptStaticVars:Map<String, Bool> = new Map();
+	// What the function being emitted returns
+	var returns:Kind = KVoid;
 
 	public function new(ir:ModuleIR, ?isNeutralStatic:String->Bool) {
 		this.isNeutralStatic = isNeutralStatic != null ? isNeutralStatic : function(_) return false;
 		this.strings = [for (b in ir.strings) b.getString(0, b.length)];
 		this.types = [for (b in ir.types) b.getString(0, b.length)];
 		this.tree = Decoder.decode(ir);
+		this.typer = new Typer(tree, strings, types, hxia.HostSignatures.sandboxed());
+		for (d in tree.decls)
+			for (f in d.fields)
+				if (f.kind == "var" && f.ints[0] == 1 && f.ints[3] != 1)
+					scriptStaticVars.set(types[d.ints[0]] + "." + strings[f.ints[4]], true);
 		for (d in tree.decls)
 			if (d.kind == "class") {
 				var cn = types[d.ints[0]];
@@ -100,7 +137,7 @@ class JsLowerer {
 
 	function emit():String {
 		buf = new MapBuf();
-		buf.add("(function($host){\n\"use strict\";\n");
+		buf.add("(function($host){\n\"use strict\";\nfunction $std(v){ return $host.text(v); }\n" + JsValues.PRELUDE);
 		// SC: script classes (constructor functions), SS: script statics (functions),
 		// SV: script static vars. The runtime helpers mirror the interpreter's construct/callMember/
 		// getStatic: prefer the script world, fall back to the host seam.
@@ -109,15 +146,14 @@ class JsLowerer {
 		// A store the cppia inlines from Bytes.set is `<recv>.b[i] = v`; mask to 0..255 when the
 		// receiver is a byte buffer, as the interpreter does at its ARRAYI store.
 		buf.add("function $bset(o, i, v){ $fld(o, \"b\")[i] = $host.isBytes(o) ? (v & 0xFF) : v; return v; }\n");
-		// The checked cast throws only for a SCRIPT instance that fails the script-type test (the
-		// interpreter's checkedCast); host values and Dynamic targets pass through.
-		buf.add("function $tcast(v, t){ if (v != null && v.__sc === true && t !== \"Dynamic\" && SC[t] && !$isType(v, t))"
-			+ " throw \"Cannot cast to \" + t; return v; }\n");
+		// A thrown instance of a script class that extends haxe.Exception keeps the host's exception in
+		// __err, which answers for the members the script does not define itself.
 		// A member call dispatches directly only on a SCRIPT instance (tagged __sc); every host value
 		// goes through the seam so the registry's bindings win, exactly as the interpreter's mediator
 		// does. Preferring the native JS method here would silently bypass bindings that exist because
 		// the native one differs (e.g. String.substr, whose omitted length arrives as an explicit null).
-		buf.add("function $mem(o, m, args){ if (o != null && o.__sc === true && typeof o[m] === \"function\") return o[m].apply(o, args); return $host.callMember(o, m, args); }\n");
+		buf.add("function $mem(o, m, args){ if (o == null) throw \"Null Object Reference\"; if (o.__sc === true) { if (typeof o[m] === \"function\") return o[m].apply(o, args);"
+			+ " if (o.__err) return $host.callMember(o.__err, m, args); } return $host.callMember(o, m, args); }\n");
 		buf.add("function $gs(k, t, m){ if (Object.prototype.hasOwnProperty.call(SV, k)) return SV[k]; if (SS[k]) return SS[k]; return $host.getStatic(t, m); }\n");
 		// Reading `o.method` as a value yields a bound method in Haxe, but a plain JS property read
 		// yields the unbound function - calling it later loses `this` (Lambda.array({iterator: m.keys})
@@ -126,13 +162,22 @@ class JsLowerer {
 		// function-valued field is already a closure and may be reassigned, so it is returned raw - only
 		// PROTOTYPE methods are bound and cached (the interpreter caches methods, never fields; caching a
 		// field would keep serving the stale closure after reassignment).
-		buf.add("function $fld(o, n){ if (o == null) throw \"Null Object Reference\"; var v = o[n]; if (typeof v !== \"function\") return v;"
+		// A host value is asked of the Mediator first when the application set a policy, as the
+		// interpreter always does.
+		buf.add("var $guarded = $host.guarded;\n");
+		buf.add("function $set(o, n, v){ if (o == null) throw \"Null Object Reference\"; if (o.__sc === true) return o[n] = v; return $host.setField(o, n, v); }\n");
+		buf.add("function $fld(o, n){ if (o == null) throw \"Null Object Reference\"; if ($guarded && o.__sc !== true) $host.getField(o, n);"
+			+ " var v = o[n]; if (v === undefined) return o.__err ? $fld(o.__err, n) : null; if (typeof v !== \"function\") return v;"
 			+ " if (o.__sc === true) { if (Object.prototype.hasOwnProperty.call(o, n)) return v;"
 			+ " var c = o.__b || (o.__b = {}); return c[n] || (c[n] = v.bind(o)); } return v.bind(o); }\n");
 		// A script class is a JS constructor, so `is` against it is a prototype-chain test.
 		buf.add("function $isType(v, t){ if (t === \"Dynamic\") return true; var c = SC[t]; if (c && v instanceof c) return true;"
-			+ " if (v != null && v.__ifs && v.__ifs[t]) return true;"
+			+ " if (v != null && v.__sc === true) return v.__ifs !== undefined && v.__ifs[t] === true;"
 			+ " if (ED[t]) return v != null && v.__e === t; return $host.isOfType(v, t); }\n");
+		// The index and a parameter of an enum value of the module or of the host
+		buf.add("function $ix(e){ if (e == null) throw \"Null Object Reference\"; return e.__i !== undefined ? e.__i : $host.enumIndexOf(e); }\n");
+		buf.add("function $pr(e, i){ return e.__p !== undefined ? e.__p[i] : $host.enumParam(e, i); }\n");
+
 		buf.add("function $classof(t){ var c = SC[t]; if (c) return c; var e = ED[t]; if (e) return e; return $host.classOf(t); }
 ");
 		// A script enum value: {__e type, __i index, __n ctor name, __p params}. A no-argument
@@ -142,7 +187,7 @@ class JsLowerer {
 		// keeps it off the own-field set that Reflect.fields reports. A null parameter must print as
 		// "null" (JS Array.join renders null as ""), matching Haxe.
 		buf.add("var EP = { toString: function(){ if (!this.__p.length) return this.__n;"
-			+ " var s = []; for (var i = 0; i < this.__p.length; i++) { var x = this.__p[i]; s.push(x == null ? \"null\" : \"\" + x); }"
+			+ " var s = []; for (var i = 0; i < this.__p.length; i++) { var x = this.__p[i]; s.push($str(x)); }"
 			+ " return this.__n + \"(\" + s.join(\",\") + \")\"; } };\n");
 		buf.add("function $mkE(t, i, n, p){ var o = Object.create(EP); o.__e = t; o.__i = i; o.__n = n; o.__p = p; return o; }\n");
 		buf.add("function $enum(t, i, n, p){ if (p.length === 0) { var k = t + \".\" + n; var s = EI[k]; if (!s) { s = EI[k] = $mkE(t, i, n, []); } return s; } return $mkE(t, i, n, p); }\n");
@@ -162,7 +207,7 @@ class JsLowerer {
 				continue;
 			if (d.kind != "class" && d.kind != "interface")
 				throw new LowerError("decl kind '" + d.kind + "' not lowered yet");
-			buf.add("SC[" + jsStr(types[d.ints[0]]) + "] = function(){};\n");
+			buf.add("SC[" + jsStr(types[d.ints[0]]) + "] = function(){ " + allocation(d) + "};\n");
 		}
 		// Pass 2: prototype chains (extends), before any method is attached.
 		for (d in tree.decls) {
@@ -181,6 +226,11 @@ class JsLowerer {
 		for (d in tree.decls)
 			if (d.kind != "enum") {
 				var cn = jsStr(types[d.ints[0]]);
+				if (d.kind == "interface")
+					buf.add("SC[" + cn + "].__iface = true;\n");
+				// Without a toString of its own an instance prints its class's name, as on hxcpp
+				if (!hasScriptSuper(d))
+					buf.add("SC[" + cn + "].prototype.toString = function(){ return this.__err ? $str(this.__err) : this.__cname; };\n");
 				buf.add("SC[" + cn + "].prototype.__sc = true; SC[" + cn + "].prototype.__cname = " + cn
 					+ "; SC[" + cn + "].__cname = " + cn + ";\n");
 				// The transitive interface set, as prototype flags for $isType.
@@ -191,11 +241,6 @@ class JsLowerer {
 				// vars then methods per class, extern property vars dropped, deduplicated). Instance
 				// vars live on instances, not the prototype, so the host cannot derive this itself.
 				buf.add("SC[" + cn + "].__ifields = [" + [for (nm in instanceFieldList(d)) jsStr(nm)].join(", ") + "];\n");
-				// Value-typed field defaults for Type.createEmptyInstance (cpp zero-initialises
-				// Int/Float/Bool fields when the constructor is skipped; the cppia asserts those).
-				var vd = valueDefaults(d);
-				if (vd.length > 0)
-					buf.add("SC[" + cn + "].__vdef = {" + vd.join(", ") + "};\n");
 			}
 		// Hand the script tables to the host so Type.*/Reflect.* over a script value are answered by
 		// the script world, as the interpreter's typeReflect does.
@@ -223,16 +268,20 @@ class JsLowerer {
 		// Pass 3: members (instance methods onto the prototype, statics into SS).
 		for (d in tree.decls)
 			emitClassMembers(d);
-		// Pass 4: static var initializers, in declaration order (the interpreter's pendingStatics).
+		// Pass 4: static var initializers, in declaration order (the interpreter's pendingStatics). Each
+		// holds its type's zero until then, which an earlier initializer may read.
+		for (d in tree.decls)
+			for (f in d.fields)
+				if (f.kind == "var" && f.ints[0] == 1 && f.ints[3] != 1)
+					buf.add("SV[" + jsStr(types[d.ints[0]] + "." + strings[f.ints[4]]) + "] = " + zeroOf(f.ints[5]) + ";\n");
 		for (d in tree.decls) {
 			var cn = types[d.ints[0]];
 			for (f in d.fields) {
 				if (f.kind != "var" || f.ints[0] != 1 || f.ints[3] == 1)
 					continue;
 				var vn = strings[f.ints[4]];
-				buf.add("SV[" + jsStr(cn + "." + vn) + "] = ");
-				if (f.body != null) emitExpr(f.body) else buf.add("null");
-				buf.add(";\n");
+				if (f.body != null)
+					buf.add("SV[" + jsStr(cn + "." + vn) + "] = " + as(f.body, typer.typeKind(f.ints[5])) + ";\n");
 				// The inlined haxe.rtti.Meta accessors read __meta__ as a direct field off the
 				// class token, so attach it to the constructor too.
 				if (vn == "__meta__" && d.kind != "enum")
@@ -256,7 +305,7 @@ class JsLowerer {
 			buf.add("return function(){};\n");
 		}
 		buf.add("})");
-		var out = buf.toString();
+		var out = buf.finish();
 		// A text (debug) module carries positions; turn its anchors into an inline source
 		// map so a stack trace through the eval'd code points at .hx lines (node needs
 		// --enable-source-maps, and the sourceURL is what keys its source-map cache).
@@ -341,12 +390,23 @@ class JsLowerer {
 			var nIfaces = x.ints[2];
 			for (k in 0...nIfaces) {
 				var idn = x.ints[3 + k];
-				if (idn >= 0 && idn < types.length && !seen.exists(types[idn]))
+				if (idn < 0 || idn >= types.length || seen.exists(types[idn]))
+					continue;
+				if (byName.exists(types[idn]))
 					visit(byName.get(types[idn]), true);
+				else {
+					// An interface of the host's
+					seen.set(types[idn], true);
+					out.push(types[idn]);
+				}
 			}
 			var superId = x.ints[1];
 			if (superId >= 0 && superId < types.length)
 				visit(byName.get(types[superId]), isIface);
+			if (superId >= 0 && superId < types.length && types[superId] == EXCEPTION && !seen.exists(EXCEPTION)) {
+				seen.set(EXCEPTION, true);
+				out.push(EXCEPTION);
+			}
 		}
 		visit(d, false);
 		return out;
@@ -388,39 +448,46 @@ class JsLowerer {
 		return out;
 	}
 
-	// Zero defaults for value-typed instance vars down the super chain (the cppia type name is the
-	// native lowercase form: "int"/"float"/"bool"), for Type.createEmptyInstance.
-	function valueDefaults(d:DeclNode):Array<String> {
-		var byName:Map<String, DeclNode> = new Map();
-		for (x in tree.decls)
-			if (x.kind != "enum")
-				byName.set(types[x.ints[0]], x);
-		var out:Array<String> = [];
-		var seen:Map<String, Bool> = new Map();
-		var c:Null<DeclNode> = d;
-		while (c != null) {
+	static inline final EXCEPTION = "haxe.Exception";
+
+	function superNameOf(d:DeclNode):Null<String> {
+		var id = d.ints[1];
+		return id >= 0 && id < types.length && types[id] != "" ? types[id] : null;
+	}
+
+	function hasScriptSuper(d:DeclNode):Bool
+		return superNameOf(d) != null && typer.classes.exists(superNameOf(d));
+
+	// The first value of a var: cpp zero-initialises Int, Float and Bool, and an Int64
+	function zeroOf(typeId:Int):String {
+		var t = typer.typeName(typeId);
+		return switch (t.substr(t.lastIndexOf(":") + 1)) {
+			case "Int64" | "int64" | "UInt" | "Int32": "0";
+			case _: zero(Kind.ofType(t));
+		};
+	}
+
+	// What `new` does before the module's own constructor runs: every field gets its type's zero, the
+	// super chain's first
+	function allocation(d:DeclNode):String {
+		var lines:Array<String> = [], seen:Array<String> = [];
+		var c = d;
+		while (true) {
+			var own = [];
 			for (f in c.fields) {
-				if (f.kind != "var" || f.ints[0] == 1 || f.ints[3] == 1)
+				if (f.kind != "var" || f.ints[0] == 1 || f.ints[3] == 1 || seen.contains(strings[f.ints[4]]))
 					continue;
-				var nm = strings[f.ints[4]];
-				if (seen.exists(nm))
-					continue;
-				seen.set(nm, true);
-				var tn = (f.ints[5] >= 0 && f.ints[5] < types.length) ? types[f.ints[5]] : "";
-				var i = tn.lastIndexOf(":");
-				if (i >= 0)
-					tn = tn.substr(i + 1);
-				switch (tn) {
-					case "Int" | "UInt" | "Int64" | "Int32" | "int" | "int64" | "unsigned int": out.push(jsStr(nm) + ": 0");
-					case "Float" | "Single" | "float" | "double": out.push(jsStr(nm) + ": 0");
-					case "Bool" | "bool": out.push(jsStr(nm) + ": false");
-					case _:
-				}
+				seen.push(strings[f.ints[4]]);
+				own.push("this[" + jsStr(strings[f.ints[4]]) + "] = " + zeroOf(f.ints[5]) + "; ");
 			}
-			var superId = c.ints[1];
-			c = (superId >= 0 && superId < types.length) ? byName.get(types[superId]) : null;
+			lines.unshift(own.join(""));
+			var s = superNameOf(c);
+			if (s == null || s == EXCEPTION)
+				return lines.join("");
+			if (!typer.classes.exists(s))
+				return "$host.refuseSuper(" + jsStr(types[d.ints[0]]) + ", " + jsStr(s) + "); ";
+			c = typer.classes.get(s).decl;
 		}
-		return out;
 	}
 
 	function emitClassMembers(d:DeclNode):Void {
@@ -469,19 +536,21 @@ class JsLowerer {
 			buf.add("A" + i);
 		}
 		buf.add("){\n");
-		// Bind args to their local slots, applying defaults for absent/null optional args.
+		var outer = returns;
+		returns = typer.typeKind(fun.ints[0]);
+		// Bind args to their local slots, applying defaults for absent/null optional args. A host may
+		// pass anything, so a number is made one here.
 		var defKid = 0;
 		for (i in 0...argc) {
-			buf.add("var L" + argIds[i] + " = A" + i + ";\n");
-			if (defaults[i]) {
-				buf.add("if (L" + argIds[i] + " == null) L" + argIds[i] + " = ");
-				emitExpr(fun.kids[defKid++]);
-				buf.add(";\n");
-			}
+			var k = typer.typeKind(fun.ints[2 + i * 5 + 3]);
+			buf.add("var L" + argIds[i] + " = " + (defaults[i]
+				? "A" + i + " == null ? " + as(fun.kids[defKid++], k) + " : " + conv("A" + i, KObj, k)
+				: conv("A" + i, KObj, k)) + ";\n");
 		}
 		// The body is the block after the default-value kids.
 		var body = fun.kids[fun.kids.length - 1];
-		emitStmt(body);
+		emitBody(body);
+		returns = outer;
 		buf.add("}");
 	}
 
@@ -489,48 +558,46 @@ class JsLowerer {
 	function emitStmt(n:OpNode):Void {
 		buf.mark(n.file, n.line);
 		switch (n.op) {
-			case "BLOCK", "TVARS":
+			case "BLOCK":
 				buf.add("{\n");
 				for (k in n.kids) { emitStmt(k); buf.add(";\n"); }
 				buf.add("}");
+			case "TVARS":
+				// No braces: a captured local is block scoped, and the rest of the block reads it
+				for (i in 0...n.kids.length) {
+					if (i > 0) buf.add(";\n");
+					emitStmt(n.kids[i]);
+				}
 			case "VARDECL":
-				buf.add("var L" + n.ints[1]);
+				buf.add(declare(n) + zeroOf(n.ints[3]));
 			case "VARDECLI":
-				buf.add("var L" + n.ints[1] + " = ");
-				emitExpr(n.kids[0]);
+				buf.add(declare(n) + as(n.kids[0], typer.typeKind(n.ints[3])));
+			case "++", "+++", "--", "---":
+				buf.add(crement(n, false));
 			case "IF":
-				buf.add("if (");
-				emitExpr(n.kids[0]);
-				buf.add(") ");
-				emitStmt(n.kids[1]);
+				buf.add("if (" + as(n.kids[0], KBool) + ") ");
+				emitBody(n.kids[1]);
 			case "IFELSE":
-				buf.add("if (");
-				emitExpr(n.kids[0]);
-				buf.add(") ");
-				emitStmt(n.kids[1]);
+				buf.add("if (" + as(n.kids[0], KBool) + ") ");
+				emitBody(n.kids[1]);
 				buf.add(" else ");
-				emitStmt(n.kids[2]);
+				emitBody(n.kids[2]);
 			case "WHILE":
 				// While ints[0] = normalWhile (1) vs do-while (0).
 				if (n.ints[0] == 1) {
-					buf.add("while (");
-					emitExpr(n.kids[0]);
-					buf.add(") ");
-					emitStmt(n.kids[1]);
+					buf.add("while (" + as(n.kids[0], KBool) + ") ");
+					emitBody(n.kids[1]);
 				} else {
 					buf.add("do ");
-					emitStmt(n.kids[1]);
-					buf.add(" while (");
-					emitExpr(n.kids[0]);
-					buf.add(")");
+					emitBody(n.kids[1]);
+					buf.add(" while (" + as(n.kids[0], KBool) + ")");
 				}
 			case "BREAK":
 				buf.add("break");
 			case "CONTINUE":
 				buf.add("continue");
 			case "RETVAL":
-				buf.add("return ");
-				emitExpr(n.kids[0]);
+				buf.add("return " + as(n.kids[0], returns));
 			case "RETURN":
 				buf.add("return");
 			case "SWITCH":
@@ -567,46 +634,34 @@ class JsLowerer {
 				buf.add(")");
 			case "SET":
 				emitSet(n);
-			case "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", "&", "|", "^", "<<", ">>", "&&", "||":
-				buf.add("(");
-				emitExpr(n.kids[0]);
-				buf.add(" " + n.op + " ");
-				emitExpr(n.kids[1]);
-				buf.add(")");
-			case ">>>":
-				buf.add("(");
-				emitExpr(n.kids[0]);
-				buf.add(" >>> ");
-				emitExpr(n.kids[1]);
-				buf.add(")");
+			case "+" if (n.kids[0].kind == KStr || n.kids[1].kind == KStr):
+				buf.add("(" + text(render(n.kids[0]), n.kids[0].kind) + " + " + text(render(n.kids[1]), n.kids[1].kind) + ")");
+			case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>":
+				buf.add(arithmetic(n.op, render(n.kids[0]), n.kids[0].kind, render(n.kids[1]), n.kids[1].kind));
+			case "<", ">", "<=", ">=":
+				buf.add(order(n.op, render(n.kids[0]), n.kids[0].kind, render(n.kids[1]), n.kids[1].kind));
+			case "==", "!=":
+				buf.add(equality(n.op, render(n.kids[0]), n.kids[0].kind, render(n.kids[1]), n.kids[1].kind,
+					n.kids[0].op == "NULL" || n.kids[1].op == "NULL"));
+			case "&&", "||":
+				buf.add("(" + as(n.kids[0], KBool) + " " + n.op + " " + as(n.kids[1], KBool) + ")");
 			case "NEG":
-				buf.add("(-");
-				emitExpr(n.kids[0]);
-				buf.add(")");
+				buf.add(n.kind == KInt ? "(-" + render(n.kids[0]) + " | 0)" : "(-" + as(n.kids[0], KFloat) + ")");
 			case "!":
-				buf.add("(!");
-				emitExpr(n.kids[0]);
-				buf.add(")");
+				buf.add("(!" + as(n.kids[0], KBool) + ")");
 			case "~":
-				buf.add("(~");
-				emitExpr(n.kids[0]);
-				buf.add(")");
+				buf.add("(~" + as(n.kids[0], KInt) + ")");
 			case "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ">>=", ">>>=", "<<=":
 				emitModify(n);
 			case "++", "+++", "--", "---":
-				emitCrement(n);
+				buf.add(crement(n, true));
 			case "ADEF":
-				buf.add("[");
-				for (i in 0...n.kids.length) {
-					if (i > 0) buf.add(", ");
-					emitExpr(n.kids[i]);
-				}
-				buf.add("]");
+				var k = Kind.ofItem(typer.typeName(n.ints[0]));
+				buf.add("[" + [for (v in n.kids) as(v, k)].join(", ") + "]");
 			case "ARRAYI":
-				emitExpr(n.kids[0]);
-				buf.add("[");
-				emitExpr(n.kids[1]);
-				buf.add("]");
+				// Past the end hxcpp gives the zero of the items' type
+				var ref = render(n.kids[0]) + "[" + as(n.kids[1], KInt) + "]";
+				buf.add(n.kind == KObj || n.kind == KStr ? "(" + ref + " ?? null)" : item(ref, n.kind));
 			case "CALLSTATIC":
 				emitCallStatic(n);
 			case "THIS":
@@ -633,9 +688,8 @@ class JsLowerer {
 				emitArgArray(n.kids, 0);
 				buf.add(")");
 			case "FLINK", "FNAME":
-				buf.add("$fld(");
-				emitExpr(n.kids[0]);
-				buf.add(", " + jsStr(strings[n.ints[1]]) + ")");
+				buf.add(typer.classes.exists(typer.typeName(n.ints[0])) ? "$fld(" + render(n.kids[0]) + ", " + jsStr(strings[n.ints[1]]) + ")"
+					: item("$fld(" + render(n.kids[0]) + ", " + jsStr(strings[n.ints[1]]) + ")", n.kind));
 			case "FTHISINST", "FTHISNAME":
 				buf.add("$fld(this, " + jsStr(strings[n.ints[1]]) + ")");
 			case "FSTATIC":
@@ -643,43 +697,44 @@ class JsLowerer {
 				// A neutral-static type's statics live on the host (haxe.Serializer.USE_CACHE must reach the
 				// real class the shim reads), never in the module's SV.
 				if (isNeutralStatic(t)) {
-					buf.add("$host.getStatic(" + jsStr(t) + ", " + jsStr(m) + ")");
+					buf.add(item("$host.getStatic(" + jsStr(t) + ", " + jsStr(m) + ")", n.kind));
 					return;
 				}
-				buf.add("$gs(" + jsStr(t + "." + m) + ", " + jsStr(t) + ", " + jsStr(m) + ")");
+				var ref = "$gs(" + jsStr(t + "." + m) + ", " + jsStr(t) + ", " + jsStr(m) + ")";
+				buf.add(scriptStaticVars.exists(t + "." + m) ? ref : item(ref, n.kind));
 			case "CREATEENUM":
 				emitEnumCtor(n, n.kids, false);
 			case "FENUM":
 				emitEnumCtor(n, [], true);
 			case "ENUMI":
 				// Extract constructor parameter ints[1] from an enum value.
-				buf.add("(");
-				emitExpr(n.kids[0]);
-				buf.add(").__p[" + n.ints[1] + "]");
+				buf.add("$pr(" + render(n.kids[0]) + ", " + n.ints[1] + ")");
 			case "CALLMEMBER":
 				// Gencpp emits the enum runtime index as CALLMEMBER ::hx::EnumBase.__Index; on our enum
 				// representation that is the stored index, not a method.
 				if (strings[n.ints[1]] == "__Index") {
-					buf.add("(");
-					emitExpr(n.kids[0]);
-					buf.add(").__i");
+					buf.add("$ix(" + render(n.kids[0]) + ")");
 					return;
 				}
-				buf.add("$mem(");
-				emitExpr(n.kids[0]);
-				buf.add(", " + jsStr(strings[n.ints[1]]) + ", ");
-				emitArgArray(n.kids, 1);
-				buf.add(")");
+				var call = "$mem(" + render(n.kids[0]) + ", " + jsStr(strings[n.ints[1]]) + ", " + argArray(n.kids, 1) + ")";
+				buf.add(typer.classes.exists(typer.typeName(n.ints[0])) ? call : item(call, n.kind));
 			case "CALLTHIS":
 				buf.add("$mem(this, " + jsStr(strings[n.ints[1]]) + ", ");
 				emitArgArray(n.kids, 0);
 				buf.add(")");
 			case "CALLSUPER":
+				if (!typer.classes.exists(types[n.ints[0]])) {
+					// The host's exception answers for the one host class a script class may extend
+					buf.add(item("$host.callMember(this.__err, " + jsStr(strings[n.ints[1]]) + ", " + argArray(n.kids, 0) + ")", n.kind));
+					return;
+				}
 				// Non-virtual call to a named super method: reach it off the super prototype.
 				buf.add("SC[" + jsStr(types[n.ints[0]]) + "].prototype[" + jsStr(strings[n.ints[1]])
 					+ "].apply(this, ");
 				emitArgArray(n.kids, 0);
 				buf.add(")");
+			case "CALLSUPERNEW" if (!typer.classes.exists(types[n.ints[0]])):
+				buf.add("(this.__err = $host.newError(" + argArray(n.kids, 0) + "))");
 			case "CALLSUPERNEW":
 				buf.add("SC[" + jsStr(types[n.ints[0]]) + "].prototype.__ctor.apply(this, ");
 				emitArgArray(n.kids, 0);
@@ -695,13 +750,7 @@ class JsLowerer {
 			case "FUN":
 				emitFun(n);
 			case "IFELSE":
-				buf.add("(");
-				emitExpr(n.kids[0]);
-				buf.add(" ? ");
-				emitExpr(n.kids[1]);
-				buf.add(" : ");
-				emitExpr(n.kids[2]);
-				buf.add(")");
+				buf.add("(" + as(n.kids[0], KBool) + " ? " + as(n.kids[1], n.kind) + " : " + as(n.kids[2], n.kind) + ")");
 			case "ISNULL":
 				buf.add("(");
 				emitExpr(n.kids[0]);
@@ -710,72 +759,44 @@ class JsLowerer {
 				buf.add("(");
 				emitExpr(n.kids[0]);
 				buf.add(" != null)");
-			case "CAST", "CASTINT", "CASTBOOL", "TOINTERFACE", "TOINTERFACEARRAY", "TODATAARRAY", "TODYNARRAY":
+			case "CASTINT": buf.add(as(n.kids[0], KInt));
+			case "CASTBOOL": buf.add(as(n.kids[0], KBool));
+			case "CAST", "TOINTERFACE", "TOINTERFACEARRAY", "TODATAARRAY", "TODYNARRAY":
 				// Identity coercions on a dynamic heap.
 				emitExpr(n.kids[0]);
 			case "TCAST":
-				// A checked `cast(e, T)`: throws on a script instance that is not of the target script
-				// type, like the interpreter's checkedCast; everything else passes through.
-				buf.add("$tcast(");
-				emitExpr(n.kids[0]);
-				buf.add(", " + jsStr(types[n.ints[0]]) + ")");
+				// A checked `cast(e, T)`, with the interpreter's rules (HostCore.testsCast)
+				var e = render(n.kids[0]);
+				var to = castTo(typer.typeKind(n.ints[0]), e, n.kids[0].kind);
+				buf.add(to != null ? to : "$host.castTo(" + e + ", " + jsStr(typer.typeName(n.ints[0])) + ")");
 			case _:
 				throw new LowerError("op '" + n.op + "' not lowered yet");
 		}
 	}
 
+	// js text of a node where a value of a kind is wanted
+	function as(n:OpNode, k:Kind):String {
+		if (n.op == "NULL")
+			return zero(k);
+		return conv(render(n), n.kind, k);
+	}
+
+	// A captured local is block scoped, so each turn of a loop has its own as on hxcpp
+	static function declare(n:OpNode):String
+		return (n.ints[2] != 0 ? "let L" : "var L") + n.ints[1] + " = ";
+
 	function emitSet(n:OpNode):Void {
 		var lv = n.kids[0];
-		switch (lv.op) {
-			case "VAR":
-				buf.add("(L" + lv.ints[0] + " = ");
-				emitExpr(n.kids[1]);
-				buf.add(")");
-			case "ARRAYI":
-				// A store the cppia inlined from Bytes.set is `<recv>.b[i] = v`; $bset masks it to
-				// 0..255 when the receiver is a byte buffer (the interpreter's ARRAYI-store rule).
-				var ak = lv.kids[0];
-				if ((ak.op == "FLINK" || ak.op == "FNAME") && strings[ak.ints[1]] == "b") {
-					buf.add("$bset(");
-					emitExpr(ak.kids[0]);
-					buf.add(", ");
-					emitExpr(lv.kids[1]);
-					buf.add(", ");
-					emitExpr(n.kids[1]);
-					buf.add(")");
-					return;
-				}
-				buf.add("(");
-				emitExpr(lv.kids[0]);
-				buf.add("[");
-				emitExpr(lv.kids[1]);
-				buf.add("] = ");
-				emitExpr(n.kids[1]);
-				buf.add(")");
-			case "FLINK", "FNAME":
-				buf.add("(");
-				emitExpr(lv.kids[0]);
-				buf.add("[" + jsStr(strings[lv.ints[1]]) + "] = ");
-				emitExpr(n.kids[1]);
-				buf.add(")");
-			case "FTHISINST", "FTHISNAME":
-				buf.add("(this[" + jsStr(strings[lv.ints[1]]) + "] = ");
-				emitExpr(n.kids[1]);
-				buf.add(")");
-			case "FSTATIC":
-				var st = types[lv.ints[0]];
-				if (isNeutralStatic(st)) {
-					buf.add("$host.setStatic(" + jsStr(st) + ", " + jsStr(strings[lv.ints[1]]) + ", ");
-					emitExpr(n.kids[1]);
-					buf.add(")");
-					return;
-				}
-				buf.add("(SV[" + jsStr(st + "." + strings[lv.ints[1]]) + "] = ");
-				emitExpr(n.kids[1]);
-				buf.add(")");
-			case _:
-				throw new LowerError("SET lvalue '" + lv.op + "' not lowered yet");
+		// A store the cppia inlined from Bytes.set is `<recv>.b[i] = v`; $bset masks it to
+		// 0..255 when the receiver is a byte buffer (the interpreter's ARRAYI-store rule).
+		if (lv.op == "ARRAYI") {
+			var ak = lv.kids[0];
+			if ((ak.op == "FLINK" || ak.op == "FNAME") && strings[ak.ints[1]] == "b") {
+				buf.add("$bset(" + render(ak.kids[0]) + ", " + as(lv.kids[1], KInt) + ", " + as(n.kids[1], lv.kind) + ")");
+				return;
+			}
 		}
+		buf.add(place(lv, false).write(as(n.kids[1], lv.kind)));
 	}
 
 	// SWITCH ints=[caseCount, hasDefault, then nValues per case]; kids=[cond, per case: values...,
@@ -786,6 +807,7 @@ class JsLowerer {
 		var caseCount = n.ints[0];
 		var hasDefault = n.ints[1] == 1;
 		var tmp = "$s" + (switchDepth++);
+		var on = n.kids[0];
 		buf.add("{ var " + tmp + " = ");
 		emitExpr(n.kids[0]);
 		buf.add(";\n");
@@ -795,8 +817,8 @@ class JsLowerer {
 			buf.add(ci == 0 ? "if (" : "else if (");
 			for (vi in 0...nv) {
 				if (vi > 0) buf.add(" || ");
-				buf.add(tmp + " == ");
-				emitExpr(n.kids[ki++]);
+				var v = n.kids[ki++];
+				buf.add(equality("==", tmp, on.kind, render(v), v.kind, v.op == "NULL"));
 			}
 			buf.add(") ");
 			emitBlockStmt(n.kids[ki++]);
@@ -812,32 +834,53 @@ class JsLowerer {
 	}
 
 	// TRY ints=[count, then per catch: nameId, id, captured, type]; kids=[block, catch bodies].
-	// The catch clauses are tested in order against the thrown value ($isType), matching the
-	// interpreter's dispatchCatch; an unmatched value is rethrown so an outer try sees it. The
-	// ValueException wrapping the interpreter does for a value caught as Exception is a later slice.
+	// The catch clauses are tested in order against the thrown value ($isType) by the interpreter's rules
+	// (dispatchCatch); an unmatched value is rethrown so an outer try sees it.
 	function emitTry(n:OpNode):Void {
 		var count = n.ints[0];
 		var ev = "$e" + (switchDepth++);
+		var v = "$v" + ev.substr(2);
+		var typeOf = (ci:Int) -> hxia.HostCore.typeName(typer.typeName(n.ints[1 + ci * 4 + 3]));
 		buf.add("try ");
 		emitBlockStmt(n.kids[0]);
-		buf.add("\ncatch (" + ev + ") {\n");
+		buf.add("\ncatch (" + ev + ") {\nvar " + v + " = $host.raw(" + ev + ");\n");
+		var all = false;
 		for (ci in 0...count) {
-			var vId = n.ints[1 + ci * 4 + 1];
-			var typeId = n.ints[1 + ci * 4 + 3];
-			var type = (typeId >= 0 && typeId < types.length) ? types[typeId] : "Dynamic";
-			buf.add(ci == 0 ? "if (" : "else if (");
-			buf.add("$isType(" + ev + ", " + jsStr(type) + ")) { var L" + vId + " = " + ev + ";\n");
+			var type = typeOf(ci);
+			var wildcardAfter = false;
+			for (cj in (ci + 1)...count)
+				if (typeOf(cj) == "Dynamic")
+					wildcardAfter = true;
+			var isError = "$isType(" + v + ", " + jsStr(EXCEPTION) + ")";
+			// A value caught as an exception is wrapped in one, so e.value and e.message work
+			var bound = type == EXCEPTION || type == "haxe.ValueException" ? isError + " ? " + v + " : $host.wrapValue(" + v + ")" : v;
+			var test = switch (type) {
+				case "Dynamic", EXCEPTION: null;
+				case "haxe.ValueException": wildcardAfter ? "false" : "!" + isError;
+				case _: "$isType(" + v + ", " + jsStr(type) + ")";
+			};
+			buf.add((ci == 0 ? "" : "else ") + (test == null ? "" : "if (" + test + ") ")
+				+ "{ let L" + n.ints[1 + ci * 4 + 1] + " = " + bound + ";\n");
 			emitStmt(n.kids[1 + ci]);
 			buf.add(";\n}\n");
+			if (test == null) {
+				all = true;
+				break;
+			}
 		}
-		buf.add(count == 0 ? "throw " + ev + ";\n" : "else throw " + ev + ";\n");
+		if (!all)
+			buf.add(count == 0 ? "throw " + ev + ";\n" : "else throw " + ev + ";\n");
 		buf.add("}");
 		switchDepth--;
 	}
 
+	// The body of a function, a branch or a loop
+	inline function emitBody(n:OpNode):Void
+		emitBlockStmt(n);
+
 	// Emit a node as a statement, always brace-wrapped so it is a valid if/else or try branch.
 	function emitBlockStmt(n:OpNode):Void {
-		if (n.op == "BLOCK" || n.op == "TVARS") {
+		if (n.op == "BLOCK") {
 			emitStmt(n);
 		} else {
 			buf.add("{ ");
@@ -847,17 +890,16 @@ class JsLowerer {
 	}
 
 	// CREATEENUM/FENUM: ints[0] = enum type, ints[1] = constructor name; kids are the arguments
-	// (FENUM has none). A host enum is not lowered yet - the script enum table is authoritative here.
+	// (FENUM has none).
 	function emitEnumCtor(n:OpNode, args:Array<OpNode>, isRef:Bool):Void {
 		var et = types[n.ints[0]];
 		var ctor = strings[n.ints[1]];
 		var idx = enumCtorIndex.get(et + "." + ctor);
 		if (idx == null) {
-			// A host enum (haxe.ds.Option, ValueType, ...): the host builds the same wrapper
-			// shape, mirroring the interpreter's mkHostEnum.
+			// A host enum (haxe.ds.Option, ValueType, ...)
 			buf.add("$host.hostEnum(" + jsStr(et) + ", " + jsStr(ctor) + ", ");
 			emitArgArray(args, 0);
-			buf.add(")");
+			buf.add(", " + isRef + ")");
 			return;
 		}
 		// A parametric constructor REFERENCED as a value (`var c = MyEnum.C`) is a factory function,
@@ -873,82 +915,75 @@ class JsLowerer {
 	}
 
 	// Emit `[a, b, c]` from kids starting at `from` (the argument list of a call op).
-	function emitArgArray(kids:Array<OpNode>, from:Int):Void {
-		buf.add("[");
-		for (i in from...kids.length) {
-			if (i > from) buf.add(", ");
-			emitExpr(kids[i]);
+	function emitArgArray(kids:Array<OpNode>, from:Int):Void
+		buf.add(argArray(kids, from));
+
+	function argArray(kids:Array<OpNode>, from:Int):String
+		return "[" + [for (i in from...kids.length) render(kids[i])].join(", ") + "]";
+
+	// Somewhere a value is stored, as the js that reads it and the js that writes it. With `twice` both
+	// are used: a part that could do something then runs once, in what `once` puts around them.
+	function place(lv:OpNode, twice:Bool):Place {
+		var k = lv.kind;
+		var same = (js:String) -> js;
+		function hoisted(names:Array<String>, parts:Array<OpNode>, read:Array<String>->String, write:(Array<String>, String)->String):Place {
+			var js = [for (i => p in parts) i == 0 ? render(p) : as(p, KInt)];
+			if (!twice || Lambda.foreach(parts, isPure))
+				return {read: read(js), write: v -> write(js, v), once: same};
+			return {
+				read: read(names),
+				write: v -> write(names, v),
+				once: body -> "((" + names.join(", ") + ") => " + body + ")(" + js.join(", ") + ")"
+			};
 		}
-		buf.add("]");
+		return switch (lv.op) {
+			case "VAR":
+				var ref = "L" + lv.ints[0];
+				{read: ref, write: v -> "(" + ref + " = " + v + ")", once: same};
+			case "FSTATIC":
+				var t = types[lv.ints[0]], m = strings[lv.ints[1]];
+				var ref = "SV[" + jsStr(t + "." + m) + "]", of = jsStr(t) + ", " + jsStr(m);
+				scriptStaticVars.exists(t + "." + m) && !isNeutralStatic(t)
+					? {read: ref, write: v -> "(" + ref + " = " + v + ")", once: same}
+					: {read: item("$host.getStatic(" + of + ")", k), write: v -> "$host.setStatic(" + of + ", " + v + ")", once: same};
+			case "FTHISINST", "FTHISNAME":
+				var ref = "this[" + jsStr(strings[lv.ints[1]]) + "]";
+				{read: ref, write: v -> "(" + ref + " = " + v + ")", once: same};
+			case "FLINK", "FNAME":
+				var name = jsStr(strings[lv.ints[1]]);
+				hoisted(["$o"], [lv.kids[0]], p -> item("$fld(" + p[0] + ", " + name + ")", k),
+					(p, v) -> "$set(" + p[0] + ", " + name + ", " + v + ")");
+			case "ARRAYI":
+				hoisted(["$a", "$k"], lv.kids, p -> item(p[0] + "[" + p[1] + "]", k),
+					(p, v) -> "(" + p[0] + "[" + p[1] + "] = " + v + ")");
+			case _:
+				throw new LowerError("lvalue '" + lv.op + "' not lowered yet");
+		};
 	}
 
 	function emitModify(n:OpNode):Void {
-		var t = lvalueText(n.kids[0]);
-		if (t == null) {
-			// A side-effecting receiver/index must be evaluated once: hoist both into an IIFE's parameters,
-			// then apply the operator to the single evaluation.
-			var parts = indexedParts(n.kids[0]);
-			if (parts == null)
-				throw new LowerError("modify lvalue '" + n.kids[0].op + "' not lowered yet");
-			buf.add("(function($o,$k,$v){ return $o[$k] " + n.op + " $v; })(");
-			buf.add(parts.recv + ", " + parts.key + ", ");
-			emitExpr(n.kids[1]);
-			buf.add(")");
-			return;
-		}
-		buf.add("(" + t + " " + n.op + " ");
-		emitExpr(n.kids[1]);
-		buf.add(")");
+		var lv = n.kids[0], rhs = n.kids[1];
+		var op = n.op.substr(0, n.op.length - 1);
+		var at = place(lv, true);
+		var sum = op == "+" && (lv.kind == KStr || rhs.kind == KStr)
+			? "(" + text(at.read, lv.kind) + " + " + text(render(rhs), rhs.kind) + ")"
+			: arithmetic(op, at.read, lv.kind, render(rhs), rhs.kind);
+		buf.add(at.once(at.write(conv(sum, Kind.resultOf(op, lv.kind, rhs.kind), lv.kind))));
 	}
 
-	function emitCrement(n:OpNode):Void {
-		// The THREE-character ops are the POST forms and the two-character ops are PRE - the same
-		// rule the interpreter uses (`post = n.op.length == 3`). Getting this backwards silently
-		// off-by-ones every `p++` used for its value, e.g. JsonParser's fastCodeAt(str, pos++).
-		var v = lvalueText(n.kids[0]);
-		if (v == null) {
-			var parts = indexedParts(n.kids[0]);
-			if (parts == null)
-				throw new LowerError("crement lvalue '" + n.kids[0].op + "' not lowered yet");
-			var delta = (n.op == "++" || n.op == "+++") ? "+ 1" : "- 1";
-			var post = n.op.length == 3;
-			buf.add("(function($o,$k){ var $x = $o[$k]; $o[$k] = $x " + delta + "; return "
-				+ (post ? "$x" : "$o[$k]") + "; })(" + parts.recv + ", " + parts.key + ")");
-			return;
-		}
-		switch (n.op) {
-			case "++": buf.add("(++" + v + ")");
-			case "--": buf.add("(--" + v + ")");
-			case "+++": buf.add("(" + v + "++)");
-			case "---": buf.add("(" + v + "--)");
-			case _: throw new LowerError("crement '" + n.op + "'");
-		}
-	}
-
-	// JS lvalue text for a compound assignment / increment. Returns null when re-evaluating the
-	// receiver would be unsafe (a side-effecting receiver must not run twice), so the caller reports
-	// an honest LowerError instead of emitting wrong code.
-	function lvalueText(lv:OpNode):Null<String> {
-		return switch (lv.op) {
-			case "VAR": "L" + lv.ints[0];
-			case "FSTATIC": "SV[" + jsStr(types[lv.ints[0]] + "." + strings[lv.ints[1]]) + "]";
-			case "FTHISINST", "FTHISNAME": "this[" + jsStr(strings[lv.ints[1]]) + "]";
-			case "FLINK", "FNAME" if (isPure(lv.kids[0])):
-				render(lv.kids[0]) + "[" + jsStr(strings[lv.ints[1]]) + "]";
-			case "ARRAYI" if (isPure(lv.kids[0]) && isPure(lv.kids[1])):
-				render(lv.kids[0]) + "[" + render(lv.kids[1]) + "]";
-			case _: null;
-		};
-	}
-
-	// Split an indexed lvalue into its receiver and key expressions, for the single-evaluation IIFE
-	// form used when either part has a side effect. Returns null for a shape with no key.
-	function indexedParts(lv:OpNode):Null<{recv:String, key:String}> {
-		return switch (lv.op) {
-			case "ARRAYI": {recv: render(lv.kids[0]), key: render(lv.kids[1])};
-			case "FLINK", "FNAME": {recv: render(lv.kids[0]), key: jsStr(strings[lv.ints[1]])};
-			case _: null;
-		};
+	// The THREE-character ops are the POST forms and the two-character ops are PRE - the same
+	// rule the interpreter uses (`post = n.op.length == 3`). Getting this backwards silently
+	// off-by-ones every `p++` used for its value, e.g. JsonParser's fastCodeAt(str, pos++).
+	function crement(n:OpNode, used:Bool):String {
+		var lv = n.kids[0];
+		var op = n.op.charAt(0);
+		var at = place(lv, true);
+		var k = lv.kind == KInt ? KInt : KFloat;
+		var step = (was:String) -> conv(arithmetic(op, was, k, "1", KInt), k, lv.kind);
+		var was = conv(at.read, lv.kind, k);
+		if (!used || n.op.length == 2)
+			return at.once(at.write(step(was)));
+		return at.once("(($x) => (" + at.write(step("$x")) + ", $x))(" + was + ")");
 	}
 
 	// A node whose evaluation has no side effect, so it may be emitted twice.
@@ -980,7 +1015,7 @@ class JsLowerer {
 		if (key == "Std.isOfType" && n.kids.length == 2 && n.kids[1].op == "CLASSOF") {
 			buf.add("$isType(");
 			emitExpr(n.kids[0]);
-			buf.add(", " + jsStr(types[n.kids[1].ints[0]]) + ")");
+			buf.add(", " + jsStr(hxia.HostCore.typeName(typer.typeName(n.kids[1].ints[0]))) + ")");
 			return;
 		}
 		if (scriptStatics.exists(key)) {
@@ -992,12 +1027,7 @@ class JsLowerer {
 			buf.add(")");
 		} else {
 			// Host static: dispatch through the registry seam.
-			buf.add("$host.callStatic(" + jsStr(typeName) + ", " + jsStr(member) + ", [");
-			for (i in 0...n.kids.length) {
-				if (i > 0) buf.add(", ");
-				emitExpr(n.kids[i]);
-			}
-			buf.add("])");
+			buf.add(item("$host.callStatic(" + jsStr(typeName) + ", " + jsStr(member) + ", " + argArray(n.kids, 0) + ")", n.kind));
 		}
 	}
 
