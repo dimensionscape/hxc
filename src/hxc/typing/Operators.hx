@@ -333,18 +333,13 @@ class Operators {
 					case TAbstract(a, _) if (isVoid(e2.type)): throw new TypingError("Cannot compare Void", p);
 					case _:
 				}
+				// The first operand goes through castOrUnifyRaise, so an abstract's @:to wins over plain
+				// unification (`any == value` casts the Any), and on its failure the second goes through
+				// castOrUnify, which records its own verdict at the BINOP position without aborting: a
+				// boolean context around the comparison still checks.
 				var c1 = e1, c2 = e2;
-				try unifyRaise(ctx, c1.type, c2.type, p) catch (_:TypingError) {
-					try unifyRaise(ctx, c2.type, c1.type, p) catch (_:TypingError) {
-						// Neither operand unifies directly: follow an abstract @:to/@:from cast so an abstract
-						// compares against its underlying type (plain unify does not chase method casts); the failure
-						// reports at the BINOP position without aborting, so a boolean context around the comparison
-						// still checks. The first operand goes through castOrUnifyRaise, and on its failure the
-						// second through castOrUnify, which records its own verdict.
-						try c1 = Typer.castOrUnifyRaise(ctx, c2.type, c1, p) catch (_:TypingError) {
-							c2 = Typer.castOrUnify(ctx, c1.type, c2, p);
-						}
-					}
+				try c1 = Typer.castOrUnifyRaise(ctx, c2.type, c1, p) catch (_:hxc.core.TypingError.CastUnifyError) {
+					c2 = Typer.castOrUnify(ctx, c1.type, c2, p);
 				}
 				switch [TypeFunctions.follow(c1.type), TypeFunctions.follow(c2.type)] {
 					case [TEnum(en, _), _] | [_, TEnum(en, _)]:
@@ -681,17 +676,17 @@ class Operators {
 				var tvoid = ctx.com.basic.tvoid;
 				var tmpType = ctx.com.basic.tnull(tmin);
 				// The value-reference temp keeps its plain name (not a gen local), so it renders as tmp,
-				// not _gtmp.
-				var tmp = TypeFunctions.allocVar(VGenerated, "tmp", tmpType, p);
-				var tmpLocal = TexprTools.makeLocal(tmp, p);
-				var check = TypeFunctions.mk(TBinop(OpNotEq, tmpLocal, TexprTools.makeNull(tmpType, p)), ctx.com.basic.tbool, p);
+				// not _gtmp. The temp, its reads and the null check stand at e1.
+				var p1 = te1.pos;
+				var tmp = TypeFunctions.allocVar(VGenerated, "tmp", tmpType, p1);
+				var tmpLocal = TexprTools.makeLocal(tmp, p1);
+				var check = TypeFunctions.mk(TBinop(OpNotEq, tmpLocal, TexprTools.makeNull(tmpType, p1)), ctx.com.basic.tbool, p1);
 				var iff = Typer.makeIfThenElse(ctx, check, tmpLocal, te2, WithTypeTools.withType(t), p);
-				var decl = TypeFunctions.mk(TVarExpr(tmp, te1), tvoid, p);
+				var decl = TypeFunctions.mk(TVarExpr(tmp, TypeFunctions.mk(te1.expr, tmpType, p1)), tvoid, p1);
 				// The temp-binding block is wrapped in a :mergeBlock meta, so the analyzer merges it into
 				// the enclosing scope and declares an assigned-in-branches result var before the temp,
 				// rather than splicing the plain block and emitting the temp first.
-				var block = TypeFunctions.mk(TBlock([decl, iff]), t, p);
-				TypeFunctions.mk(TMeta({name: ":mergeBlock", params: [], pos: Position.nullPos}, block), t, p);
+				vrToTexpr([decl], iff);
 			case _:
 				var lhsWt = promotedBinopWithType(op, withType);
 				var te1 = Typer.typeExpr(ctx, e1, lhsWt);
@@ -839,18 +834,18 @@ class Operators {
 				{
 					// The accessor keeps the abstract host so its signature gets the instance's type
 					// parameters applied.
-					var setterFa = FieldAccessTools.create(TexprTools.makeTypeExpr(TClassDecl(implC), fa.pos), setterCf, fa.host, false, fa.pos);
+					var setterFa = FieldAccessTools.create(TexprTools.makeStaticThis(implC, fa.pos), setterCf, fa.host, false, fa.pos);
 					hxc.typing.Calls.buildCall(ctx, AKUsingField({thisExpr: se.thisExpr, access: setterFa}), [e2], WithTypeTools.value, p);
 				}
 			case AKResolve(se, name):
 				// `e.name = value` on an abstract with a resolve-write (@:op(a.b) taking name and value)
-				// calls resolveWrite(this, name, value).
+				// calls resolveWrite(this, name, value). The call sits at the assignment.
 				if (se.access.field.kind.match(Method(MethMacro))) {
 					var ce = FieldAccessTools.getFieldExpr(se.access, FCall);
-					var sig = switch (TypeFunctions.follow(ce.type)) { case TFun(s) if (s.args.length >= 3): s; case _: throw new TypingError("Resolve target is not a function", se.access.pos); };
-					var eName = new Expr(EConst(CString(name, SDoubleQuotes)), se.access.pos);
+					var sig = switch (TypeFunctions.follow(ce.type)) { case TFun(s) if (s.args.length >= 3): s; case _: throw new TypingError("Resolve target is not a function", p); };
+					var eName = new Expr(EConst(CString(name, SDoubleQuotes)), p);
 					var te2 = Typer.typeExpr(ctx, e2, WithTypeTools.withType(sig.args[2].t));
-					return hxc.eval.EvalMacro.run(ctx, se.access, [storedSyntax(ctx, se.thisExpr), eName, storedSyntax(ctx, te2)], WithTypeTools.value, se.access.pos);
+					return hxc.eval.EvalMacro.run(ctx, se.access, [storedSyntax(ctx, se.thisExpr), eName, storedSyntax(ctx, te2)], WithTypeTools.value, p);
 				}
 				var ce = FieldAccessTools.getFieldExpr(se.access, FCall);
 				switch (TypeFunctions.follow(ce.type)) {
@@ -863,9 +858,9 @@ class Operators {
 						// The cast is made at the argument's own position (e.pos), so an implicit @:from wrapper sits
 						// on the value, not the assignment.
 						var valArg = Typer.castOrUnifyRaise(ctx, sig.args[2].t, te2, te2.pos);
-						hxc.typing.Calls.makeCall(ctx, ce, Calls.padPosInfos(ctx, sig.args, [se.thisExpr, nameArg, valArg], se.access.pos), sig.ret, se.access.pos);
+						hxc.typing.Calls.makeCall(ctx, ce, Calls.padPosInfos(ctx, sig.args, [se.thisExpr, nameArg, valArg], p), sig.ret, p);
 					case _:
-						throw new TypingError("Resolve target is not a function", se.access.pos);
+						throw new TypingError("Resolve target is not a function", p);
 				}
 			case _: throw new TypingError("This assignment target is not yet ported", p);
 		};
@@ -885,13 +880,14 @@ class Operators {
 					TypeFunctions.mk(TBinop(OpAssign, target, eRhs), target.type, p);
 			};
 		}
-		function compound(te1:TExpr):TExpr {
+		// `eGet` is the read the operator takes, `te1` the target written.
+		function compound(te1:TExpr, eGet:TExpr):TExpr {
 			var te2 = Typer.typeExpr(ctx, e2, WithTypeTools.value);
 			// An abstract @:op compound assign is `a = a.op(b)` (the op dispatches to the impl method); a
 			// native op stays as a compound TBinop the evaluator applies in place. The target is only
 			// checked writable when the result actually reassigns: a dedicated @:op(A += B) overload is its
 			// own assignment and is legal on a final.
-			return switch (makeBinop(ctx, sub, te1, te2, true, withType, p)) {
+			return switch (makeBinop(ctx, sub, eGet, te2, true, withType, p)) {
 				case BinopSpecial(opCall, true):
 					// The overload's result goes to the assignment: checkAssign when it needs assigning, then the
 					// target takes it. The callers stabilized the lvalue before the operator resolved, so the
@@ -909,58 +905,14 @@ class Operators {
 					mkAssign(te1, toTexpr(r));
 			};
 		}
-		// A property/accessor target `a.p op= b` evaluates the receiver once, reads via the getter, applies
-		// the op, and writes via the setter.
-		function accessorCompound(prop:hxc.typing.AccessKind.FieldAccess, recv:TExpr, host:hxc.typing.AccessKind.FieldHost, name:String, faPos:Position):TExpr {
-			var implC = FieldAccessTools.getHostClassRaise(host);
-			var getterCf = implC.statics.get("get_" + name);
-			var setterCf = implC.statics.get("set_" + name);
-			if (getterCf == null || setterCf == null) throw new TypingError("This compound assignment target is not yet ported", p);
-			var tvoid = ctx.com.basic.tvoid;
-			// The receiver stabilizes at depth 0, so an array-access receiver keeps its shape with
-			// "base"/"index" binds and duplicates as an expression in the get and set calls.
-			var recvVars:Array<TExpr> = [];
-			var er = vrGetExprAux(ctx, recvVars, 0, "fh", recv);
-			// The accessor field expression is built at the property's position.
-			var implExpr = TexprTools.makeTypeExpr(TClassDecl(implC), faPos);
-			// The accessor keeps the abstract host so its signature gets the instance's type parameters
-			// applied.
-			var getExpr = FieldAccessTools.getFieldExpr(FieldAccessTools.create(implExpr, getterCf, host, false, faPos), FCall);
-			function retOfE(e:TExpr):T return switch (TypeFunctions.follow(e.type)) { case TFun(s): s.ret; case _: tvoid; };
-			// The read goes through the getter and types the right side; the setter is resolved only when
-			// the value is written.
-			Calls.forceFieldType(getterCf);
-			var readVal = Calls.accessorCallResult(prop, Calls.makeCall(ctx, getExpr, [er], retOfE(getExpr), p));
+		// The operator's result, cast to the type read, goes to the setter; a dedicated @:op(A += B)
+		// overload (needsAssign=false) is its own assignment.
+		function setCompound(fa:hxc.typing.AccessKind.FieldAccess, self:Array<TExpr>, eGet:TExpr):TExpr {
 			var te2 = Typer.typeExpr(ctx, e2, WithTypeTools.value);
-			var opResult = toTexpr(makeBinop(ctx, sub, readVal, te2, true, withType, p));
-			Calls.forceFieldType(setterCf);
-			var setExpr = FieldAccessTools.getFieldExpr(FieldAccessTools.create(implExpr, setterCf, host, false, faPos), FCall);
-			Calls.checkModifiesThisDirect(ctx, implC, setterCf, recv, p);
-			var setCall = Calls.accessorCallResult(prop, Calls.makeCall(ctx, setExpr, [er, Typer.castOrUnify(ctx, retOfE(getExpr), opResult, p)], retOfE(setExpr), p));
-			return vrToTexpr(recvVars, setCall);
-		}
-		// A class property `a.p op= b` evaluates the receiver once, reads via its read access (the getter
-		// or
-		// the stored field), applies the op, and writes via its write access.
-		function accessorInstanceCompound(fa:hxc.typing.AccessKind.FieldAccess):TExpr {
-			var recv = fa.on;
-			var tvoid = ctx.com.basic.tvoid;
-			// The receiver binds through the same value reference the increment path uses, with no exemption
-			// for a stable lvalue: `c.next.x += 1` emits `var fh = c.next; fh.set_x(fh.get_x() + 1)`, not
-			// `c.next.set_x(c.next.get_x() + 1)`, which would re-evaluate it once per accessor.
-			var recvVars:Array<TExpr> = [];
-			var er = vrGetExprAux(ctx, recvVars, 1, "fh", recv);
-			var tmp = {expr: er, init: recvVars.length > 0 ? recvVars[0] : null};
-			var readVal = accessorReadOn(ctx, er, fa);
-			var te2 = Typer.typeExpr(ctx, e2, WithTypeTools.value);
-			var br = makeBinop(ctx, sub, readVal, te2, true, withType, p);
-			// A dedicated @:op(A += B) overload (needsAssign=false) mutates in place and needs no setter write;
-			// a plain @:op(A + B) reused for `+=` writes the reassembled value back through the setter.
-			var tail = switch (br) {
+			return switch (makeBinop(ctx, sub, eGet, te2, true, withType, p)) {
 				case BinopSpecial(opCall, false): opCall;
-				case _: accessorWriteOn(ctx, er, fa, toTexpr(br), p);
+				case br: accessorSet(ctx, fa, self, Typer.castOrUnify(ctx, eGet.type, toTexpr(br), p), p);
 			};
-			return tmp.init == null ? tail : TypeFunctions.mk(TBlock([tmp.init, tail]), tail.type, p);
 		}
 		// The target resolves with a write access so a (default, set) property dispatches through its
 		// setter for the write half.
@@ -1001,7 +953,7 @@ class Operators {
 				// binop and the write then reuse the stabilized shape.
 				var vrVars:Array<TExpr> = [];
 				var lv = vrGetExprAux(ctx, vrVars, 0, "lhs", te1);
-				var out = compound(lv);
+				var out = compound(lv, lv);
 				vrToTexpr(vrVars, out);
 			case AKNo(acc2, np):
 				// A write-restricted target (a final field) still takes a compound op when the abstract
@@ -1025,60 +977,57 @@ class Operators {
 					case _: throw new TypingError("This expression cannot be accessed for writing", np);
 				}
 			case AKField(fa):
-				// A property with a call accessor on either side reads via its getter and writes via its
-				// setter; a plain field binds its receiver part as "fh" and stays a raw compound.
-				var accCall = switch (fa.field.kind) { case Var(k): k.read.match(AccCall) || k.write.match(AccCall); case _: false; };
-				if (accCall) accessorInstanceCompound(fa) else {
-					var recvVars:Array<TExpr> = [];
-					var ef = vrGetExprAux(ctx, recvVars, 1, "fh", fa.on);
-					var out = compound(FieldAccessTools.getFieldExpr({on: ef, field: fa.field, host: fa.host, isInline: fa.isInline, pos: fa.pos}, FWrite));
-					vrToTexpr(recvVars, out);
-				}
-			case AKAccessor(fa): accessorInstanceCompound(fa);
+				// The receiver part binds as "fh". The right side reads the field through an access of its
+				// own, at the operator's position, and the compact form keeps that read.
+				var recvVars:Array<TExpr> = [];
+				var ef = vrGetExprAux(ctx, recvVars, 1, "fh", fa.on);
+				var eGet = Typer.accGet(ctx, readAccess(ctx, ef, fa, WithTypeTools.withType(fa.field.type), p));
+				var out = compound(FieldAccessTools.getFieldExpr(accessOn(fa, ef), FWrite), eGet);
+				vrToTexpr(recvVars, out);
+			case AKAccessor(fa):
+				var recvVars:Array<TExpr> = [];
+				var ef = vrGetExprAux(ctx, recvVars, 1, "fh", fa.on);
+				var eGet = Typer.accGet(ctx, readAccess(ctx, ef, fa, WithTypeTools.withType(fa.field.type), p));
+				vrToTexpr(recvVars, setCompound(accessOn(fa, ef), [], eGet));
 			case AKUsingAccessor(se):
-				accessorCompound(se.access, se.thisExpr, se.access.host, se.access.field.name, se.access.pos);
+				// The receiver stabilizes at depth 0, so an array access keeps its shape with
+				// "base"/"index" binds.
+				var fa = se.access;
+				var recvVars:Array<TExpr> = [];
+				var ef = vrGetExprAux(ctx, recvVars, 0, "fh", se.thisExpr);
+				var eGet = Typer.accGet(ctx, readAccess(ctx, ef, fa, WithTypeTools.withType(fa.field.type), p));
+				vrToTexpr(recvVars, setCompound(fa, [ef], eGet));
 			case AKResolve(se, name):
-				// Compound assign on a resolve field: resolveWrite(this, name, resolveRead(this, name) OP
-				// value), evaluating the receiver once.
-				var aw = switch (se.access.host) { case FHAbstract(a, tl, c): {a: a, tl: tl, c: c}; case _: null; };
-				if (aw == null || aw.a.write == null)
-					throw new TypingError("This compound assignment target is not yet ported", p);
-				var basic = ctx.com.basic;
-				// The receiver stabilizes through a value reference (a simple local binds nothing).
+				// `e.name op= value` through a resolve pair: the target's own access writes, and the value
+				// is read through an access of its own on the stabilized receiver.
 				var recvVars:Array<TExpr> = [];
 				var recv = vrGetExprAux(ctx, recvVars, 0, "fh", se.thisExpr);
-				if (aw.a.read == null)
-					throw new TypingError("This compound assignment target is not yet ported", p);
-				var readSe = FieldAccessTools.makeAbstractStaticExtensionAccess(aw.a, aw.tl, aw.c, aw.a.read, recv, false, p);
-				var readCe = FieldAccessTools.getFieldExpr(readSe.access, FCall);
-				var read = switch (TypeFunctions.follow(readCe.type)) {
-					case TFun(rs) if (rs.args.length >= 2):
-						var nm = TexprTools.makeString(basic, name, hxc.ast.Position.nullPos);
-						Calls.makeCall(ctx, readCe, Calls.padPosInfos(ctx, rs.args, [recv, Typer.castOrUnify(ctx, rs.args[1].t, nm, nm.pos)], p), rs.ret, p);
-					case _: throw new TypingError("Resolve target is not a function", se.access.pos);
-				};
+				var eGet = Typer.accGet(ctx, hxc.typing.Fields.typeField(ctx, recv, name, p, MGet, WithTypeTools.value));
 				var te2 = Typer.typeExpr(ctx, e2, WithTypeTools.value);
-				switch (makeBinop(ctx, sub, read, te2, true, withType, p)) {
-					case BinopSpecial(opCall, false):
-						// A dedicated @:op(a -= b) overload is the assignment and returns its own result, so the
-						// value is not written back through resolveWrite.
-						vrToTexpr(recvVars, opCall);
+				vrToTexpr(recvVars, switch (makeBinop(ctx, sub, eGet, te2, true, withType, p)) {
+					// A dedicated @:op(a -= b) overload is the assignment and returns its own result.
+					case BinopSpecial(opCall, false): opCall;
 					case br:
-						var opResult = toTexpr(br);
-						// The write call passes the ORIGINAL receiver, not the stabilized read; only the
-						// read half reuses the bind.
-						var writeSe = FieldAccessTools.makeAbstractStaticExtensionAccess(aw.a, aw.tl, aw.c, aw.a.write, se.thisExpr, false, p);
-						var writeCe = FieldAccessTools.getFieldExpr(writeSe.access, FCall);
-						var write = switch (TypeFunctions.follow(writeCe.type)) {
-							case TFun(ws) if (ws.args.length >= 3):
-								var nm2 = TexprTools.makeString(basic, name, hxc.ast.Position.nullPos);
-								se.access.field.kind.match(Method(MethMacro))
-									? hxc.eval.EvalMacro.run(ctx, se.access, [Calls.typedExprToSyntax(ctx, se.thisExpr), new Expr(EConst(CString(name, SDoubleQuotes)), p), storedSyntax(ctx, opResult)], WithTypeTools.value, p)
-									: Calls.makeCall(ctx, writeCe, Calls.padPosInfos(ctx, ws.args, [se.thisExpr, Typer.castOrUnify(ctx, ws.args[1].t, nm2, p), Typer.castOrUnify(ctx, ws.args[2].t, opResult, p)], p), ws.ret, p);
-							case _: throw new TypingError("Resolve target is not a function", p);
-						};
-						vrToTexpr(recvVars, write);
-				}
+						// The write takes the original receiver; its arguments are typed already, so they
+						// unify with the parameters and pass as they are.
+						var value = toTexpr(br);
+						var access = se.access;
+						if (access.field.kind.match(Method(MethMacro)))
+							hxc.eval.EvalMacro.run(ctx, access, [Calls.typedExprToSyntax(ctx, se.thisExpr), new Expr(EConst(CString(name, SDoubleQuotes)), p), storedSyntax(ctx, value)], WithTypeTools.value, p);
+						else {
+							Calls.forceFieldType(access.field);
+							var callee = FieldAccessTools.getFieldExpr(access, FCall);
+							var sig = switch (TypeFunctions.follow(callee.type)) { case TFun(s): s; case _: throw new TypingError("Resolve target is not a function", p); };
+							var args = [se.thisExpr, TexprTools.makeString(ctx.com.basic, name, hxc.ast.Position.nullPos), value];
+							// The abstract receiver is checked as the type it stands on.
+							var tmap:Null<T->T> = switch (access.host) {
+								case FHAbstract(a, tl, _): function(_) return TypeFunctions.applyParams(a.params, tl, a.thisType);
+								case _: null;
+							};
+							Calls.unifyTypedArgs(ctx, tmap, sig.args, args, p);
+							Calls.makeCall(ctx, callee, Calls.padPosInfos(ctx, sig.args, args, p), sig.ret, p);
+						}
+				});
 			case _:
 				throw new TypingError("This compound assignment target is not yet ported", p);
 		};
@@ -1099,18 +1048,34 @@ class Operators {
 						// which checkAssign always allows, and an accessor writes through its setter.
 						if (abs != null) abs else { checkAssign(ctx, te); makeUnop(ctx, op, flag, te, p); }
 					case AKField(fa):
-						var accCall = switch (fa.field.kind) { case Var(k): k.read.match(AccCall) || k.write.match(AccCall); case _: false; };
-						if (accCall) accessorIncr(ctx, op, flag, fa, withType, p) else {
-							// The receiver part binds as "fh" before the unop applies to the field.
-							var recvVars:Array<TExpr> = [];
-							var ef = vrGetExprAux(ctx, recvVars, 1, "fh", fa.on);
-							var te = FieldAccessTools.getFieldExpr({on: ef, field: fa.field, host: fa.host, isInline: fa.isInline, pos: fa.pos}, FWrite);
-							var abs = tryAbstractUnop(ctx, op, flag, te, p);
-							var out = if (abs != null) abs else makeUnop(ctx, op, flag, te, p);
-							vrToTexpr(recvVars, out);
+						// The receiver part binds as "fh", then a field read as a plain field takes the
+						// unop itself; one read through a getter is written back directly.
+						var recvVars:Array<TExpr> = [];
+						var ef = vrGetExprAux(ctx, recvVars, 1, "fh", fa.on);
+						switch (readAccess(ctx, ef, fa, WithTypeTools.value, p)) {
+							case AKField(_):
+								var te = FieldAccessTools.getFieldExpr(accessOn(fa, ef), FRead);
+								var abs = tryAbstractUnop(ctx, op, flag, te, p);
+								if (abs == null) {
+									checkAssign(ctx, te);
+									abs = makeUnop(ctx, op, flag, te, p);
+								}
+								vrToTexpr(recvVars, abs);
+							case accessGet:
+								var eSet = FieldAccessTools.getFieldExpr(accessOn(fa, ef), FWrite);
+								incrThrough(ctx, op, flag, recvVars, Typer.accGet(ctx, accessGet), withType, p,
+									function(eOp) return TypeFunctions.mk(TBinop(OpAssign, eSet, eOp), eSet.type, p));
 						}
-					case AKAccessor(fa): accessorIncr(ctx, op, flag, fa, withType, p);
-					case AKUsingAccessor(se): usingAccessorIncr(ctx, op, flag, se, withType, p);
+					case AKAccessor(fa):
+						var recvVars:Array<TExpr> = [];
+						var ef = vrGetExprAux(ctx, recvVars, 1, "fh", fa.on);
+						incrThrough(ctx, op, flag, recvVars, Typer.accGet(ctx, readAccess(ctx, ef, fa, WithTypeTools.value, p)), withType, p,
+							function(eOp) return accessorSet(ctx, accessOn(fa, ef), [], eOp, p));
+					case AKUsingAccessor(se):
+						var recvVars:Array<TExpr> = [];
+						var ef = vrGetExprAux(ctx, recvVars, 0, "fh", se.thisExpr);
+						incrThrough(ctx, op, flag, recvVars, Typer.accGet(ctx, readAccess(ctx, ef, se.access, WithTypeTools.value, p)), withType, p,
+							function(eOp) return accessorSet(ctx, se.access, [ef], eOp, p));
 					case AKNo(acc2, np):
 						// A dedicated abstract increment overload needs no write-back, so it applies to a
 						// write-restricted target (a final field); anything else is a write error.
@@ -1168,178 +1133,60 @@ class Operators {
 		return TypeFunctions.mk(TBlock(el), eSet.type, p);
 	}
 
-	// The callee must keep the property's own position. hxc resolves the accessor by name, and the
-	// name slice is then derived from the ACCESSOR's name length (four characters longer than the
-	// property's), which starts the callee before its own receiver and adds a source map segment. Put
-	// the callee back on the property position.
-	static function atFieldPos(e:TExpr, p:Position):TExpr {
-		return switch (e.expr) {
-			case TField(_, _): TypeFunctions.mk(e.expr, e.type, p);
-			case _: e;
-		};
+	// The same access on another receiver.
+	static function accessOn(fa:hxc.typing.AccessKind.FieldAccess, ef:TExpr):hxc.typing.AccessKind.FieldAccess {
+		return {on: ef, field: fa.field, host: fa.host, isInline: fa.isInline, pos: fa.pos};
 	}
 
-	// Read a class property `er.p`: call its getter when the read accessor is AccCall, else read the stored
-	// field.
-	static function accessorReadOn(ctx:TyperContext, er:TExpr, fa:hxc.typing.AccessKind.FieldAccess):TExpr {
-		var name = fa.field.name;
-		var isCall = switch (fa.field.kind) { case Var(k): k.read.match(AccCall); case _: false; };
-		if (isCall) {
-			// An anonymous structure, or an extern class that declares no accessor, has no accessor field:
-			// synthesize a dynamic get_<name>() call, typed as the property's type as its host sees it.
-			if (FieldAccessTools.resolveAccessor(FieldAccessTools.create(er, fa.field, fa.host, false, fa.pos), MGet).match(AccessorAnon)) {
+	// The read half of `a.p op= b` and `a.p++` is a field access of its own on the bound receiver, at the
+	// operator's position.
+	static function readAccess(ctx:TyperContext, ef:TExpr, fa:hxc.typing.AccessKind.FieldAccess, withType:WithType, p:Position):AccessKind {
+		return hxc.typing.Fields.typeField(ctx, ef, fa.field.name, p, MGet, withType);
+	}
+
+	// The setter `fa` resolves to takes `self` (the value, for an abstract's static accessor) and the
+	// written value. Both are typed already, so each unifies with its parameter and passes as it is.
+	static function accessorSet(ctx:TyperContext, fa:hxc.typing.AccessKind.FieldAccess, self:Array<TExpr>, value:TExpr, p:Position):TExpr {
+		var args = self.concat([value]);
+		switch (FieldAccessTools.resolveAccessor(fa, MSet(null))) {
+			case AccessorFound(setter):
+				Calls.forceFieldType(setter.field);
+				var callee = FieldAccessTools.getFieldExpr(setter, FCall);
+				var sig = switch (TypeFunctions.follow(callee.type)) { case TFun(s): s; case _: throw new TypingError("Could not resolve accessor", p); };
+				// An abstract receiver is checked as the type it stands on.
+				var tmap:Null<T->T> = switch (setter.host) {
+					case FHAbstract(a, tl, _) if (self.length > 0): function(_) return TypeFunctions.applyParams(a.params, tl, a.thisType);
+					case _: null;
+				};
+				Calls.unifyTypedArgs(ctx, tmap, sig.args, args, p);
+				if (self.length > 0) switch (setter.host) {
+					case FHAbstract(_, _, c) | FHStatic(c): Calls.checkModifiesThisDirect(ctx, c, setter.field, self[0], p);
+					case _:
+				}
+				return Calls.accessorCallResult(fa, Calls.makeCall(ctx, callee, args, sig.ret, p));
+			case AccessorAnon:
 				var t = FieldAccessTools.getMapFunction(fa)(fa.field.type);
-				var tf = TFun({args: [], ret: t});
-				return Calls.makeCall(ctx, TypeFunctions.mk(TField(er, TypeFunctions.quickFieldDynamic(er.type, "get_" + name)), tf, fa.pos), [], t, fa.pos);
-			}
-			// The property access already governs visibility; the getter dispatch is internal and must not
-			// re-check the (usually private) accessor's own visibility.
-			ctx.privateAccess++;
-			var gAcc = hxc.typing.Fields.typeField(ctx, er, "get_" + name, fa.pos, MCall([]), WithTypeTools.value, true, true);
-			ctx.privateAccess--;
-			var call = Calls.buildCall(ctx, gAcc, [], WithTypeTools.value, fa.pos);
-			return Calls.accessorCallResult(fa, switch (call.expr) {
-				case TCall(callee, args): TypeFunctions.mk(TCall(atFieldPos(callee, fa.pos), args), call.type, call.pos);
-				case _: call;
-			});
+				var tf = TFun({args: [for (a in args) {name: "", opt: false, t: a.type}], ret: t});
+				var name = "set_" + fa.field.name;
+				return Calls.makeCall(ctx, TypeFunctions.mk(TField(fa.on, TypeFunctions.quickFieldDynamic(fa.on.type, name)), tf, p), args, t, p);
+			case AccessorNotFound | AccessorInvalid:
+				throw new TypingError("Could not resolve accessor", p);
 		}
-		var faOn = FieldAccessTools.create(er, fa.field, fa.host, false, fa.pos);
-		return FieldAccessTools.getFieldExpr(faOn, FRead);
 	}
 
-	// Write `er.p = value`: call its setter when the write accessor is AccCall, else assign the stored
-	// field.
-	static function accessorWriteOn(ctx:TyperContext, er:TExpr, fa:hxc.typing.AccessKind.FieldAccess, value:TExpr, p:Position):TExpr {
-		var name = fa.field.name;
-		var isCall = switch (fa.field.kind) { case Var(k): k.write.match(AccCall); case _: false; };
-		if (isCall) {
-			// The same for a write: a dynamic set_<name>(v) call.
-			if (FieldAccessTools.resolveAccessor(FieldAccessTools.create(er, fa.field, fa.host, false, fa.pos), MSet(null)).match(AccessorAnon)) {
-				var t = FieldAccessTools.getMapFunction(fa)(fa.field.type);
-				var tf = TFun({args: [{name: "value", opt: false, t: value.type}], ret: t});
-				return Calls.makeCall(ctx, TypeFunctions.mk(TField(er, TypeFunctions.quickFieldDynamic(er.type, "set_" + name)), tf, p), [value], t, p);
-			}
-			// See accessorReadOn: the setter dispatch is internal, so bypass the accessor's
-			// own visibility check (the property access already governed it).
-			ctx.privateAccess++;
-			// The accessor is CALLED as a field, exactly as the getter above is. Resolving it with MGet and
-			// then calling the resulting expression would make it a closure over the setter, which GenJS
-			// prints as `$bind(c,c.set_x)(...)` instead of `c.set_x(...)`.
-			var sAcc = hxc.typing.Fields.typeField(ctx, er, "set_" + name, fa.pos, MCall([]),
-				WithTypeTools.value, true, true);
-			ctx.privateAccess--;
-			// accGet on a method access yields a CLOSURE over it, which GenJS prints as
-			// `$bind(c,c.set_x)`. Take the field expression with the call flavour instead.
-			var setterExpr = switch (sAcc) {
-				case AKField(sfa) | AKAccessor(sfa):
-					Calls.forceFieldType(sfa.field);
-					FieldAccessTools.getFieldExpr(sfa, FCall);
-				case _: Typer.accGet(ctx, sAcc);
-			};
-			return Calls.accessorCallResult(fa, Calls.makeCall(ctx, atFieldPos(setterExpr, fa.pos),
-				[Typer.castOrUnify(ctx, value.type, value, p)], value.type, p));
-		}
-		var faOn = FieldAccessTools.create(er, fa.field, fa.host, false, fa.pos);
-		var target = FieldAccessTools.getFieldExpr(faOn, FWrite);
-		return TypeFunctions.mk(TBinop(OpAssign, target, Typer.castOrUnify(ctx, target.type, value, p)), target.type, p);
-	}
-
-	// Increment/decrement of an abstract property (get,set) via its static impl accessors, passing the
-	// abstract value as this.
-	static function usingAccessorIncr(ctx:TyperContext, op:Unop, flag:UnopFlag, se:hxc.typing.AccessKind.StaticExtensionAccess, withType:WithType, p:Position):TExpr {
-		var fa = se.access;
-		var implC = FieldAccessTools.getHostClassRaise(fa.host);
-		var name = fa.field.name;
-		var getterCf = implC.statics.get("get_" + name);
-		var setterCf = implC.statics.get("set_" + name);
-		if (getterCf == null || setterCf == null) throw new TypingError("This increment target is not yet ported", p);
-		var tvoid = ctx.com.basic.tvoid;
-		var tint = ctx.com.basic.tint;
-		var recv = se.thisExpr;
-		// The lhs is processed as a value reference "fh": a field or array access keeps its shape with only
-		// the non-simple PARTS bound; the processed expression feeds both the getter and the setter
-		// dispatch.
-		var recvVars:Array<TExpr> = [];
-		var er = vrGetExprAux(ctx, recvVars, 0, "fh", recv);
-		// The accessor field expression is built at `fa.pos`, the property's own position, not at the
-		// enclosing operator's, so the generated accessor call sits on `c.v` and not on the `++`.
-		var implExpr = TexprTools.makeTypeExpr(TClassDecl(implC), fa.pos);
-		// The accessor keeps the abstract host so its signature gets the instance's type parameters
-		// applied.
-		var getExpr = FieldAccessTools.getFieldExpr(FieldAccessTools.create(implExpr, getterCf, fa.host, false, fa.pos), FCall);
-		var setExpr = FieldAccessTools.getFieldExpr(FieldAccessTools.create(implExpr, setterCf, fa.host, false, fa.pos), FCall);
-		function retOfE(e:TExpr):T return switch (TypeFunctions.follow(e.type)) { case TFun(s): s.ret; case _: tvoid; };
-		function retOf(cf:TClassField):T return retOfE(cf == getterCf ? getExpr : setExpr);
-		Calls.forceFieldType(getterCf);
-		var readVal = Calls.accessorCallResult(fa, Calls.makeCall(ctx, getExpr, [er], retOf(getterCf), p));
-		var binop = op.match(Increment) ? OpAdd : OpSub;
-		var one = TypeFunctions.mk(TConst(TInt(1)), tint, p);
-		// As with a class property, the setter call is the value; only a postfix used as a value needs the
-		// old value in a postfix temp.
-		var stmts = recvVars;
+	// `++` and `--` through a getter or a setter. A postfix used as a value binds the read as "lhs" and
+	// then its value as "postfix", which is what the whole yields.
+	static function incrThrough(ctx:TyperContext, op:Unop, flag:UnopFlag, vars:Array<TExpr>, eLhs:TExpr, withType:WithType, p:Position, write:TExpr->TExpr):TExpr {
+		var one = TypeFunctions.mk(TConst(TInt(1)), ctx.com.basic.tint, p);
+		var eOut:Null<TExpr> = null;
 		if (flag.match(Postfix) && !withType.match(NoValue)) {
-			// Postfix temp: the read passes through the value reference "lhs" (binding a complex read
-			// whole, or just its receiver part as "fh"), the postfix temp captures it, and the written
-			// value reuses that processed read expression rather than the postfix temp.
-			var eLhs = vrGetExprAux(ctx, stmts, 0, "lhs", readVal);
-			var vpost = TypeFunctions.allocVar(VGenerated, "postfix", eLhs.type, p);
-			var epost = TexprTools.makeLocal(vpost, p);
-			stmts.push(TypeFunctions.mk(TVarExpr(vpost, eLhs), tvoid, p));
-			var newv = toTexpr(makeBinop(ctx, binop, eLhs, one, false, withType, p));
-			Calls.forceFieldType(setterCf);
-			stmts.push(Calls.accessorCallResult(fa, Calls.makeCall(ctx, setExpr, [er, Typer.castOrUnify(ctx, retOf(getterCf), newv, p)], retOf(setterCf), p)));
-			stmts.push(epost);
-			return TypeFunctions.mk(TBlock(stmts), epost.type, p);
+			eLhs = vrGetExprAux(ctx, vars, 0, "lhs", eLhs);
+			var v = TypeFunctions.allocVar(VGenerated, "postfix", eLhs.type, eLhs.pos);
+			vars.push(TypeFunctions.mk(TVarExpr(v, eLhs), ctx.com.basic.tvoid, v.pos));
+			eOut = TexprTools.makeLocal(v, v.pos);
 		}
-		var newv = toTexpr(makeBinop(ctx, binop, readVal, one, false, withType, p));
-		Calls.forceFieldType(setterCf);
-		var setCall = Calls.accessorCallResult(fa, Calls.makeCall(ctx, setExpr, [er, Typer.castOrUnify(ctx, retOf(getterCf), newv, p)], retOf(setterCf), p));
-		if (stmts.length == 0) return setCall;
-		stmts.push(setCall);
-		// The receiver-temp block is wrapped in a :mergeBlock meta so the analyzer merges it flat instead
-		// of emitting a nested block.
-		var block = TypeFunctions.mk(TBlock(stmts), setCall.type, p);
-		return TypeFunctions.mk(TMeta({name: ":mergeBlock", params: [], pos: Position.nullPos}, block), block.type, p);
-	}
-
-	// Increment/decrement of a class property via its accessors: read once, apply +/-1, write back; postfix
-	// yields the old value, prefix the new.
-	static function accessorIncr(ctx:TyperContext, op:Unop, flag:UnopFlag, fa:hxc.typing.AccessKind.FieldAccess, withType:WithType, p:Position):TExpr {
-		var recv = fa.on;
-		var tvoid = ctx.com.basic.tvoid;
-		var tint = ctx.com.basic.tint;
-		var binop = op.match(Increment) ? OpAdd : OpSub;
-		var one = TypeFunctions.mk(TConst(TInt(1)), tint, p);
-		// Increment/decrement: bind the receiver to fh only when it is not a plain local/const; the
-		// setter call is itself the value, so prefix and value-discarded forms need no extra temp; a
-		// postfix used as a value binds the old value to postfix. The receiver binds at depth 1: the temp
-		// is allocated at the bound EXPRESSION's position and declared at `v.pos`, so the declaration
-		// sits on the receiver, not on the operator.
-		var recvVars:Array<TExpr> = [];
-		var er = vrGetExprAux(ctx, recvVars, 1, "fh", recv);
-		var recvInit:Null<TExpr> = recvVars.length > 0 ? recvVars[0] : null;
-		var readVal = accessorReadOn(ctx, er, fa);
-		if (flag.match(Postfix) && !withType.match(NoValue)) {
-			// Postfix temp: a complex read binds as "lhs" first, the postfix temp captures it, and the
-			// written value reuses the read expression rather than the postfix temp.
-			var stmts:Array<TExpr> = [];
-			if (recvInit != null) stmts.push(recvInit);
-			var eLhs = vrGetExprAux(ctx, stmts, 0, "lhs", readVal);
-			var vpost = TypeFunctions.allocVar(VGenerated, "postfix", eLhs.type, p);
-			var epost = TexprTools.makeLocal(vpost, p);
-			stmts.push(TypeFunctions.mk(TVarExpr(vpost, eLhs), tvoid, p));
-			var newv = toTexpr(makeBinop(ctx, binop, eLhs, one, false, withType, p));
-			stmts.push(accessorWriteOn(ctx, er, fa, newv, p));
-			stmts.push(epost);
-			return TypeFunctions.mk(TBlock(stmts), epost.type, p);
-		}
-		var newv = toTexpr(makeBinop(ctx, binop, readVal, one, false, withType, p));
-		var setCall = accessorWriteOn(ctx, er, fa, newv, p);
-		// The receiver-temp block is wrapped in a :mergeBlock meta, so the analyzer merges it into the
-		// enclosing scope instead of emitting a nested block.
-		if (recvInit == null) return setCall;
-		var block = TypeFunctions.mk(TBlock([recvInit, setCall]), setCall.type, p);
-		return TypeFunctions.mk(TMeta({name: ":mergeBlock", params: [], pos: Position.nullPos}, block), block.type, p);
+		var e = write(TypeFunctions.mk(TBinop(op.match(Increment) ? OpAdd : OpSub, eLhs, one), eLhs.type, p));
+		return eOut == null ? vrToTexpr(vars, e) : vrToTexpr(vars.concat([e]), eOut);
 	}
 
 	// An abstract that overloads this unary operator dispatches to its @:op impl method.
