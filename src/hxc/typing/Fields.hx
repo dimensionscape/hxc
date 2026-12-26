@@ -483,6 +483,44 @@ class Fields {
 		return typeFieldInner(ctx, e, i, p, mode, withType, allowResolve, resume);
 	}
 
+	// The abstract's side of the lookup, once the field is found in the implementation.
+	static function abstractMember(ctx:TyperContext, mode:AccessMode, e:TExpr, a:TAbstract, params:TParams, cf:TClassField, pfield:Position):AccessKind {
+		checkAbstractFieldAccess(ctx, a, cf, pfield);
+		// A property (get/set accessors) dispatches through its accessor via fieldAccess (which
+		// yields AKUsingAccessor for an abstract host); other fields are a direct impl access.
+		return switch (cf.kind) {
+			case Var(vk) if (vk.read.match(AccCall) || vk.write.match(AccCall)):
+				fieldAccess(ctx, mode, cf, FHAbstract(a, params, a.impl), e, pfield);
+			// The access is built at the union of the receiver's position and the field name's; the name
+			// slice alone would make the callee a separate source map segment from its own receiver.
+			case _: AKUsingField(FieldAccessTools.makeAbstractStaticExtensionAccess(a, params, a.impl, cf, e, false, Position.union(e.pos, pfield)));
+		}
+	}
+
+	// The type's own and forwarded members alone, for a type parameter's receiver cast to a constraint.
+	// Extensions, a resolve method and the dynamic fallback are tried afterwards, on the receiver itself.
+	static function typeFieldByType(ctx:TyperContext, e:TExpr, i:String, p:Position, pfield:Position, mode:AccessMode):AccessKind {
+		switch (TypeFunctions.follow(e.type)) {
+			case TInst(c, tl):
+				try return classFieldWithAccess(ctx, mode, e, c, tl, i, pfield) catch (_:NotFound) {}
+				switch (c.kind) {
+					case KTypeParameter(constraints):
+						for (t in constraints) if (TypeFunctions.follow(t).match(TAbstract(_, _)))
+							try return typeFieldByType(ctx, TypeFunctions.mkCast(e, t, p), i, p, pfield, mode) catch (_:NotFound) {}
+					case _:
+				}
+			case TAnon({status: _.get() => Closed | Const | Extend(_), fields: fields}) if (fields.exists(i)):
+				return fieldAccess(ctx, mode, fields.get(i), FHAnon, e, pfield);
+			case TAbstract(a, params):
+				var cf = a.impl == null ? null : a.impl.statics.get(i);
+				if (cf != null && TypeFunctions.hasClassFieldFlag(cf, CfImpl)) return abstractMember(ctx, mode, e, a, params, cf, pfield);
+				if (forwardsField(a, i))
+					return typeFieldByType(ctx, TypeFunctions.mk(TCast(e, null), TypeFunctions.getUnderlyingTypeFirst(a, params), e.pos), i, p, pfield, mode);
+			case _:
+		}
+		throw new NotFound();
+	}
+
 	// Every FDynamic access is built at `p`, the full field position; the name slice `pfield` serves
 	// only for error reporting. An `untyped b.field` access therefore starts with its receiver and
 	// does not become a separate source map segment.
@@ -499,11 +537,9 @@ class Fields {
 							for (t in constraints) switch (TypeFunctions.follow(t)) {
 								case TAbstract(_, _):
 									try {
-										constrained = typeField(ctx, TypeFunctions.mkCast(e, t, p), i, p, mode, withType, true, true);
+										constrained = typeFieldByType(ctx, TypeFunctions.mkCast(e, t, p), i, p, pfield, mode);
 										break;
-									} catch (_:NotFound) {
-									} catch (_:TypingError) {
-									}
+									} catch (_:NotFound) {}
 								case _:
 							}
 						case _:
@@ -734,15 +770,7 @@ class Fields {
 						throw new TypingError("Invalid call to static function " + i + " through abstract instance", pfield);
 					return notFound(ctx, e, i, p, pfield, mode, withType, resume);
 				}
-				// A property (get/set accessors) dispatches through its accessor via fieldAccess (which
-				// yields AKUsingAccessor for an abstract host); other fields are a direct impl access.
-				var isProp = switch (cf.kind) { case Var(vk): vk.read.match(AccCall) || vk.write.match(AccCall); case _: false; };
-				checkAbstractFieldAccess(ctx, a, cf, pfield);
-				if (isProp) fieldAccess(ctx, mode, cf, FHAbstract(a, params, a.impl), e, pfield);
-				// The access is built at the union of the receiver's position and the field name's; the
-				// name
-				// slice alone would make the callee a separate source map segment from its own receiver.
-				else AKUsingField(FieldAccessTools.makeAbstractStaticExtensionAccess(a, params, a.impl, cf, e, false, Position.union(e.pos, pfield)));
+				abstractMember(ctx, mode, e, a, params, cf, pfield);
 			case TAbstract(_, _):
 				var u = tryUsing(ctx, e, i, p);
 				if (u != null) u else notFound(ctx, e, i, p, pfield, mode, withType, resume);
