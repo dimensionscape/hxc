@@ -21,33 +21,6 @@ enum IterationHead {
 }
 
 class ForLoop {
-	// The iterator contract unifies hasNext/next signatures with the loop's element type; an
-	// unannotated method whose return is still an open mono must type its body first so the contract
-	// does not bind the declaration mono to the loop's type and break the later body typing (the same
-	// ordering as super-constructor forcing). Force the not-yet-typed iterator-protocol methods of a
-	// class before STRUCTURALLY unifying it against Iterator/KeyValueIterator: the class-to-anon
-	// unification reads raw field types and would bind an open inferred return (e.g. an inline next())
-	// to the contract's type, breaking the later body typing at its declaration.
-	public static function forceOpenIteratorFields(ctx:TyperContext, t:T):Void {
-		switch (TypeFunctions.follow(t)) {
-			case TInst(c, _):
-				for (name in ["hasNext", "next", "iterator", "keyValueIterator"]) {
-					var cf = c.fields.get(name);
-					if (cf == null || !cf.kind.match(Method(_)) || cf.expr != null) continue;
-					switch (TypeFunctions.follow(cf.type)) {
-						case TFun(sig):
-							switch (TypeFunctions.follow(sig.ret)) {
-								case TMono(r) if (r.type == null):
-									try TypeFields.forceFieldBody(ctx.com, c, cf) catch (_:Dynamic) {}
-								case _:
-							}
-						case _:
-					}
-				}
-			case _:
-		}
-	}
-
 	public static function typeForLoop(ctx:TyperContext, it:Expr, e2:Expr, p:Position):TExpr {
 		// A display marker stands for an EDisplay node around the expression the preprocessor chose. hxc
 		// keeps that choice by identity (ExprPreprocessing.markedNode) and materializes the wrapper only
@@ -261,7 +234,6 @@ class ForLoopFaithful {
 			resume:Bool = false):{e:TExpr, pt:T} {
 		var it = tIterator(ctx);
 		var dynamicIterator:Null<TExpr> = null;
-		ForLoop.forceOpenIteratorFields(ctx, e.type);
 		var e1 = try {
 			// A castOrUnifyRaise failure selects the next iteration strategy.
 			var e2 = Typer.castOrUnifyRaise(ctx, it.t, e, p);
@@ -280,7 +252,6 @@ class ForLoopFaithful {
 			}
 			function tryAcc(acc:AccessKind):TExpr {
 				var accExpr = Calls.buildCall(ctx, acc, [], WithTypeTools.value, e.pos);
-				ForLoop.forceOpenIteratorFields(ctx, accExpr.type);
 				return try {
 					hxc.core.TypeUnification.unifyDefault(accExpr.type, it.t);
 					accExpr;

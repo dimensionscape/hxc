@@ -297,7 +297,7 @@ class Calls {
 		`tmap` maps only the FIRST typed argument's type; continues the loop with the identity, so an
 		abstract receiver is mapped to the underlying type while the rest are taken as they are.
 	**/
-	static function unifyTypedArgs(ctx:TyperContext, tmap:Null<T->T>, args:Array<TSignatureArg>, elTyped:Array<TExpr>, callPos:Position):{typed:Array<TSignatureArg>, rest:Array<TSignatureArg>} {
+	public static function unifyTypedArgs(ctx:TyperContext, tmap:Null<T->T>, args:Array<TSignatureArg>, elTyped:Array<TExpr>, callPos:Position):{typed:Array<TSignatureArg>, rest:Array<TSignatureArg>} {
 		var acc:Array<TSignatureArg> = [];
 		var map = tmap;
 		for (i in 0...elTyped.length) {
@@ -461,9 +461,9 @@ class Calls {
 						var arr = new Expr(EArrayDecl(remaining), pArr);
 						var toType = switch (TypeFunctions.follow(argT)) {
 							case TDynamic(_):
-								var dynHint:TypeHint = {ct: CTPath({tpackage: [], tname: "Dynamic", tparams: [], tsub: null}), pos: callp};
-								var arrHint:TypeHint = {ct: CTPath({tpackage: [], tname: "Array", tparams: [TPType(dynHint)], tsub: null}), pos: callp};
-								new Expr(ECheckType(arr, arrHint), callp);
+								var dynHint:TypeHint = {ct: CTPath({tpackage: [], tname: "Dynamic", tparams: [], tsub: null}), pos: pArr};
+								var arrHint:TypeHint = {ct: CTPath({tpackage: [], tname: "Array", tparams: [TPType(dynHint)], tsub: null}), pos: pArr};
+								new Expr(ECheckType(arr, arrHint), pArr);
 							case _: arr;
 						};
 						restExpr = restAgainst(rt, toType);
@@ -748,9 +748,11 @@ class Calls {
 				// normal call.
 				var et = Typer.typeExpr(ctx, e1, WithTypeTools.value);
 				if (hasEnumMatch(et.type)) {
-					var cases:Array<SwitchCase> = [{values: [el[0]], guard: null, expr: new Expr(EConst(CIdent("true")), p), pos: p}];
-					var def = {e: new Expr(EConst(CIdent("false")), p), pos: p};
-					var matched = Match.matchExpr(ctx, e1, cases, def, WithTypeTools.withType(ctx.com.basic.tbool), true, p);
+					// `e.match(...)` is positioned at the callee.
+					var pm = callee.pos;
+					var cases:Array<SwitchCase> = [{values: [el[0]], guard: null, expr: new Expr(EConst(CIdent("true")), pm), pos: pm}];
+					var def = {e: new Expr(EConst(CIdent("false")), pm), pos: pm};
+					var matched = Match.matchExpr(ctx, e1, cases, def, WithTypeTools.withType(ctx.com.basic.tbool), true, pm);
 					var matchedVoid = switch (TypeFunctions.follow(matched.type)) {
 						case TAbstract(a, _) if (a.path.pack.length == 0 && a.path.name == "Void"): true;
 						case _: false;
@@ -766,7 +768,8 @@ class Calls {
 				// closure over the missing ones (`_` or omitted).
 				var fe = try Typer.typeExpr(ctx, e1, WithTypeTools.value) catch (_:TypingError) null;
 				if (fe != null) switch (TypeFunctions.follow(fe.type)) {
-					case TFun(sig): return AKExpr(typeBind(ctx, fe, sig, el, p));
+					// `e.bind(...)` is positioned at the callee.
+					case TFun(sig): return AKExpr(typeBind(ctx, fe, sig, el, callee.pos));
 					case _:
 				}
 			case _:
@@ -900,7 +903,7 @@ class Calls {
 	// keep file verbatim.
 	public static function posInfosFile(ctx:TyperContext, pfile:String):String {
 		if (ctx.com.isMacro) return pfile;
-		if (ctx.com.defines.rawDefined("absolute_path")) return StringTools.replace(sys.FileSystem.absolutePath(pfile), "\\", "/");
+		if (ctx.com.defines.rawDefined("absolute_path")) return StringTools.replace(hxc.core.PathKey.fullPath(pfile), "\\", "/");
 		// The answer depends on the directory and the class path: kept per file while both stay.
 		var com = ctx.com;
 		if (com.posInfosCwd != hxc.core.Cwd.generation || com.posInfosClassPath != com.classPath || com.posInfosClassPathLength != com.classPath.length) {
@@ -917,7 +920,9 @@ class Calls {
 	}
 
 	static function relativePosInfosFile(ctx:TyperContext, pfile:String):String {
-		var fpath = StringTools.replace(sys.FileSystem.absolutePath(pfile), "\\", "/");
+		// The full path has its dots resolved and the class-path entry has not, so an entry written with
+		// `..` strips nothing.
+		var fpath = StringTools.replace(hxc.core.PathKey.fullPath(pfile), "\\", "/");
 		var fpathLower = fpath.toLowerCase();
 		for (cp in ctx.com.classPath) {
 			var spath = StringTools.replace(cp, "\\", "/").toLowerCase();
@@ -1164,9 +1169,9 @@ class Calls {
 				// the
 				// resulting value.
 				callExpr(ctx, Typer.accGet(ctx, acc), el, p, forceInline, forcePos);
-			case AKResolve(_, _):
+			case AKResolve(se, name):
 				// Calling a resolve field reads it through the resolve method, then calls the result.
-				callExpr(ctx, Typer.accGet(ctx, acc), el, p, forceInline, forcePos);
+				callExpr(ctx, Typer.resolveCall(ctx, se, name, p), el, p, forceInline, forcePos);
 			case AKSafeNav(sn):
 				Typer.accGet(ctx, buildCallAccess(ctx, acc, el, withType, p, forceInline, forcePos));
 			case AKUsingAccessor(_):
@@ -1514,17 +1519,15 @@ class Calls {
 		};
 	}
 
-	static function monomorphizeParamsWith(ctx:TyperContext, cf:TClassField, ce:TExpr, ?fa:FieldAccess):{expr:TExpr, monos:TParams} {
+	// The field's own parameters are replaced in its declared type first and the host's map applies to the
+	// result, once. A receiver whose arguments mention the host's parameters (P<Array<T>> inside P<T>)
+	// would otherwise have them substituted again.
+	static function monomorphizeParamsWith(ctx:TyperContext, cf:TClassField, ce:TExpr, fa:FieldAccess):{expr:TExpr, monos:TParams} {
 		if (cf.params.length == 0) return {expr: ce, monos: []};
-		var hostMap = hostParamMap(fa);
-		var monos:TParams = TypeUnification.spawnConstrainedMonos(hostMap, cf.params);
-		// The signature gets the same host mapping as the constraints, so a class parameter appearing in
-		// both stays one type (host params apply first, then field params).
-		return {expr: TypeFunctions.mk(ce.expr, TypeFunctions.applyParams(cf.params, monos, hostMap(ce.type)), ce.pos), monos: monos};
-	}
-
-	static function monomorphizeParams(ctx:TyperContext, cf:TClassField, ce:TExpr, ?fa:FieldAccess):TExpr {
-		return monomorphizeParamsWith(ctx, cf, ce, fa).expr;
+		var map = FieldAccessTools.getMapFunction(fa);
+		var monos:TParams = TypeUnification.spawnConstrainedMonos(map, cf.params);
+		var t = map(TypeFunctions.applyParams(cf.params, monos, TypeFields.fieldCallType(cf)));
+		return {expr: TypeFunctions.mk(ce.expr, t, ce.pos), monos: monos};
 	}
 
 	// `callPos` is the call expression's position, not the field access's: fa.pos is the callee

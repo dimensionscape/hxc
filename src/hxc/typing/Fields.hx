@@ -173,19 +173,6 @@ class Fields {
 		var pfull = Position.union(e.pos, pfield);
 		var isSet = mode.match(MSet(_));
 		checkNoClosureMeta(ctx, f, fh, mode, pfield);
-		// A method read as a value whose inferred return is still an open monomorph has not had its
-		// body typed. Force it so the return (and the argument monos it settles) bind from the body,
-		// not from the first use site that would bind them to Dynamic.
-		if (!mode.match(MCall(_)) && f.expr == null && f.kind.match(Method(_))) {
-			var retOpen = switch (TypeFunctions.follow(TypeFields.fieldCallType(f))) {
-				case TFun(sig): TypeFunctions.follow(sig.ret).match(TMono(_));
-				case _: false;
-			};
-			if (retOpen) switch (fh) {
-				case FHStatic(c) | FHInstance(c, _) | FHAbstract(_, _, c): TypeFields.forceFieldBody(ctx.com, c, f);
-				case FHAnon:
-			}
-		}
 		// Visibility. An overloaded method call is checked after the actual overload is resolved, so
 		// skip it here; an instance access uses the actual (potential child) class from the receiver
 		// type.
@@ -716,7 +703,8 @@ class Fields {
 							var recv = ctx.com.platform.match(Cs)
 								? TypeFunctions.mk(e.expr, underlying, e.pos)
 								: TypeFunctions.mk(TCast(e, null), underlying, e.pos);
-							return typeField(ctx, recv, i, pfield, mode, withType, false, true);
+							// The access keeps its full span, the receiver's and the name's.
+							return typeField(ctx, recv, i, p, mode, withType, false, true);
 						} catch (_:FieldNotFoundError) {}
 					}
 					var u = tryUsing(ctx, e, i, p);
@@ -738,7 +726,7 @@ class Fields {
 						if (forwardsField(a, i)) {
 							var underlying = TypeFunctions.applyParams(a.params, params, a.thisType);
 							try {
-								return typeField(ctx, TypeFunctions.mk(e.expr, underlying, e.pos), i, pfield, mode, withType, true, true);
+								return typeField(ctx, TypeFunctions.mk(e.expr, underlying, e.pos), i, p, mode, withType, true, true);
 							} catch (_:FieldNotFoundError) {}
 						}
 					}

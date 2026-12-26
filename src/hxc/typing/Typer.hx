@@ -6183,6 +6183,27 @@ class Typer {
 		};
 	}
 
+	// At the caller's position: the read's own for a value, the call's for `a.name()`.
+	public static function resolveCall(ctx:TyperContext, se:StaticExtensionAccess, name:String, p:Position):TExpr {
+		// A macro resolve method runs at type time with the receiver as syntax and the field name as a
+		// string literal; the resolve call goes through the field call, which dispatches macro methods.
+		if (se.access.field.kind.match(Method(MethMacro))) {
+			var eName = new Expr(EConst(CString(name, SDoubleQuotes)), p);
+			return hxc.eval.EvalMacro.run(ctx, se.access, [Calls.typedExprToSyntax(ctx, se.thisExpr), eName], WithTypeTools.value, p);
+		}
+		var ce = FieldAccessTools.getFieldExpr(se.access, FCall);
+		return switch (TypeFunctions.follow(ce.type)) {
+			case TFun(sig) if (sig.args.length >= 2):
+				// The resolve name is built at Position.nullPos, so it contributes no source mapping at
+				// all.
+				var eName = TexprTools.makeString(ctx.com.basic, name, hxc.ast.Position.nullPos);
+				var nameArg = castOrUnifyRaise(ctx, sig.args[1].t, eName, eName.pos);
+				Calls.makeCall(ctx, ce, Calls.padPosInfos(ctx, sig.args, [se.thisExpr, nameArg], p), sig.ret, p);
+			case _:
+				throw new TypingError("Resolve target is not a function", p);
+		}
+	}
+
 	public static function accGet(ctx:TyperContext, acc:AccessKind):TExpr {
 		// A using-extension access never surfaces as a plain TField the definition extractor sees; record
 		// it from the access itself.
@@ -6216,7 +6237,7 @@ class Typer {
 				// cursor is probably on the subject of a macro call.
 				if (fa.field.kind.match(Method(MethMacro)) && hxc.parser.Parser.displayFile == null)
 					throw new TypingError("Invalid macro access", fa.pos);
-				fa.isInline ? inlineRead(ctx, fa) : FieldAccessTools.getFieldExpr(fa, FRead, ctx.curfield);
+				fa.isInline ? inlineRead(ctx, fa) : FieldAccessTools.getFieldExpr(fa, FRead);
 			// Under a display request the unreadable access still yields its own expression, so what the
 			// cursor is on can be reported.
 			case AKNo(acc, p):
@@ -6251,7 +6272,7 @@ class Typer {
 				} else {
 					// The accessor keeps the abstract host so its signature gets the instance's type
 					// parameters applied.
-					var getterFa = FieldAccessTools.create(TexprTools.makeTypeExpr(TClassDecl(implC), fa.pos), getterCf, fa.host, false, fa.pos);
+					var getterFa = FieldAccessTools.create(TexprTools.makeStaticThis(implC, fa.pos), getterCf, fa.host, false, fa.pos);
 					Calls.accessorCallResult(fa, Calls.buildCall(ctx, AKUsingField({thisExpr: se.thisExpr, access: getterFa}), [], WithTypeTools.value, fa.pos));
 				}
 			case AKUsingField(se):
@@ -6261,7 +6282,7 @@ class Typer {
 				var implC = FieldAccessTools.getHostClassRaise(fa.host);
 				var getterCf = implC.statics.get("get_" + fa.field.name);
 				if (getterCf != null) {
-					var getterFa = FieldAccessTools.create(TexprTools.makeTypeExpr(TClassDecl(implC), fa.pos), getterCf, fa.host, false, fa.pos);
+					var getterFa = FieldAccessTools.create(TexprTools.makeStaticThis(implC, fa.pos), getterCf, fa.host, false, fa.pos);
 					Calls.buildCall(ctx, AKUsingField({thisExpr: se.thisExpr, access: getterFa}), [], WithTypeTools.value, fa.pos);
 				} else {
 					var fieldExpr = FieldAccessTools.getFieldExpr(fa, FGet);
@@ -6307,29 +6328,12 @@ class Typer {
 					}
 				}
 			case AKAccess(_, _, _, _, _): throw new TypingError("Abstract array access is not yet ported", Position.nullPos);
-			case AKResolve(se, name):
-				// A macro resolve method runs at type time with the receiver as syntax and the field name
-				// as a string literal; the resolve call goes through the field call, which dispatches macro
-				// methods.
-				if (se.access.field.kind.match(Method(MethMacro))) {
-					var eName = new Expr(EConst(CString(name, SDoubleQuotes)), se.access.pos);
-					return hxc.eval.EvalMacro.run(ctx, se.access, [Calls.typedExprToSyntax(ctx, se.thisExpr), eName], WithTypeTools.value, se.access.pos);
-				}
-				var ce = FieldAccessTools.getFieldExpr(se.access, FCall);
-				switch (TypeFunctions.follow(ce.type)) {
-					case TFun(sig) if (sig.args.length >= 2):
-						// The resolve name is built at Position.nullPos, so it contributes no source
-						// mapping at all.
-						var eName = TexprTools.makeString(ctx.com.basic, name, hxc.ast.Position.nullPos);
-						var nameArg = castOrUnifyRaise(ctx, sig.args[1].t, eName, eName.pos);
-						Calls.makeCall(ctx, ce, Calls.padPosInfos(ctx, sig.args, [se.thisExpr, nameArg], se.access.pos), sig.ret, se.access.pos);
-					case _:
-						throw new TypingError("Resolve target is not a function", se.access.pos);
-				}
+			case AKResolve(se, name): resolveCall(ctx, se, name, se.access.pos);
 			case AKSafeNav(sn):
 				var ethen = accGet(ctx, sn.access);
 				var t = ctx.com.basic.tnull(ethen.type);
-				if (!TypeFunctions.isNull(ethen.type) && !TypeFunctions.isExplicitNull(ethen.type))
+				// Only a branch that cannot hold null (a basic type) is cast.
+				if (!TypeFunctions.isNullable(ethen.type))
 					ethen = TypeFunctions.mk(TCast(ethen, null), t, ethen.pos);
 				var enullBase = TypeFunctions.mk(TConst(TNull), sn.base.type, sn.pos);
 				var econd = TypeFunctions.mk(TBinop(OpNotEq, sn.base, enullBase), ctx.com.basic.tbool, sn.pos);
@@ -6470,7 +6474,7 @@ class Typer {
 						// not inline
 						// (dmsInline off) is the plain field access.
 						case AKField(fa) if (!fa.isInline || fa.field.kind.match(Method(_))):
-							FieldAccessTools.getFieldExpr(fa, FRead, ctx.curfield);
+							FieldAccessTools.getFieldExpr(fa, FRead);
 						case AKField(fa): inlineRead(ctx, fa);
 						case _: null;
 					};
@@ -6488,7 +6492,7 @@ class Typer {
 					// the expectation still leaves open.
 					var te:Null<TExpr> = switch (acc) {
 						case AKExpr(e1): e1;
-						case AKField(fa) if (!fa.isInline): FieldAccessTools.getFieldExpr(fa, FRead, ctx.curfield);
+						case AKField(fa) if (!fa.isInline): FieldAccessTools.getFieldExpr(fa, FRead);
 						case AKField(fa): inlineRead(ctx, fa);
 						case _: null;
 					};
@@ -6537,9 +6541,9 @@ class Typer {
 				// In display (errors ignored) an AKNo reads as what it wraps.
 				function answerExpr(a:AccessKind):Null<TExpr> return switch (a) {
 					case AKExpr(e1): e1;
-					case AKField(fa): FieldAccessTools.getFieldExpr(fa, FRead, ctx.curfield);
+					case AKField(fa): FieldAccessTools.getFieldExpr(fa, FRead);
 					// A static extension reads as its field, the receiver set aside.
-					case AKUsingField(se): FieldAccessTools.getFieldExpr(se.access, FRead, ctx.curfield);
+					case AKUsingField(se): FieldAccessTools.getFieldExpr(se.access, FRead);
 					case AKNo(inner, _): answerExpr(inner);
 					case _: null;
 				};
@@ -7686,7 +7690,7 @@ class Typer {
 				// otherwise fail to unify against the arguments).
 				var newCf = a.impl.statics.get("_new");
 				TypeFields.forceFieldBody(ctx.com, a.impl, newCf);
-				var implExpr = TexprTools.makeTypeExpr(TClassDecl(a.impl), p);
+				var implExpr = TexprTools.makeStaticThis(a.impl, p);
 				var fa = FieldAccessTools.create(implExpr, newCf, FHAbstract(a, atl, a.impl), false, p);
 				var call = Calls.buildCall(ctx, AKField(fa), el, withType, p, forceInline);
 				// The access is checked once the arguments unify.
@@ -7721,6 +7725,8 @@ class Typer {
 		};
 		var tkey = mapParams == null ? spawnMonomorph(ctx, p) : mapParams.k;
 		var tval = mapParams == null ? spawnMonomorph(ctx, p) : mapParams.v;
+		// The entries go onto the front, so both lists run newest first: that is the order their types are
+		// unified in, and the one the set calls are built in.
 		var keys:Array<TExpr> = [];
 		var values:Array<TExpr> = [];
 		// A repeated constant key is an error.
@@ -7743,14 +7749,16 @@ class Typer {
 				if (mapParams == null) {
 					var tk = typeExpr(ctx, k, WithTypeTools.value);
 					checkKey(tk);
-					keys.push(tk);
-					values.push(typeExpr(ctx, v, WithTypeTools.value));
+					var tv = typeExpr(ctx, v, WithTypeTools.value);
+					keys.unshift(tk);
+					values.unshift(tv);
 				} else {
 					var tk = typeExpr(ctx, k, WithTypeTools.withType(tkey));
 					checkKey(tk);
+					var ck = castOrUnify(ctx, tkey, tk, tk.pos);
 					var tv = typeExpr(ctx, v, WithTypeTools.withType(tval));
-					keys.push(castOrUnify(ctx, tkey, tk, tk.pos));
-					values.push(castOrUnify(ctx, tval, tv, tv.pos));
+					keys.unshift(ck);
+					values.unshift(castOrUnify(ctx, tval, tv, tv.pos));
 				}
 			case _:
 				// The recovery's stand-in for an entry the user has not written is not a `k => v` pair; it is
@@ -7782,9 +7790,9 @@ class Typer {
 		if (setCf == null) throw new TypingError("Map.set is not available", p);
 		var setExpr = TypeFunctions.mk(TField(TexprTools.makeTypeExpr(TClassDecl(impl), p), FStatic(impl, setCf)),
 			TFun({args: [{name: "this", opt: false, t: tmap}, {name: "key", opt: false, t: tkey}, {name: "value", opt: false, t: tval}], ret: ctx.com.basic.tvoid}), p);
-		var block:Array<TExpr> = [TypeFunctions.mk(TVarExpr(tmp, newMap), ctx.com.basic.tvoid, p)];
-		for (i in 0...keys.length)
-			block.push(Calls.makeCall(ctx, setExpr, [local, keys[i], values[i]], ctx.com.basic.tvoid, p));
+		var calls = [for (i in 0...keys.length) Calls.makeCall(ctx, setExpr, [local, keys[i], values[i]], ctx.com.basic.tvoid, p)];
+		calls.reverse();
+		var block:Array<TExpr> = [TypeFunctions.mk(TVarExpr(tmp, newMap), ctx.com.basic.tvoid, p)].concat(calls);
 		block.push(local);
 		return TypeFunctions.mk(TBlock(block), tmap, p);
 	}
