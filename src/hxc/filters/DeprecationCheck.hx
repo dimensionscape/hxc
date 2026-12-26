@@ -13,16 +13,13 @@ class DeprecationCheck {
 	static var warnedPositions:Map<String, Bool> = new Map();
 	static var typedefTypePositions:Map<String, Bool> = new Map();
 	static var deprecatedEnums:Map<TEnum, Bool> = new Map();
-	static var pendingPropertyWarnings:Array<{com:Context, classMeta:Metadata, fieldMeta:Metadata, cf:TClassField, p:Position}> = [];
 
-	// Cleared for each compilation, so a warm server warns again. The rest belongs to the compilation
-	// as well: a property use queued by a request that ended before run() (a display answer) would
-	// otherwise keep that request's whole context alive for the life of the server.
+	// Cleared for each compilation, so a warm server warns again. The rest belongs to the compilation as
+	// well.
 	public static function resetPerRequest():Void {
 		warnedPositions = new Map();
 		typedefTypePositions = new Map();
 		deprecatedEnums = new Map();
-		pendingPropertyWarnings = [];
 	}
 
 	static function warnDeprecation(com:Context, classMeta:Metadata, fieldMeta:Metadata, s:String, p:Position):Void {
@@ -88,37 +85,22 @@ class DeprecationCheck {
 		checkMeta(ctx.com, classMeta, fieldMeta, cf.meta, "field", p);
 	}
 
-	// A property access resolves to its accessor at typing, so the property field never appears
-	// in the typed tree the run() walker visits; the use is checked at resolution instead.
-	public static function checkPropertyUse(ctx:hxc.typing.TyperContext, cf:TClassField, p:Position):Void {
-		if (ctx.com.isMacro) return;
+	// A pattern naming a @:deprecated inline constant is checked as it is typed: the typed tree keeps only
+	// the constant. So is a default argument.
+	public static function checkConstantUse(ctx:hxc.typing.TyperContext, meta:MetadataEntry, p:Position):Void {
 		var classMeta = ctx.curclass != null ? ctx.curclass.meta : [];
 		var fieldMeta = ctx.curfield != null ? ctx.curfield.meta : [];
-		if (TypeFunctions.hasMeta(":deprecated", classMeta) || TypeFunctions.hasMeta(":deprecated", fieldMeta)) return;
-		pendingPropertyWarnings.push({com: ctx.com, classMeta: classMeta, fieldMeta: fieldMeta, cf: cf, p: p});
+		checkMeta(ctx.com, classMeta, fieldMeta, [meta], "field", p);
 	}
 
 	public static function run(com:Context):Void {
-		// Pending property warnings interleave into the WALK-phase diagnostics only; the
-		// messages accumulated before this filter stay ahead of them.
-		var walkStart = com.diagnostics.length;
 		for (mt in com.types) switch (mt) {
 			case TClassDecl(c) if (!TypeFunctions.hasMeta(":deprecated", c.meta)):
 				if (c.constructor != null) runOnField(com, c.meta, c.constructor);
+				if (c.init != null) runOnExpr(com, c.meta, [], c.init);
 				for (cf in c.orderedStatics) runOnField(com, c.meta, cf);
 				for (cf in c.orderedFields) runOnField(com, c.meta, cf);
 			case _:
-		}
-		var pending = pendingPropertyWarnings;
-		pendingPropertyWarnings = [];
-		pending.sort(function(a, b) return a.p.min - b.p.min);
-		for (entry in pending) if (entry.com == com) {
-			var oldLength = com.diagnostics.length;
-			checkMeta(entry.com, entry.classMeta, entry.fieldMeta, entry.cf.meta, "field", entry.p);
-			var added = com.diagnostics.splice(oldLength, com.diagnostics.length - oldLength);
-			var target = com.diagnostics.length;
-			for (i in walkStart...com.diagnostics.length) if (com.diagnostics[i].pos.file == entry.p.file && com.diagnostics[i].pos.min > entry.p.min) { target = i; break; }
-			for (i in 0...added.length) com.diagnostics.insert(target + i, added[i]);
 		}
 	}
 

@@ -6166,7 +6166,7 @@ class Typer {
 						};
 						function reposition1(x:TExpr):TExpr
 							return TexprTools.mapExpr(reposition1, TypeFunctions.mk(x.expr, applyP(x.type), p));
-						var e2 = reposition1(e);
+						var e2 = Inline.inlineMetadata(reposition1(e), cf.meta);
 						var tf = applyP(cf.type);
 						TypeUnification.typeIseqDefault(tf, e2.type) ? e2 : TypeFunctions.mk(TCast(e2, null), tf, p);
 				}

@@ -66,6 +66,23 @@ class InterfaceCheck {
 		return switch (f.kind) { case Method(_): true; case _: false; };
 	}
 
+	// The interface's field, its type mapped, on the class.
+	static function makeImplicitField(ctx:Context, c:TClass, t:T, f:TClassField):TClassField {
+		var cf = TypeFunctions.copyField(f);
+		cf.overloads = [];
+		cf.type = t;
+		var existing = c.fields.get(cf.name);
+		if (existing != null) {
+			hxc.typing.Overloads.forgetOverloads(ctx, c, f.name);
+			existing.overloads = [cf].concat(existing.overloads);
+		} else {
+			// The new field goes first.
+			c.fields.set(cf.name, cf);
+			c.orderedFields = [cf].concat(c.orderedFields);
+		}
+		return cf;
+	}
+
 	static function checkField(ctx:Context, c:TClass, intf:TClass, params:TParams, f:TClassField, p:Position):Void {
 		var t = TypeFunctions.applyParams(intf.params, params, f.type);
 		var found:Null<{map:T->T, t:T, f:TClassField}> = null;
@@ -84,10 +101,20 @@ class InterfaceCheck {
 			}
 		} catch (_:NotFound) found = null;
 		if (found == null) {
-			// A missing field: an abstract class may leave an interface method implicit; a field with
-			// @:?default becomes an implicit override; otherwise a non-interface class errors.
-			if (TypeFunctions.hasClassFlag(c, CAbstract) && isMethod(f)) return;
-			if (TypeFunctions.hasClassFieldFlag(f, CfDefault)) return;
+			// A missing field: an abstract class may leave an interface method implicit; a default method
+			// becomes an implicit override; otherwise a non-interface class errors.
+			if (TypeFunctions.hasClassFlag(c, CAbstract) && isMethod(f)) {
+				var cf = makeImplicitField(ctx, c, t, f);
+				TypeFunctions.addClassFieldFlag(cf, CfAbstract);
+				return;
+			}
+			if (TypeFunctions.hasClassFieldFlag(f, CfDefault)) {
+				var cf = makeImplicitField(ctx, c, t, f);
+				cf.expr = null;
+				TypeFunctions.addClassFieldFlag(cf, CfExtern);
+				TypeFunctions.addClassFieldFlag(cf, CfOverride);
+				return;
+			}
 			if (!TypeFunctions.hasClassFlag(c, CInterface)) {
 				// A missing overload names the signature it needed.
 				var msg = if (isOverload) {

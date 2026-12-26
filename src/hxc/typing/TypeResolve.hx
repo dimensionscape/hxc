@@ -837,7 +837,6 @@ class TypeResolve {
 		// declaration is built - and never at all for a build that raised earlier.
 		for (tp in c.params) TypeFunctions.follow(tp.type);
 		markClassBuilt(c);
-		TypeFields.addImplicitInterfaceFields(c);
 	}
 
 	// Before the heritage loads them, a heritage path with no package takes the package of the type its
@@ -896,16 +895,16 @@ class TypeResolve {
 		return null;
 	}
 
-	// Resolve only the field signatures of an already-heritage-resolved class. A @:build macro rewrites
-	// the field list but not the heritage, so it re-runs this without redoing extends.
+	// Resolve only the field signatures of an already-heritage-resolved class. A @:build macro rewrites the
+	// field list but not the heritage, so it re-runs this without redoing extends.
 	// The build protocol: while a class is being built a re-entrant request is a NO-OP, and once it is
-	// built later requests do nothing at all. Without that state anything that wants to force a class
-	// early has to re-run the pass and disturb the schedule for every other class.
+	// built later requests do nothing at all. Without that state anything that wants to force a class early
+	// has to re-run the pass and disturb the schedule for every other class.
 	// Track the two states here. Only buildClassFields consults them; the ordinary resolution path just
-	// records that it happened, and an explicit re-resolution after a @:build macro rewrites the
-	// definition deliberately bypasses this.
-	// A class's build state, whether its property accessors and post-heritage field checks ran:
-	// TClass.hxcBuildState / hxcPropAccessorsChecked / hxcFieldChecksDone.
+	// records that it happened, and an explicit re-resolution after a @:build macro rewrites the definition
+	// deliberately bypasses this.
+	// A class's build state, whether its post-heritage field checks ran and whether a property's accessor
+	// checks are queued: TClass.hxcBuildState / hxcFieldChecksDone, TClassField.hxcAccessorsQueued.
 	// resolveClassFields runs more than once for some classes and only its IDEMPOTENT work may repeat.
 	static inline var BUILDING = 1;
 	static inline var BUILT = 2;
@@ -1119,6 +1118,14 @@ class TypeResolve {
 				}
 				// An overload sibling joins the first declaration's overloads; the map keeps the first.
 				if (!created.exists(key)) created.set(key, target);
+				// Only a literal `get`/`set` names a method.
+				switch (cff.cffKind) {
+					case FProp(g, st, _, _) if (!target.hxcAccessorsQueued && !TypeFunctions.hasMeta(":libType", c.meta)):
+						target.hxcAccessorsQueued = true;
+						if (g.name == "get") delayAccessorCheck(ctx, c, target, cff, true, isStatic, isAbstractMember);
+						if (st.name == "set") delayAccessorCheck(ctx, c, target, cff, false, isStatic, isAbstractMember);
+					case _:
+				}
 			} catch (e:ContextError) {
 				// A field's signature is typed under protection, so a hint that does not resolve is an error
 				// about the declaration, not a field quietly left untyped. The type load has already recovered
@@ -1144,7 +1151,6 @@ class TypeResolve {
 				}
 			}
 		}
-		linkPropertyAccessors(ctx, c, isAbsImpl);
 		checkInheritedFieldCollisions(ctx, c, isAbsImpl);
 		// A class whose own build is still to run gets there after it (EvalMacro.ensureBuilt).
 		if (!hxc.eval.EvalMacro.hasPendingBuild(ctx, c)) initClassTail(ctx, c);
@@ -1278,26 +1284,6 @@ class TypeResolve {
 		return null;
 	}
 
-	// Whether the property was declared with the literal `get`/`set` accessor, which is the only form
-	// that requires a method to exist. `dynamic` produces the same AccCall and requires nothing, so the
-	// typed field cannot answer this.
-	static function declaresAccessorMethod(ctx:Context, c:TClass, propName:String, isRead:Bool):Bool {
-		var entry = ctx.declOfType.get(Context.pathKey(c.path));
-		if (entry == null) return false;
-		switch (entry.decl) {
-			case EClass(d):
-				for (cff in d.dData) {
-					if (cff.cffName.name != propName) continue;
-					switch (cff.cffKind) {
-						case FProp(g, st, _, _): return (isRead ? g.name == "get" : st.name == "set");
-						case _: return false;
-					}
-				}
-			case _:
-		}
-		return false;
-	}
-
 	// The n-th field of this name in declaration order, or `fallback` when there is no such field
 	// (a constructor, or a promoted member that is not in this list).
 	public static function nthFieldNamed(ordered:Array<TClassField>, name:String, n:Int, fallback:TClassField):TClassField {
@@ -1314,156 +1300,80 @@ class TypeResolve {
 		return c.superClass != null && extendsPublic(c.superClass.c);
 	}
 
-	// The method check for each property: the accessor checks, and an interface's generated accessors.
-	// (A hint-less accessor's type comes from resolveFieldType.)
-	static function linkPropertyAccessors(ctx:Context, c:TClass, isAbsImpl:Bool):Void {
-		// A property accessor placed with the wrong staticness (a member accessor for a static property, or
-		// vice versa) is reported.
-		var isExtern = TypeFunctions.hasClassFlag(c, CExtern);
-		// The method check is scheduled only for a class that is not a library type.
-		var isLib = TypeFunctions.hasMeta(":libType", c.meta);
-		// The signature LINKING below is idempotent, so it does not matter that an abstract impl resolves
-		// its fields more than once; the accessor COMPLAINTS are not, so each check runs exactly once per
-		// property declaration.
-		var reportAccessors = !c.hxcPropAccessorsChecked;
-		c.hxcPropAccessorsChecked = true;
-		var pendingAccessorErrors:Array<{at:Int, items:Array<{msg:String, pos:Position}>}> = [];
-		function checkAccessor(accName:String, propName:String, ownColl:StringMap<TClassField>, otherColl:StringMap<TClassField>, propIsStatic:Bool, propPos:Position, isRead:Bool):Null<{msg:String, pos:Position}> {
-			if (isExtern || isLib || TypeFunctions.hasClassFlag(c, CInterface)) return null;
-			if (ownColl.get(accName) != null) return null;
-			// A member accessor is looked up through the overloads, which walks the superclass chain, so an
-			// inherited getter satisfies the property. A static one is a plain lookup in statics only.
-			if (!propIsStatic && getParentField(c, accName) != null) return null;
-			var other = otherColl.get(accName);
-			if (other != null)
-				return {msg: "Method " + accName + " is no valid accessor for " + propName + " because it is " + (propIsStatic ? "not " : "") + "static", pos: other.pos};
-			// The accessor exists nowhere. Only a literal `get`/`set` requires one - `dynamic` maps to
-			// AccCall too but declares no method - and kind cannot tell those apart, so the declaration
-			// decides.
-			if (declaresAccessorMethod(ctx, c, propName, isRead))
-				return {msg: "Method " + accName + " required by property " + propName + " is missing", pos: propPos};
-			return null;
-		}
-		// The checks that run once the accessor has been found. They sit in a PForce delay, because
-		// unifying earlier can resolve a TLazy and generate interface fields too late, so they land after
-		// the body typing.
-		function checkFoundAccessor(acc:TClassField, propName:String, propPos:Position, pt:T, isSetter:Bool, propIsImpl:Bool):Void {
-			// Not gated on extern: the extern exemption belongs to the accessor-not-found case, so an extern
-			// property whose accessor is declared with the wrong signature still reports. isLib skips the
-			// whole accessor check, and an interface's accessor is generated rather than found.
-			// reportAccessors keeps an abstract impl, whose fields resolve more than once, from queueing the
-			// delay twice.
-			if (isLib || TypeFunctions.hasClassFlag(c, CInterface) || !reportAccessors) return;
-			ctx.delay(hxc.context.Context.PForce, function() {
-				// A macro method cannot serve as an accessor. Two reports: the property
-				// carries the complaint, the accessor is pointed at as a continuation.
-				switch (acc.kind) {
+	// Delayed, since a build macro may still replace the field list; what it drops has nothing left to
+	// check.
+	static function delayAccessorCheck(ctx:Context, c:TClass, cf:TClassField, cff:ClassField, isGetter:Bool, isStatic:Bool, isAbstractMember:Bool):Void {
+		ctx.delay(Context.PConnectField, function() {
+			if ((isStatic ? c.orderedStatics : c.orderedFields).indexOf(cf) >= 0)
+				checkAccessorMethod(ctx, c, cf, cff, isGetter, isStatic, isAbstractMember);
+		});
+	}
+
+	// Find a property's getter or setter, hand it the property's @:deprecated and check its type; an
+	// interface that has none gets one generated.
+	static function checkAccessorMethod(ctx:Context, c:TClass, cf:TClassField, cff:ClassField, isGetter:Bool, isStatic:Bool, isAbstractMember:Bool):Void {
+		var name = cf.name;
+		var m = (isGetter ? "get_" : "set_") + name;
+		var p = cf.pos;
+		var ret = cf.type;
+		// The type the accessor must have.
+		var t = switch (c.kind) {
+			case KAbstractImpl(a) if (isAbstractMember):
+				var ta = TypeFunctions.applyParams(a.params, TypeFunctions.extractParamTypes(a.params), a.thisType);
+				TypeFunctions.tfun(isGetter ? [ta] : [ta, ret], ret);
+			case _:
+				isGetter ? TypeFunctions.tfun([], ret) : TFun({args: [{name: "value", opt: false, t: ret}], ret: ret});
+		};
+		// Not memoized: an interface's accessor may be generated after a miss.
+		var overloads = if (isStatic) {
+			var s = c.statics.get(m);
+			s == null ? [] : [for (o in [s].concat(s.overloads)) {t: o.type, cf: o}];
+		} else Overloads.collectOverloads(function(t:T) return t, c, m);
+		for (i in 0...overloads.length) {
+			var o = overloads[i];
+			// The last candidate is taken whatever its type.
+			if (i < overloads.length - 1 && !TypeUnification.typeIseqDefault(t, o.t)) continue;
+			var f2 = o.cf;
+			for (e in cff.cffMeta) if (e.name == ":deprecated") f2.meta = [e].concat(f2.meta);
+			// Unifying could resolve a lazy type before every interface has its accessors.
+			ctx.delay(Context.PForce, function() {
+				switch (f2.kind) {
 					case Method(MethMacro):
-						ctx.addDiagnostic(acc.name + ": Macro methods cannot be used as property accessor", propPos);
-						// Hxc's formatter does not add the continuation marker; callers do (see InterfaceCheck's "...
-						// " + betterErrorMessage).
-						ctx.addDiagnostic("... " + acc.name + ": Accessor method is here", acc.pos, 1);
+						ctx.addDiagnostic(f2.name + ": Macro methods cannot be used as property accessor", p);
+						ctx.addDiagnostic("... " + f2.name + ": Accessor method is here", f2.pos, 1);
 					case _:
 				}
-				// The accessor's type must unify with the expected one: `Void -> ret` for a getter and
-				// `(value:ret) -> ret` for a setter, and for an abstract member property both carry the
-				// `this` argument first.
-				var ta = switch (c.kind) {
-					case KAbstractImpl(a) if (propIsImpl): TypeFunctions.applyParams(a.params, TypeFunctions.extractParamTypes(a.params), a.thisType);
-					case _: null;
-				};
-				var args:Array<TSignatureArg> = [];
-				if (ta != null) args.push({name: "this", opt: false, t: ta});
-				if (isSetter) args.push({name: "value", opt: false, t: pt});
-				var expected:T = TFun({args: args, ret: pt});
-				try TypeUnification.unifyDefault(acc.type, expected)
+				try TypeUnification.unifyDefault(o.t, t)
 				catch (ue:hxc.core.TypeUnification.UnifyError) {
-					ctx.addDiagnostic("In method " + acc.name + " required by property " + propName, acc.pos);
-					ctx.addDiagnostic(hxc.core.TPrinting.betterErrorMessage(ue.errors), acc.pos);
+					// Raised, not recorded: nothing up to the driver handles it.
+					var msg = "In method " + m + " required by property " + name;
+					var e = new hxc.core.TypingError(msg, f2.pos, 1);
+					e.callChain = [{message: msg, pos: f2.pos}, {message: hxc.core.TPrinting.betterErrorMessage(ue.errors), pos: f2.pos}];
+					throw e;
 				}
-				// An abstract's own property and a plain static accessor cannot be mixed.
-				var accIsImpl = TypeFunctions.hasClassFieldFlag(acc, CfImpl);
-				if ((propIsImpl && !accIsImpl) || (accIsImpl && !propIsImpl))
-					ctx.addDiagnostic("Mixing abstract implementation and static properties/accessors is not allowed", acc.pos);
+				if (isAbstractMember != TypeFunctions.hasClassFieldFlag(f2, CfImpl))
+					ctx.addDiagnostic("Mixing abstract implementation and static properties/accessors is not allowed", f2.pos);
 			});
+			return;
 		}
-		function loop(fields:StringMap<TClassField>, other:StringMap<TClassField>, propIsStatic:Bool):Void {
-			inline function genAccessor(accName:String, propType:T, isSetter:Bool, propPos:Position):TClassField {
-				// Generate the virtual accessor for an interface property.
-				var ft = isSetter ? TFun({args: [{name: "value", opt: false, t: propType}], ret: propType}) : TFun({args: [], ret: propType});
-				// The accessor's position is the PROPERTY field's own: it stands for `x(get, set)`, not for
-				// the
-				// whole declaration, and --xml/--json print it.
-				var acc = TypeFunctions.mkField(accName, ft, propPos, Position.nullPos, true, false);
-				acc.kind = Method(MethNormal);
-				acc.meta = [{name: ":compilerGenerated", params: [], pos: Position.nullPos}, {name: ":noCompletion", params: [], pos: Position.nullPos}];
-				return acc;
-			}
-			// A synthesized interface accessor (a getter or setter) is created by the method check, which
-			// property creation delays to PConnectField. That pass runs after orderedFields is reversed
-			// into declaration order, and each accessor is prepended. Because a pass flushes its delays
-			// LIFO,
-			// every generated accessor lands at the FRONT of the field list, in property-declaration order
-			// (get before set per property). Collect them in declaration order here, then prepend the whole
-			// batch.
-			var orderedProps = propIsStatic ? c.orderedStatics : c.orderedFields;
-			var genAccessors:Array<TClassField> = [];
-			for (cf in orderedProps) {
-				var name = cf.name;
-				var pt = cf.type;
-				if (pt == null) continue;
-				switch (cf.kind) {
-					case Var(vk):
-						var accGet:Null<{msg:String, pos:Position}> = null;
-						var accSet:Null<{msg:String, pos:Position}> = null;
-						if (vk.read.match(AccCall)) {
-							var g = fields.get("get_" + name);
-							if (g != null) {
-								checkFoundAccessor(g, name, cf.pos, pt, false, TypeFunctions.hasClassFieldFlag(cf, CfImpl));
-							}
-							else if (TypeFunctions.hasClassFlag(c, CInterface)) {
-								var acc = genAccessor("get_" + name, pt, false, cf.pos);
-								fields.set(acc.name, acc);
-								genAccessors.push(acc);
-							}
-							else accGet = checkAccessor("get_" + name, name, fields, other, propIsStatic, cf.pos, true);
-						}
-						if (vk.write.match(AccCall)) {
-							var st = fields.get("set_" + name);
-							if (st != null) {
-								checkFoundAccessor(st, name, cf.pos, pt, true, TypeFunctions.hasClassFieldFlag(cf, CfImpl));
-							}
-							else if (TypeFunctions.hasClassFlag(c, CInterface)) {
-								var acc = genAccessor("set_" + name, pt, true, cf.pos);
-								fields.set(acc.name, acc);
-								genAccessors.push(acc);
-							}
-							else accSet = checkAccessor("set_" + name, name, fields, other, propIsStatic, cf.pos, false);
-						}
-						// A delay prepends and a flush takes the HEAD, so of the two checks property creation
-						// schedules (get, then set) the set one runs first - and across properties the last declared
-						// one runs first, so the whole batch is emitted in reverse declaration order below.
-						var perProp:Array<{msg:String, pos:Position}> = [];
-						if (accSet != null) perProp.push(accSet);
-						if (accGet != null) perProp.push(accGet);
-						if (perProp.length > 0) pendingAccessorErrors.push({at: cf.pos.min, items: perProp});
-					case _:
-				}
-			}
-			if (genAccessors.length > 0) {
-				var newOrdered = genAccessors.concat(orderedProps);
-				if (propIsStatic) c.orderedStatics = newOrdered;
-				else c.orderedFields = newOrdered;
-			}
+		if (TypeFunctions.hasClassFlag(c, CInterface)) {
+			// The bucket runs its delays last pushed first, so the prepended accessors end up in
+			// declaration order.
+			var acc = TypeFunctions.mkField(m, t, p, Position.nullPos, true, false);
+			acc.meta = [{name: ":compilerGenerated", params: [], pos: Position.nullPos}, {name: ":noCompletion", params: [], pos: Position.nullPos}];
+			acc.kind = Method(MethNormal);
+			c.fields.set(m, acc);
+			c.orderedFields = [acc].concat(c.orderedFields);
+		} else if (!TypeFunctions.hasClassFlag(c, CExtern)) {
+			var other = if (isStatic) {
+				var r = TypeFunctions.rawClassFieldOpt(function(f) return f.type, c, TypeFunctions.extractParamTypes(c.params), m);
+				r == null ? null : r.f;
+			} else c.statics.get(m);
+			if (other != null)
+				ctx.addDiagnostic("Method " + m + " is no valid accessor for " + name + " because it is " + (isStatic ? "not " : "") + "static", other.pos);
+			else
+				ctx.addDiagnostic("Method " + m + " required by property " + name + " is missing", p);
 		}
-		loop(c.statics, c.fields, true);
-		if (!isAbsImpl) loop(c.fields, c.statics, false);
-		// A check is scheduled per property over one declaration-ordered field list; hxc walks statics
-		// and members separately, so the batch is re-ordered by declaration position here. Reverse,
-		// because the delay bucket flushes LIFO.
-		pendingAccessorErrors.sort(function(a, b) return b.at - a.at);
-		if (reportAccessors)
-			for (pe in pendingAccessorErrors) for (e in pe.items) ctx.addDiagnostic(e.msg, e.pos);
 	}
 
 	// Whether c's inheritance chain (itself, supers, implemented interfaces) reaches target.

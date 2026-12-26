@@ -426,7 +426,6 @@ class TypeFields {
 				var entry = ctx.declOfType.get(Context.pathKey(c.path));
 				if (entry != null) switch (entry.decl) {
 					case EClass(d):
-						addImplicitInterfaceFields(c);
 						var bound = boundSignatures.get(ctx);
 						if (bound == null) boundSignatures.set(ctx, bound = []);
 						installClassFields(ctx, c, d, m, bound);
@@ -527,7 +526,6 @@ class TypeFields {
 			switch (mt) {
 				case TClassDecl(c):
 					TypeResolve.forceQueuedBuild(c);
-					addImplicitInterfaceFields(c);
 					var entry = ctx.declOfType.get(Context.pathKey(c.path));
 					if (entry == null) continue;
 					switch (entry.decl) {
@@ -537,88 +535,6 @@ class TypeFields {
 				case _:
 			}
 		}
-	}
-
-	// An abstract class implementing an interface gets an implicit abstract field for each interface method
-	// it does not implement, so instances resolve the field through the class type.
-	public static function addImplicitInterfaceFields(c:TClass):Void {
-		// TWO synthesis arms and only the first needs an abstract class: an abstract class gets a
-		// CfAbstract stand-in for any unimplemented method , and ANY class gets an extern+override stand-in
-		// for an interface method carrying CfDefault . Without the second, a concrete class never picks up
-		// a java interface's Java 8 default methods and calling one says "has no field".
-		if (TypeFunctions.hasClassFlag(c, CInterface)) return;
-		var isAbstractClass = TypeFunctions.hasClassFlag(c, CAbstract);
-		// A non-abstract class only has work here if some interface method actually carries CfDefault.
-		if (!isAbstractClass) {
-			var anyDefault = false;
-			function scan(i:TClass):Void {
-				if (anyDefault) return;
-				for (f in i.orderedFields)
-					if (TypeFunctions.hasClassFieldFlag(f, CfDefault)) { anyDefault = true; return; }
-				for (imp in i.interfaces) scan(imp.c);
-			}
-			for (imp in c.interfaces) scan(imp.c);
-			if (!anyDefault) return;
-		}
-		// 574: a @:libType class never runs the interface check at all, so it gets no implicit fields.
-		if (TypeFunctions.hasMeta(":libType", c.meta)) return;
-		function classHasField(c2:TClass, name:String):Bool {
-			if (c2.fields.exists(name)) return true;
-			return c2.superClass != null && classHasField(c2.superClass.c, name);
-		}
-		function walk(intf:TClass, params:TParams):Void {
-			for (imp in intf.interfaces)
-				walk(imp.c, [for (x in imp.params) TypeFunctions.applyParams(intf.params, params, x)]);
-			// empties overloads on the COPY, but runs the whole check once per overload and merges each
-			// result into the existing field's overloads. Synthesising only the primary dropped every
-			// other signature: an abstract class implementing an interface that declares toBeImplemented()
-			// and toBeImplemented(Int) got only the no-arg one, so a call passing an argument reported "Too
-			// many arguments".
-			function makeImplicit(f:TClassField):Void {
-				var cf = TypeFunctions.copyField(f);
-				cf.overloads = [];
-				cf.type = TypeFunctions.applyParams(intf.params, params, f.type);
-				// vs - which stand-in this is
-				if (isAbstractClass) {
-					TypeFunctions.addClassFieldFlag(cf, CfAbstract);
-				} else {
-					cf.expr = null;
-					TypeFunctions.addClassFieldFlag(cf, CfExtern);
-					TypeFunctions.addClassFieldFlag(cf, CfOverride);
-				}
-				var existing = c.fields.get(cf.name);
-				if (existing != null) {
-					existing.overloads = [cf].concat(existing.overloads);
-				} else {
-					c.fields.set(cf.name, cf);
-					// These stand-ins are CfExtern so they are not emitted as methods, but they DO appear
-					// in orderedFields, which feeds the JVM generator's DynamicAccess.generate, so their
-					// position
-					// decides the case order of _hx_getField's string switch.
-					c.orderedFields.unshift(cf);
-				}
-			}
-			// The stand-ins are PREPENDED, so this order decides their relative position in
-			// orderedFields and therefore the case order of _hx_getField's string switch.
-			var names = [for (name in intf.fields.keys()) name];
-			names.sort(function(a2, b2) return a2 < b2 ? -1 : (a2 > b2 ? 1 : 0));
-			for (name in names) {
-				var f = intf.fields.get(name);
-				if (f == null) continue;
-				switch (f.kind) { case Method(_): case _: continue; }
-				if (classHasField(c, f.name)) continue;
-				// the abstract arm takes any method; the default arm only a CfDefault one
-				if (!isAbstractClass && !TypeFunctions.hasClassFieldFlag(f, CfDefault)) continue;
-				makeImplicit(f);
-				// the overload siblings are checked too, in reverse
-				if (TypeFunctions.hasClassFieldFlag(f, CfOverload)) {
-					var rev = f.overloads.copy();
-					rev.reverse();
-					for (o in rev) makeImplicit(o);
-				}
-			}
-		}
-		for (imp in c.interfaces) walk(imp.c, imp.params);
 	}
 
 	public static function addDiagnosticOnce(ctx:Context, message:String, pos:Position, depth:Int = 0):Void {
@@ -645,7 +561,6 @@ class TypeFields {
 				var savedPass = ctx.currentPass;
 				ctx.currentPass = Context.PBuildClass;
 				try {
-					addImplicitInterfaceFields(c);
 					installClassFields(ctx, c, d, c.module, []);
 				} catch (e:Dynamic) { ctx.currentPass = savedPass; leaveMacroWorld(mw); throw e; }
 				ctx.currentPass = savedPass;
@@ -1730,6 +1645,11 @@ class TypeFields {
 						case _: false;
 					}): e;
 				case TCast(e1, null): loop(e1);
+				// A @:deprecated inline constant keeps its metadata around the value, and is a constant all
+				// the same.
+				case TMeta(m = {name: ":deprecated"}, e1):
+					hxc.filters.DeprecationCheck.checkConstantUse(tctx, m, e1.pos);
+					loop(e1);
 				case _:
 					if (!tctx.com.ignoreErrors || tctx.com.isDiagnosticsRun())
 						tctx.com.addDiagnostic("Default argument value should be constant", p);

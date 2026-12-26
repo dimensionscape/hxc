@@ -173,7 +173,7 @@ class Inline {
 
 	// @:pure (except inferredPure) and @:deprecated travel on the inlined expression as metas;
 	// fusion's pure-element arms read them.
-	static function inlineMetadata(e:TExpr, meta:hxc.ast.Ast.Metadata):TExpr {
+	public static function inlineMetadata(e:TExpr, meta:hxc.ast.Ast.Metadata):TExpr {
 		for (m in meta) switch (m.name) {
 			case ":pure":
 				var inferred = m.params.length == 1 && m.params[0].expr.match(hxc.ast.Ast.ExprDef.EConst(CIdent("inferredPure")));

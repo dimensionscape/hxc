@@ -351,6 +351,9 @@ class TClassField {
 	// so a field a later compilation reuses from the cache is not typed again (a member var's initializer,
 	// which the field-init pass moved out, included).
 	public var hxcBodyTyped:Bool = false;
+	// A property whose accessor checks are queued (TypeResolve.delayAccessorCheck): a class's fields may be
+	// resolved more than once.
+	public var hxcAccessorsQueued:Bool = false;
 	public function new(name:String, type:T, pos:Position, namePos:Position, doc:Documentation,
 			meta:Metadata, kind:FieldKind, params:TypeParams, expr:Null<TExpr>,
 			exprUnoptimized:Null<TExpr>, overloads:Array<TClassField>, flags:Int) {
@@ -448,7 +451,6 @@ class TClass {
 	// The macro world's filters ran over this type (EvalMacro.applyMacroWorldFilters).
 	public var hxcMacroFiltered:Bool = false;
 	public var hxcInstallStarted:Bool = false;
-	public var hxcPropAccessorsChecked:Bool = false;
 	public var hxcFieldChecksDone:Bool = false;
 	public var hxcClassChecksQueued:Bool = false;
 	// Its field signatures wait for its build macros (TypeResolve.initDecl, EvalMacro.runClassBuildMacros),
