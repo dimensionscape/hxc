@@ -1,17 +1,16 @@
 // Runs one .cppia on hxia's tiers and compares each case with libhxcpp's answer (expected.txt).
 //   node build/tiers.js <file.cppia> <expected.txt> [tier,tier]
+// Built for another target it has the interpreter alone: build/cpp/Tiers <file.cppia> <expected.txt>
 class Tiers
 {
-	static var fs:Dynamic = js.Syntax.code("require('fs')");
-
 	// Where hxia answers otherwise than libhxcpp's cppia, and means to
 	static final OTHERWISE:Map<String, String> = [
 		// libhxcpp's cppia cannot take a host enum's constructor as a function
 		"shapeMake" => "6 Box(1,2)",
 		// It answers "" for the character of a null String, where a compiled program throws
 		"nullUse" => [for (i in 0...8) "threw Null Object Reference"].join(";"),
-		// It keeps the fields of an object in an order of its own
-		"anonText" => "[a => 1][b => x, c => [1,2], d => [e => null]]function"
+		// It keeps the fields of an object in an order of its own, which js does not have
+		#if js "anonText" => "[a => 1][b => x, c => [1,2], d => [e => null]]function" #end
 	];
 
 	// The sandboxed tiers let null through a checked cast, as Haxe does and hxcpp's own cppia does not
@@ -39,19 +38,50 @@ class Tiers
 	{
 		var b = hxia.Host.build().exposeStd().expose(HostBase).expose(HostUtil).expose(cast HostTool)
 			.expose(cast haxe.Exception);
+		#if js
 		if (tier == "direct") b.direct();
+		#end
 		b.logSink((level, text, pos) -> if (level != Info) say("  " + text));
 		if (tier == "T1") b.pin(haxe.crypto.Sha256.make(bytes).toHex());
 		return b.build();
 	}
 
+	// A module of a host that exposes one class and not the std reaches for a class it was not given
+	static function sneak(tier:String, path:String, name:String):String
+	{
+		var bytes = read(StringTools.replace(path, haxe.io.Path.withoutDirectory(path), "sneak.cppia"));
+		var b = hxia.Host.build().expose(HostUtil);
+		if (tier == "T1") b.pin(haxe.crypto.Sha256.make(bytes).toHex());
+		return try
+		{
+			var mod = new hxia.Runtime(b.build()).load(bytes);
+			mod.boot();
+			"" + mod.invoke("Sneak." + name);
+		}
+		catch (e:haxe.Exception) e.message;
+	}
+
+	static function read(path:String):haxe.io.Bytes
+	{
+		#if js
+		var data:js.lib.Uint8Array = js.Syntax.code("require('fs').readFileSync({0})", path);
+		return haxe.io.Bytes.ofData(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+		#else
+		return sys.io.File.getBytes(path);
+		#end
+	}
+
 	static function main():Void
 	{
+		#if js
 		var args:Array<String> = js.Syntax.code("process.argv.slice(2)");
-		var data:js.lib.Uint8Array = fs.readFileSync(args[0]);
-		var bytes = haxe.io.Bytes.ofData(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
-		var lines:Array<String> = StringTools.replace(fs.readFileSync(args[1], "utf8"), "\r", "").split("\n").filter(l -> l != "");
-		var tiers = args[2] == null ? ["direct", "T1", "T3"] : args[2].split(",");
+		#else
+		var args = Sys.args();
+		#end
+		var bytes = read(args[0]);
+		var text = read(args[1]).toString();
+		var lines = StringTools.replace(text, "\r", "").split("\n").filter(l -> l != "");
+		var tiers = args[2] != null ? args[2].split(",") : #if js ["direct", "T1", "T3"] #else ["T3"] #end;
 		var bad = 0;
 		for (tier in tiers)
 		{
@@ -69,9 +99,19 @@ class Tiers
 				bad++;
 				continue;
 			}
+			var skipped = 0;
 			for (l in lines)
 			{
 				var at = l.indexOf("\t");
+				#if !js
+				// A C++ host reads an interface's methods off the object it is given, and a script
+				// instance is no such object: the program ends there
+				if (INTERPRETED.exists(l.substr(0, at)) || l.substr(0, at) == "toolIs")
+				{
+					skipped++;
+					continue;
+				}
+				#end
 				var name = l.substr(0, at), want = expected(tier, name, l.substr(at + 1));
 				var got = try "" + mod.invoke("Gaps." + name) catch (e:haxe.Exception) "error: " + e.message;
 				if (tier != "direct")
@@ -82,12 +122,26 @@ class Tiers
 				}
 				if (got != want) failed.push('  $name: got "$got", want "$want"');
 			}
-			say('$tier: ${lines.length - failed.length} of ${lines.length} pass');
+			// Only the sandboxed tiers have a policy to ask
+			if (tier != "direct")
+				for (name in ["read", "write", "call"])
+				{
+					var got = sneak(tier, args[0], name);
+					if (got != 'hxia: reflective access to HostHidden.${name == "call" ? "tell" : "word"} denied by policy')
+						failed.push('  sneak $name: $got');
+				}
+			var checked = lines.length - skipped + (tier == "direct" ? 0 : 3);
+			say('$tier: ${checked - failed.length} of $checked pass' + (skipped > 0 ? ', $skipped left out: a script instance given to a C++ host as an interface' : ""));
 			for (f in failed) say(f);
 			bad += failed.length;
 		}
+		#if js
 		js.Syntax.code("process.exitCode = {0}", bad == 0 ? 0 : 1);
+		#else
+		Sys.exit(bad == 0 ? 0 : 1);
+		#end
 	}
 
-	static function say(s:String):Void js.Syntax.code("console.log({0})", s);
+	static function say(s:String):Void
+		#if js js.Syntax.code("console.log({0})", s) #else Sys.println(s) #end;
 }

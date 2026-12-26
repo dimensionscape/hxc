@@ -94,4 +94,7 @@ class HostUtil
 		l.sort(Reflect.compare);
 		return l.join(",");
 	}
+
+	// Something a script may be handed and yet not look into
+	public static function hidden():Dynamic return new HostHidden();
 }

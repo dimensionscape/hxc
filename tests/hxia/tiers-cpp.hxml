@@ -1,0 +1,11 @@
+-cp .
+-cp host
+-cp ../../src
+-main Tiers
+HostBase
+HostShape
+HostTool
+HostUtil
+--macro hxia.macro.Signatures.embed()
+-dce no
+--cpp build/cpp

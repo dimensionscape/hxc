@@ -90,9 +90,7 @@ class JsHost implements hxia.ScriptWorld {
 			: Reflect.field(ED, type) != null ? isWrapper(v) && v.__e == type : isOfType(v, type);
 
 	// Whether an application's policy has to be asked before a host value's field is touched
-	public var guarded(get, never):Bool;
-
-	function get_guarded():Bool
+	public function isGuarded():Bool
 		return mediator.guarded;
 
 	public function getField(o:Dynamic, name:String):Dynamic

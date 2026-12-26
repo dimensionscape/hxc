@@ -264,8 +264,8 @@ class Interp implements hxia.ScriptWorld {
 			case "ARRAYI", "CALLSTATIC", "CALLMEMBER", "CALLTHIS", "CALLSUPER", "FLINK", "FNAME", "FTHISINST", "FTHISNAME", "FSTATIC":
 				switch (n.kind) {
 					case KInt: function(f):Dynamic return Values.int(e(f));
-					case KFloat: function(f):Dynamic { var v = e(f); return v == null ? 0.0 : v; }
-					case KBool: function(f):Dynamic { var v = e(f); return v == null ? false : v; }
+					case KFloat: function(f):Dynamic { var v:Dynamic = e(f); return v == null ? 0.0 : v; }
+					case KBool: function(f):Dynamic { var v:Dynamic = e(f); return v == null ? false : v; }
 					case _: e;
 				}
 			case _: e;
@@ -341,7 +341,7 @@ class Interp implements hxia.ScriptWorld {
 					countAlloc(32);
 					var captured = f.capture(uses);
 					return Reflect.makeVarArgs(function(args:Array<Dynamic>):Dynamic
-						return runFun(n, new Frame(null, captured), [for (a in args) wrapHostEnum(a)]));
+						return closureResult(runFun(n, new Frame(null, captured), [for (a in args) wrapHostEnum(a)])));
 				};
 			case "CALL":
 				// Invoke a closure value (kids[0]) with the remaining kids as args.
@@ -356,7 +356,11 @@ class Interp implements hxia.ScriptWorld {
 						throw "Null Object Reference";
 					if (fn == null || !Reflect.isFunction(fn))
 						throw new InterpError("hxia: CALL target is not a function (a host method read as a value may be inlined/DCE'd on this target)");
+					#if js
 					return Reflect.callMethod(null, fn, args);
+					#else
+					return wrapHostEnum(Reflect.callMethod(null, fn, [for (a in args) toHostEnum(a)]));
+					#end
 				};
 			case "CALLSTATIC":
 				var typeName = types[n.ints[0]];
@@ -431,7 +435,7 @@ class Interp implements hxia.ScriptWorld {
 				var pi = n.ints[1];
 				var e = compile(n.kids[0]);
 				return function(f) {
-					var v = e(f);
+					var v:Dynamic = e(f);
 					return Std.isOfType(v, EnumValue) ? (v : EnumValue).params[pi] : Type.enumParameters(cast v)[pi];
 				};
 			case "CALLTHIS":
@@ -600,7 +604,7 @@ class Interp implements hxia.ScriptWorld {
 			case "THROW":
 				var e = compile(n.kids[0]);
 				return function(f):Dynamic {
-					var v = e(f);
+					var v:Dynamic = e(f);
 					// A host exception travels as itself, for the host to catch
 					if (Std.isOfType(v, haxe.Exception))
 						throw (v : haxe.Exception);
@@ -835,7 +839,7 @@ class Interp implements hxia.ScriptWorld {
 				var idx = compileAs(lv.kids[1], KInt);
 				return {
 					parts: function(f) {
-						var a = arr(f);
+						var a:Dynamic = arr(f);
 						if (a == null)
 							throw "Null Object Reference";
 						return [a, idx(f)];
@@ -873,7 +877,7 @@ class Interp implements hxia.ScriptWorld {
 		var k = lv.kind, same = Kind.resultOf(op, k, n.kids[1].kind) == k;
 		return function(f) {
 			var p = at.parts(f);
-			var nv = fn(at.read(f, p), rhs(f));
+			var nv:Dynamic = fn(at.read(f, p), rhs(f));
 			if (!same)
 				nv = Values.conv(nv, k);
 			at.write(f, p, nv);
@@ -1057,6 +1061,11 @@ class Interp implements hxia.ScriptWorld {
 		}
 		return v;
 	}
+
+	// A closure may be called by the host, so its result leaves as the host knows it and a CALL op wraps
+	// it again: hxcpp ends the program over a wrapper where it expects the enum.
+	inline function closureResult(v:Dynamic):Dynamic
+		return #if js v #else toHostEnum(v) #end;
 
 	// The arguments of a call into one of the application's own types, which knows nothing of the wrapper.
 	// The neutral std keeps it: a value put in an Array or a Map has to come out as it went in.

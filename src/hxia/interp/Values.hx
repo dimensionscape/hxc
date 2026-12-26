@@ -109,7 +109,8 @@ class Values {
 		#if js
 		return write(v, 0);
 		#else
-		return Std.string(v);
+		// A closure of the interpreter's is made with Reflect.makeVarArgs, which hxcpp prints as Object
+		return Reflect.isFunction(v) ? "function" : Std.string(v);
 		#end
 	}
 

@@ -164,7 +164,7 @@ class JsLowerer {
 		// field would keep serving the stale closure after reassignment).
 		// A host value is asked of the Mediator first when the application set a policy, as the
 		// interpreter always does.
-		buf.add("var $guarded = $host.guarded;\n");
+		buf.add("var $guarded = $host.isGuarded();\n");
 		buf.add("function $set(o, n, v){ if (o == null) throw \"Null Object Reference\"; if (o.__sc === true) return o[n] = v; return $host.setField(o, n, v); }\n");
 		buf.add("function $fld(o, n){ if (o == null) throw \"Null Object Reference\"; if ($guarded && o.__sc !== true) $host.getField(o, n);"
 			+ " var v = o[n]; if (v === undefined) return o.__err ? $fld(o.__err, n) : null; if (typeof v !== \"function\") return v;"
@@ -983,6 +983,9 @@ class JsLowerer {
 		var was = conv(at.read, lv.kind, k);
 		if (!used || n.op.length == 2)
 			return at.once(at.write(step(was)));
+		// The commonest of them, a loop's `i++`: the old value is one less, also where the sum wrapped
+		if (lv.op == "VAR" && k == KInt && lv.kind == KInt)
+			return "(" + at.write(step(was)) + " - 1 | 0)";
 		return at.once("(($x) => (" + at.write(step("$x")) + ", $x))(" + was + ")");
 	}
 
