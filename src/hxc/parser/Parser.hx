@@ -232,14 +232,19 @@ class Parser {
 		this.inMacro = inMacro;
 	}
 
-	public static function parseExprString(src:String, file:String = "?", ?defines:Define, registerContent:Bool = false):Expr {
+	// `inlined`: the string stands in its file, so the display position applies to it.
+	public static function parseExprString(src:String, file:String = "?", ?defines:Define, registerContent:Bool = false, ?inlined:Bool):Expr {
 		// The file's line index is saved and restored so an inline parse under a real file's name
 		// (Context.parseInlineString at currentPos) does not corrupt the positions of expressions typed
 		// afterwards in that file.
 		var saved = registerContent ? hxc.ast.Position.saveFileEntry(file) : null;
 		try {
 			var p = make(src, file, defines, registerContent);
+			// A syntax error in the display file is only recorded, and what a string records is dropped.
+			var recorded = (inlined != null ? inlined : registerContent) && p.isDisplayFile();
+			if (recorded) p.endAtUnclosed();
 			var e = p.expr();
+			if (!recorded) p.checkUnclosedPulled();
 			if (!p.tokEq(p.peek(), Eof)) p.serror();
 			if (registerContent) hxc.ast.Position.restoreFileEntry(file, saved);
 			return e;
@@ -496,6 +501,8 @@ class Parser {
 		// the common expression-grammar path pays nothing. The active define set comes
 		// from the caller (CLI/Setup later); default is empty (no hardcoded define tables).
 		var ppUnclosed:Null<Position> = null;
+		var openFrom:Null<Array<{at:Int, p:Null<Position>}>> = null;
+		var eof:Null<TokenInfo> = null;
 		if (hasSharp(toks)) {
 			var d = defines == null ? new Define() : defines;
 			// handlePdi runs over the DISPLAY file's dead blocks only.
@@ -504,11 +511,13 @@ class Parser {
 			// An unclosed #if is found by scanning the whole stream, but the preprocessor's verdicts belong
 			// to the pull that reaches them, so a parse error before the conditional is reported instead.
 			// Defer it on the same terms as a lexer fault.
-			var ppFail:{err:Null<ParserError>, unclosedAtEnd:Null<Position>} = {err: null, unclosedAtEnd: null};
+			var ppFail:{err:Null<ParserError>, unclosedAtEnd:Null<Position>, openFrom:Array<{at:Int, p:Null<Position>}>} =
+				{err: null, unclosedAtEnd: null, openFrom: null};
 			// Where LEXING stopped, captured before Preprocess.run replaces the list. A lexer fault
 			// leaves its Eof sentinel there (see the catch above); MalformedFile reports 1:1 no matter
 			// where the bad bytes were, so its own pos cannot be compared against.
 			var lexStop = (lexOut.err != null && toks.length > 0) ? toks[toks.length - 1].pos : null;
+			eof = toks[toks.length - 1];
 			toks = Preprocess.run(toks, d, dead, ppFail, conds);
 			// Lexing and preprocessing count as one pull, so the fault the scan reaches first is the one
 			// reported. hxc lexes the whole file up front, so a lexer fault later in the file must not beat
@@ -521,11 +530,14 @@ class Parser {
 			if (ppFail.err != null && (lexOut.err == null || ppEarlier))
 				lexOut.err = new LexerError(Preprocessed(ppFail.err), ppFail.err.pos);
 			ppUnclosed = ppFail.unclosedAtEnd;
+			openFrom = ppFail.openFrom;
 			if (dead != null) pdi = {d: d, dead: dead, conds: conds};
 		}
 		var pr = new Parser(toks, file, defines != null && defines.rawDefined("macro"), src);
 		pr.pendingLexError = lexOut.err;
 		pr.pendingUnclosedEnd = ppUnclosed;
+		pr.openFrom = openFrom;
+		pr.skippedToEof = eof;
 		pr.pdi = pdi;
 		return pr;
 	}
@@ -828,6 +840,13 @@ class Parser {
 	 * case, so nothing defers through peekInfo.
 	 */
 	public var pendingUnclosedEnd:Null<Position> = null;
+
+	// Preprocess.openFrom of this stream, null when it has no conditional.
+	var openFrom:Null<Array<{at:Int, p:Null<Position>}>> = null;
+	// The Eof of the stream before a conditional's error cut it short.
+	var skippedToEof:Null<TokenInfo> = null;
+	// The furthest token a lookahead of more than one has pulled.
+	var pulledAhead:Int = -1;
 
 	function serror():Dynamic {
 		throw new ParserError(Unexpected(peek()), cur().pos);
@@ -2820,9 +2839,13 @@ class Parser {
 		if (tokEq(peek(), Kwd(KwdElse))) {
 			junk();
 			e2 = secureExpr();
-		} else if (tokEq(peek(), Semicolon) && tokEq(peek(1), Kwd(KwdElse))) {
-			junk(); junk();
-			e2 = secureExpr();
+		} else if (tokEq(peek(), Semicolon)) {
+			// Looking for an `else` pulls the token after the `;` as well.
+			pulledAhead = idx + 1;
+			if (tokEq(peek(1), Kwd(KwdElse))) {
+				junk(); junk();
+				e2 = secureExpr();
+			}
 		}
 		var endPos = (e2 == null) ? e1.pos : e2.pos;
 		return new Expr(EIf(cond, e1, e2), Position.union(p, endPos));
@@ -3105,6 +3128,30 @@ class Parser {
 		var p = pendingUnclosedEnd;
 		pendingUnclosedEnd = null;
 		syntaxError(Unclosed_conditional, p);
+	}
+
+	// The same check after an expression, which can stop before the end of its string: it goes by the
+	// last token pulled. An expression that ends without looking at the token after it, a block say,
+	// has not reached the #end there.
+	function checkUnclosedPulled():Void {
+		if (openFrom == null) return;
+		var last = lastIdx >= idx ? idx : idx - 1;
+		if (pulledAhead > last) last = pulledAhead;
+		var open:Null<Position> = null;
+		for (o in openFrom) if (o.at <= last) open = o.p;
+		if (open != null) throw new ParserError(Unclosed_conditional, open);
+	}
+
+	// Where the error is only recorded, a branch skipped to the end of the stream leaves the parser its
+	// Eof.
+	function endAtUnclosed():Void {
+		if (skippedToEof == null || pendingLexError == null) return;
+		switch (pendingLexError.msg) {
+			case Preprocessed(pe) if (pe.msg.match(Unclosed_conditional)):
+				pendingLexError = null;
+				tokens[tokens.length - 1] = skippedToEof;
+			case _:
+		}
 	}
 
 	function parsePackage():Array<String> {

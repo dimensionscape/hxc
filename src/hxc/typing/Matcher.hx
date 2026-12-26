@@ -649,15 +649,12 @@ class PatternMaker {
 		function fail():Dynamic {
 			throw new TypingError("Unrecognized pattern: " + hxc.ast.Printer.sExpr(e), p);
 		}
-		function hasStringInterpolation(s:String):Bool {
-			var i = 0;
-			while (i + 1 < s.length) {
-				if (s.charAt(i) != "$") { i++; continue; }
-				var next = s.charAt(i + 1);
-				if (next == "{" || ((next >= "A" && next <= "Z") || (next >= "a" && next <= "z") || next == "_")) return true;
-				i += 2;
-			}
-			return false;
+		// A single-quoted string that formats to more than one part has no constant value.
+		function checkInterpolation(c:Constant, p:Position):Void switch (c) {
+			case CString(s, SSingleQuotes):
+				var f = Typer.formatString(s, p, ctx.com.defines, ctx);
+				if (f.expr.match(EBinop(_, _, _))) throw new TypingError("String interpolation is not allowed in case patterns", f.pos);
+			case _:
 		}
 		function unifyExpected(t2:T) unifyRecord(ctx, t2, t, p);
 
@@ -717,11 +714,10 @@ class PatternMaker {
 				var r = make(pctx, toplevel, t, e1);
 				pctx.inReification = old;
 				return r;
-			case EConst(CString(s, SSingleQuotes)) if (hasStringInterpolation(s)):
-				var stringPos = p.max > p.min + 1 ? new Position(p.file, p.min + 1, p.max - 1) : p;
-				throw new TypingError("String interpolation is not allowed in case patterns", stringPos);
 			case EConst(CInt(_, _)) | EConst(CFloat(_, _)) | EConst(CString(_, _)) | EConst(CIdent("true")) | EConst(CIdent("false")) | EConst(CIdent("null")):
-				var ce = TexprTools.typeConstant(basic, switch (e.expr) { case EConst(c): c; case _: throw "unreachable"; }, p);
+				var c = switch (e.expr) { case EConst(c): c; case _: throw "unreachable"; };
+				checkInterpolation(c, p);
+				var ce = TexprTools.typeConstant(basic, c, p);
 				unifyExpected(ce.type);
 				switch (ce.expr) {
 					case TConst(ct): PatConstructor(Constructor.make(ConConst(ct), p), []);

@@ -53,6 +53,10 @@ class Preprocess {
 	// Set when the stream ENDED with a live branch open; the check belongs after the parse, so it
 	// is handed out rather than thrown.
 	public var unclosedAtEnd:Null<Position> = null;
+	// The `#if` or `#else` whose live branch each kept token was pulled in: `p` holds from index `at`
+	// of `out` on, null outside of all. For an entry that stops before the end of the stream.
+	public final openFrom:Array<{at:Int, p:Null<Position>}> = [];
+	var lastOpen:Null<Position> = null;
 	// Every region the conditions turned off, with the condition that was in force there. Each one is
 	// re-evaluated against the MACRO defines to decide whether the display position sits in macro-only
 	// code.
@@ -77,7 +81,7 @@ class Preprocess {
 
 	public static function run(toks:Array<TokenInfo>, defines:Define,
 			?deadOut:Array<{p:Position, cond:Expr}>,
-			?failOut:{err:Null<ParserError>, unclosedAtEnd:Null<Position>},
+			?failOut:{err:Null<ParserError>, unclosedAtEnd:Null<Position>, openFrom:Array<{at:Int, p:Null<Position>}>},
 			?condOut:Array<Expr>):Array<TokenInfo> {
 		var p = new Preprocess(toks, defines);
 		var r = try p.process()
@@ -100,7 +104,10 @@ class Preprocess {
 			p.out.push(new TokenInfo(Eof, e.pos));
 			p.out;
 		};
-		if (failOut != null) failOut.unclosedAtEnd = p.unclosedAtEnd;
+		if (failOut != null) {
+			failOut.unclosedAtEnd = p.unclosedAtEnd;
+			failOut.openFrom = p.openFrom;
+		}
 		if (deadOut != null) for (b in p.deadBlocks) deadOut.push(b);
 		if (condOut != null) for (c in p.conditions) condOut.push(c);
 		return r;
@@ -140,6 +147,11 @@ class Preprocess {
 		else if (pendingDoc != null) { ti.doc = pendingDoc; pendingDoc = null; }
 		if (pendingCondBreak > 0) { ti.condBreak = pendingCondBreak; pendingCondBreak = 0; }
 		if (pendingCondError != null) { ti.condError = pendingCondError; pendingCondError = null; }
+		var open = mstack.length == 0 ? null : mstack[mstack.length - 1];
+		if (open != lastOpen) {
+			lastOpen = open;
+			openFrom.push({at: out.length, p: open});
+		}
 		out.push(ti);
 	}
 
