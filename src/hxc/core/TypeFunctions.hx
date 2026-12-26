@@ -425,10 +425,7 @@ class TypeFunctions {
 		}
 	}
 
-	// Records a descendant of C, once: heritage is re-resolved across the std body-typing loop, so a
-	// duplicate is skipped rather than accumulating combinatorially.
 	public static function addDescendant(c:TClass, descendant:TClass):Void {
-		for (d in c.descendants) if (d == descendant) return;
 		c.descendants.unshift(descendant);
 	}
 

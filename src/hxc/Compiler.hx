@@ -1592,6 +1592,7 @@ class Compiler {
 			// Null safety runs before every expression filter and elimination so it sees the exprs as
 			// typed.
 			hxc.filters.DeprecationCheck.run(ctx);
+			hxc.filters.Filters.registerDescendants(ctx);
 			hxc.filters.NullSafety.run(ctx, ctx.types);
 			// UnusedPure runs in Filters.run after inline_constructors: an inlined value block ends with a
 			// read of its result local, and inline constructors consume exactly that read to splice the

@@ -83,8 +83,8 @@ class EvalMacro {
 	static var macroMessages:Array<EvalValue> = [];
 	static var builtClasses:Map<String, Bool> = new Map();
 	static var onAfterTypingCallbacks:Array<{ec:EvalContext, fn:EvalValue}> = [];
-	static var onGenerateCallbacks:Array<{ec:EvalContext, fn:EvalValue}> = [];
-	static var onGenerateAfterSaveCallbacks:Array<{ec:EvalContext, fn:EvalValue}> = [];
+	static var onGenerateCallbacks:Array<{ec:EvalContext, fn:EvalValue, ?check:Void->Void}> = [];
+	static var onGenerateAfterSaveCallbacks:Array<{ec:EvalContext, fn:EvalValue, ?check:Void->Void}> = [];
 	static var onAfterGenerateCallbacks:Array<{ec:EvalContext, fn:EvalValue}> = [];
 	static var macroMonoId:Int = 0;
 	// One fake module per file, kept for the whole process so a later compilation depends on the same
@@ -1977,8 +1977,18 @@ class EvalMacro {
 		}
 	}
 
+	// For a check of the compiler's own: it runs among the onGenerate callbacks, in the order they were
+	// added.
+	public static function addBeforeSave(check:Void->Void):Void {
+		onGenerateCallbacks.push({ec: null, fn: VNull, check: check});
+	}
+
 	public static function runGenerateCallbacks(com:Context, afterSave:Bool = false):Void {
 		for (cb in (afterSave ? onGenerateAfterSaveCallbacks : onGenerateCallbacks)) {
+			if (cb.check != null) {
+				cb.check();
+				continue;
+			}
 			EvalContext.setCtx(cb.ec);
 			var types = [for (t in com.types) encodeType(cb.ec, TypeFunctions.typeOfModuleType(t))];
 			runCallback(cb.ec, function() switch (cb.fn) {

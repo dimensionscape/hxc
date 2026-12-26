@@ -52,13 +52,21 @@ class Calls {
 				}
 				if (TypeFunctions.hasClassFieldFlag(cf, CfAbstract) && !cf.kind.match(Method(MethInline)))
 					throw new TypingError("Cannot force inline on abstract method", inlinePos);
+			case _:
+		}
+		// Whether a class overrides the method is known in the filters, where the descendants are. The
+		// macro world never gets there.
+		if (forceInline && !ctx.com.defines.rawDefined("macro")) switch (e.expr) {
+			case TField(_, FInstance(c, _, cf)) | TField(_, FStatic(c, cf)):
 				function hasOverride(c2:TClass):Bool {
 					if (c2.fields.exists(cf.name)) return true;
 					for (d in c2.descendants) if (hasOverride(d)) return true;
 					return false;
 				}
-				for (d in c.descendants) if (hasOverride(d))
-					throw new TypingError("Cannot force inline-call to " + cf.name + " because it is overridden", p);
+				hxc.eval.EvalMacro.addBeforeSave(function() {
+					for (d in c.descendants) if (hasOverride(d))
+						throw new TypingError("Cannot force inline-call to " + cf.name + " because it is overridden", p);
+				});
 			case _:
 		}
 		if (!forceInline) switch (e.expr) {

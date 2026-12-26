@@ -979,24 +979,35 @@ class Filters {
 		#end
 	}
 
+	// A class's descendants are the ones among the program's types, newest first, and are known from here
+	// on. A class a filter loads later is nobody's descendant. The lists start empty because null safety,
+	// which runs before the type list is final, needs them too.
+	public static function registerDescendants(com:Context):Void {
+		for (t in com.types) switch (t) {
+			case TClassDecl(cls):
+				cls.descendants = [];
+				for (i in cls.interfaces) i.c.descendants = [];
+				if (cls.superClass != null) cls.superClass.c.descendants = [];
+			case _:
+		}
+		for (t in com.types) switch (t) {
+			case TClassDecl(cls):
+				for (i in cls.interfaces) TypeFunctions.addDescendant(i.c, cls);
+				if (cls.superClass != null) TypeFunctions.addDescendant(cls.superClass.c, cls);
+			case _:
+		}
+	}
+
 	public static function run(tctx:TyperContext):Void {
 		var com = tctx.com;
+		registerDescendants(com);
 		// A cached type (reused from the server cache, already restored to its post-RenameVars snapshot)
-		// skips the whole filter pipeline; only the destructive stages below re-run on it. The
-		// inheritance graph registers for every type (DCE walks descendants to keep overrides of used
-		// fields), and an uncached class snapshots exprUnoptimized so the next compilation inlines from
-		// the original expression.
+		// skips the whole filter pipeline; only the destructive stages below re-run on it. An uncached
+		// class snapshots exprUnoptimized so the next compilation inlines from the original expression.
 		var reuse = hxc.context.ServerCache.enabled;
 		var newTypes:Array<ModuleType> = [];
 		for (t in com.types) {
-			var cached = reuse && isCached(com, t);
-			switch (t) {
-				case TClassDecl(cls):
-					for (i in cls.interfaces) TypeFunctions.addDescendant(i.c, cls);
-					if (cls.superClass != null) TypeFunctions.addDescendant(cls.superClass.c, cls);
-				case _:
-			}
-			if (!cached) newTypes.push(t);
+			if (!(reuse && isCached(com, t))) newTypes.push(t);
 		}
 		// A class without its own constructor inherits a forwarding one from its super, so the generator
 		// emits the super call rather than an empty body. Done before the filters so the synthesized body
@@ -1293,14 +1304,6 @@ class Filters {
 			removeGenericBase(t);
 			removeExternFields(com, t);
 			checkRemoveMetadata(t);
-		}
-		// Re-register the inheritance graph: the exceptions filter can load types after the first
-		// registration (addDescendant dedups)
-		for (t in com.types) switch (t) {
-			case TClassDecl(cls):
-				for (i in cls.interfaces) TypeFunctions.addDescendant(i.c, cls);
-				if (cls.superClass != null) TypeFunctions.addDescendant(cls.superClass.c, cls);
-			case _:
 		}
 		// DCE: mode from the dce define; full downgrades to no under interp.
 		// Feature collection runs in every mode.

@@ -1437,14 +1437,10 @@ class TypeResolve {
 							if (!isLib) scheduleInterfaceCheck(ctx, c);
 							hasInterf[0] = true;
 						}
-						// Record `c` as a descendant of its
-						// inheritance tree downward (keep overrides of reachable base methods).
-						TypeFunctions.addDescendant(csup, c);
 					} else {
 						if (TypeFunctions.hasClassFlag(csup, CInterface))
 							throw new ContextError("Cannot extend by using an interface", p);
 						c.superClass = {c: csup, params: params};
-						TypeFunctions.addDescendant(csup, c);
 					}
 					// Each heritage entry yields a closure that runs before field initialisation: the super
 					// is FORCED
@@ -1478,7 +1474,6 @@ class TypeResolve {
 						scheduleInterfaceCheck(ctx, c);
 						hasInterf[0] = true;
 					}
-					TypeFunctions.addDescendant(intf, c);
 					// An implemented interface is forced the same way.
 					forceBuild(ctx, intf);
 					inheritAutoBuild(ctx, c, intf);
