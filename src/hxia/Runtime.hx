@@ -56,12 +56,20 @@ class Runtime {
 		if (byId.exists(name))
 			throw new LoadError("module id already loaded: " + name);
 
+		#if js
+		if (host.isDirect)
+			return add(name, loadDirect(name, manifest, ir, tree));
+		#end
+
 		var reg = host.makeRegistry();
 		installResources(reg, tree, strings);
 
 		var trusted = host.isTrusted(haxe.crypto.Sha256.make(bytes).toHex());
 		var mod = #if js trusted ? loadT1(name, manifest, ir, tree, reg) : #end loadT3(name, manifest, ir, reg);
+		return add(name, mod);
+	}
 
+	function add(name:String, mod:Module):Module {
 		var all = [for (m in modules) m];
 		all.push(mod);
 		modules = all;
@@ -97,6 +105,21 @@ class Runtime {
 	}
 
 	#if js
+	// The application's own script (HostBuilder.direct), as classes of this page
+	function loadDirect(name:String, manifest:Manifest, ir:hxia.cppia.ModuleIR, tree:hxia.cppia.OpTree.ModuleTree):Module {
+		var world = new hxia.lower.DirectWorld();
+		var js = hxia.lower.JsDirect.translate(ir, tree, world);
+		// A class the page does not have cannot be linked. A missing member is only reported: it may
+		// sit on a path this page never takes.
+		var gone = js.missing.filter(m -> !world.knowsOwner(m));
+		if (gone.length > 0)
+			throw new LinkError(gone);
+		for (m in js.missing)
+			host.emit(Warn, "the page has no " + m, {file: name, line: 0});
+		world.link(js.source, tree, [for (b in ir.strings) b.getString(0, b.length)]);
+		return new Module(name, manifest, "direct", world, world.boot, world.main);
+	}
+
 	function loadT1(name:String, manifest:Manifest, ir:hxia.cppia.ModuleIR, tree:hxia.cppia.OpTree.ModuleTree,
 			reg:HostRegistry):Module {
 		var jsHost = new hxia.lower.JsHost(reg, host.makeMediator(reg));
@@ -132,8 +155,17 @@ class Runtime {
 		return world.hasClass(t)
 			|| world.hasEnum(t)
 			|| reg.knowsType(t)
-			|| host.isExposed(t);
+			|| host.isExposed(t)
+			|| isValueType(t);
 	}
+
+	// `v is Int` names Int as a class. These have no class on any host and carry no authority, so
+	// every host knows them.
+	static function isValueType(t:String):Bool
+		return switch (t) {
+			case "Int" | "Float" | "Bool" | "Dynamic" | "Class" | "Enum": true;
+			case _: false;
+		};
 
 	// The manifest travels inside the artifact as a RESOURCES entry. An artifact built before
 	// that sidecar existed loads as core with no requests, which is the most restrictive

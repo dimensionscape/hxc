@@ -1,0 +1,16 @@
+-cp .
+-cp host
+-main Oracle
+--macro include('host', true, null, ['host'])
+HostBase
+HostShape
+HostTool
+HostUtil
+haxe.Json
+haxe.io.BytesBuffer
+haxe.ds.ObjectMap
+haxe.crypto.Base64
+-dce no
+-D scriptable
+-D dll_export=build/export_classes.info
+--cpp build/oracle

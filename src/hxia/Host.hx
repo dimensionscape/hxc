@@ -31,6 +31,7 @@ class HostBuilder {
 	var _signers:Array<{key:String, grants:Array<Capability>}> = [];
 	var _log:Null<(LogLevel, String, ScriptPos) -> Void> = null;
 	var _sdkHash:Null<String> = null;
+	var _direct:Bool = false;
 
 	public function new() {}
 
@@ -69,6 +70,15 @@ class HostBuilder {
 		return this;
 	}
 
+	// Every artifact this host loads is the application's own code, not a mod: on js the Runtime
+	// translates it into classes of the page itself, with no seam, no mediator and no limits. It can
+	// do whatever the host program can, so this is a decision about the program, never about a file:
+	// a host that also loads mods builds a second Host without it.
+	public function direct():HostBuilder {
+		_direct = true;
+		return this;
+	}
+
 	public function trustSigner(pubKey:String, grants:Array<Capability>):HostBuilder {
 		_signers.push({key: pubKey, grants: grants});
 		return this;
@@ -89,7 +99,7 @@ class HostBuilder {
 	}
 
 	public function build():Host
-		return new Host(_profile, _grants, _std, _classes, _packages, _pins, _signers, _log, _sdkHash);
+		return new Host(_profile, _grants, _std, _classes, _packages, _pins, _signers, _log, _sdkHash, _direct);
 }
 
 class Host {
@@ -99,6 +109,7 @@ class Host {
 	public var signers(default, null):haxe.ds.ReadOnlyArray<{key:String, grants:Array<Capability>}>;
 	// Null when the host did not declare one, which means "do not check".
 	public var sdkSurfaceHash(default, null):Null<String>;
+	public var isDirect(default, null):Bool;
 
 	final std:Bool;
 	final classes:Array<Class<Dynamic>>;
@@ -109,8 +120,10 @@ class Host {
 
 	public function new(profile:Profile, grants:Array<Capability>, std:Bool, classes:Array<Class<Dynamic>>,
 			packages:Array<String>, pins:Array<String>, signers:Array<{key:String, grants:Array<Capability>}>,
-			log:Null<(LogLevel, String, ScriptPos) -> Void>, sdkSurfaceHash:Null<String>) {
+			log:Null<(LogLevel, String, ScriptPos) -> Void>, sdkSurfaceHash:Null<String>,
+			isDirect:Bool = false) {
 		this.sdkSurfaceHash = sdkSurfaceHash;
+		this.isDirect = isDirect;
 		this.profile = profile;
 		this.grants = grants.copy();
 		this.std = std;

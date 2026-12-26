@@ -4,3 +4,4 @@ out/
 *.tmp
 .vscode/
 /.haxelib
+tests/hxia/build/

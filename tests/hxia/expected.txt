@@ -1,0 +1,69 @@
+wrapAdd	-2147483648
+wrapEdge	2147483647
+wrapSub	2147483647
+wrapMul	131073
+wrapNeg	-2147483648
+wrapLocal	-2147483648 2147483647 0
+wrapField	-2147483647 -2147483647
+wrapStatic	-2147483648
+wrapArray	2147483647,61
+wrapHash	1524743363
+wrapHost	-2147483648 -2147483644
+noWrapFloat	2147483648
+shifts	15 -4 -2147483648 -6
+divide	3.5 3 -3 -3
+first	1 0 false null
+firstEarly	100 2 0
+firstStatic	0 0
+firstEmpty	0 0 false
+nullInt	1
+nullFloat	1
+nullBool	false
+nullArg	1 0.5
+missingMap	1true
+missingItem	1 1
+missingField	0 null
+toInt	-7 7
+defaults	5|null|c 1|2|x 7|null|y
+kid	host kid script
+kidFields	kid4 asz1 1
+kidSuper	24
+kidDeep	[host kid grand script] 14 asz1
+kidIs	true true false false false
+kidType	Grandkid Kid HostBase
+kidHost	Kid true false KidTool true true
+kidBack	true 9 host kid script true true
+kidReflect	12 1 host kid script true
+kidMake	host kid script
+kidDynamic	host kid script516
+kidMethod	host later script true
+tool	bang bang 3 tool2 6
+toolIs	true false bang true
+shape	12 0 8
+shapeBack	box 11
+shapeSame	true true Box Box(1,2)
+mood	calm rain4 Calm;Angry(rain,3)
+caught	caught x
+caughtHost	string broken
+caughtAny	any broken
+caughtByHost	host caught mine
+caughtThrough	counter 7
+caughtOrder	int string other other 
+closures	0,10,20
+closureThis	9 11 7
+closureHost	12 6
+loops	0.2.3.134
+words	1202
+map	3false
+maps	cnull93truefalse
+boxed	1|2.5|s|null|true5
+arrays	[1,9,3] [3,9,1] 1 [9,1] [3,9] [1,7] true 10
+strings	e101elloel23HELLO3true72
+nullText	anullnullnullPlain4[1,2]
+property	26 13 14
+dynamics	7 12 s3 true true 1 s
+anon	5 8 n f,x,y
+maths	-2 2 3 2 3 true 2 2 4
+types	true false true true true Counter
+buffer	ab3y4
+bytes	2 1 02010000 Abc
