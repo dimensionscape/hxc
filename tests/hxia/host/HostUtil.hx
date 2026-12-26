@@ -33,6 +33,11 @@ class HostUtil
 		return Dot;
 	}
 
+	public static function stretch(f:HostShape->HostShape):String
+	{
+		return area(f(Box(2, 5))) + " " + f(Dot);
+	}
+
 	public static function work(t:HostTool):String
 	{
 		return t.use(2) + " " + (t.weight() * 2);

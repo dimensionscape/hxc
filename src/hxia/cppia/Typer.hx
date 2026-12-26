@@ -70,7 +70,7 @@ class Typer {
 				case "function":
 					var name = strings[f.ints[2]];
 					c.results.set(name, typeKind(f.ints[3]));
-					c.args.set(name, [for (a in f.args) a[1] != 0 ? Obj : typeKind(a[2])]);
+					c.args.set(name, [for (a in f.args) a[1] != 0 ? KObj : typeKind(a[2])]);
 				case _:
 			}
 		classes.set(c.name, c);
@@ -82,15 +82,15 @@ class Typer {
 			if (c.fields.exists(name))
 				return c.fields.get(name);
 			if (c.results.exists(name))
-				return Obj;
+				return KObj;
 			if (c.superName == null)
-				return Obj;
+				return KObj;
 			type = c.superName;
 			c = classes.get(type);
 		}
 		if (name == "length" && (type == "String" || StringTools.startsWith(type, "Array")))
-			return Int;
-		return host != null ? host.field(type, name) : Obj;
+			return KInt;
+		return host != null ? host.field(type, name) : KObj;
 	}
 
 	public function resultKind(type:String, name:String):Kind {
@@ -99,12 +99,12 @@ class Typer {
 			if (c.results.exists(name))
 				return c.results.get(name);
 			if (c.superName == null)
-				return Obj;
+				return KObj;
 			type = c.superName;
 			c = classes.get(type);
 		}
 		var known = builtin(type, name);
-		return known != null ? known : host != null ? host.result(type, name) : Obj;
+		return known != null ? known : host != null ? host.result(type, name) : KObj;
 	}
 
 	// The kinds a script function's arguments are declared with, or null when it is not a script one.
@@ -123,40 +123,40 @@ class Typer {
 	static function builtin(type:String, name:String):Null<Kind> {
 		if (type == "String")
 			return switch (name) {
-				case "charAt" | "substr" | "substring" | "toUpperCase" | "toLowerCase" | "toString": Str;
-				case "indexOf" | "lastIndexOf" | "cca" | "__URLEncode": Int;
-				case _: Obj;
+				case "charAt" | "substr" | "substring" | "toUpperCase" | "toLowerCase" | "toString": KStr;
+				case "indexOf" | "lastIndexOf" | "cca" | "__URLEncode": KInt;
+				case _: KObj;
 			};
 		if (type == "Array" || StringTools.startsWith(type, "Array."))
 			return switch (name) {
 				case "__unsafe_get" | "__get" | "__unsafe_set" | "__set": Kind.ofItem(type);
-				case "push" | "unshift" | "indexOf" | "lastIndexOf" | "__pushPod" | "memcmp": Int;
-				case "remove" | "contains": Bool;
-				case "join" | "toString": Str;
-				case _: Obj;
+				case "push" | "unshift" | "indexOf" | "lastIndexOf" | "__pushPod" | "memcmp": KInt;
+				case "remove" | "contains": KBool;
+				case "join" | "toString": KStr;
+				case _: KObj;
 			};
 		if (type == "Math")
 			return switch (name) {
-				case "floor" | "ceil" | "round": Int;
-				case "isNaN" | "isFinite": Bool;
-				case _: Float;
+				case "floor" | "ceil" | "round": KInt;
+				case "isNaN" | "isFinite": KBool;
+				case _: KFloat;
 			};
 		if (type == "Std")
 			return switch (name) {
-				case "int" | "random": Int;
-				case "parseFloat": Float;
-				case "string": Str;
-				case "isOfType" | "is": Bool;
-				case _: Obj;
+				case "int" | "random": KInt;
+				case "parseFloat": KFloat;
+				case "string": KStr;
+				case "isOfType" | "is": KBool;
+				case _: KObj;
 			};
 		// The maps' typed calls (haxe.ds.IntMap and the rest, and haxe.IMap)
 		return switch (name) {
-			case "getInt": Int;
-			case "getFloat": Float;
-			case "getBool": Bool;
-			case "getString": Str;
-			case "exists" | "remove" if (StringTools.endsWith(type, "Map")): Bool;
-			case "toString" if (StringTools.endsWith(type, "Map")): Str;
+			case "getInt": KInt;
+			case "getFloat": KFloat;
+			case "getBool": KBool;
+			case "getString": KStr;
+			case "exists" | "remove" if (StringTools.endsWith(type, "Map")): KBool;
+			case "toString" if (StringTools.endsWith(type, "Map")): KStr;
 			case _: null;
 		};
 	}
@@ -182,34 +182,34 @@ class Typer {
 
 	public function varKind(id:Int):Kind {
 		var k = vars.get(id);
-		return k == null ? Obj : k;
+		return k == null ? KObj : k;
 	}
 
 	function kindOf(n:OpNode):Kind {
 		inline function kid(i:Int):Kind
 			return n.kids[i].kind;
 		return switch (n.op) {
-			case "i", "&", "|", "^", "<<", ">>", ">>>", "~", "CASTINT": Int;
-			case "f", "/": Float;
-			case "s": Str;
-			case "true", "false", "<", ">", "<=", ">=", "==", "!=", "&&", "||", "!", "ISNULL", "NOTNULL", "CASTBOOL": Bool;
+			case "i", "&", "|", "^", "<<", ">>", ">>>", "~", "CASTINT": KInt;
+			case "f", "/": KFloat;
+			case "s": KStr;
+			case "true", "false", "<", ">", "<=", ">=", "==", "!=", "&&", "||", "!", "ISNULL", "NOTNULL", "CASTBOOL": KBool;
 			case "VAR": varKind(n.ints[0]);
 			case "SET", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ">>>=", "++", "+++", "--", "---", "NEG": kid(0);
 			case "+":
-				if (kid(0) == Str || kid(1) == Str) Str; else if (kid(0).isNumber && kid(1).isNumber) both(n) ? Int : Float; else Obj;
-			case "-", "*", "%": both(n) ? Int : Float;
+				if (kid(0) == KStr || kid(1) == KStr) KStr; else if (kid(0).isNumber && kid(1).isNumber) both(n) ? KInt : KFloat; else KObj;
+			case "-", "*", "%": both(n) ? KInt : KFloat;
 			case "TCAST": typeKind(n.ints[0]);
 			case "ARRAYI": Kind.ofItem(typeName(n.ints[0]));
 			case "FLINK", "FNAME", "FTHISINST", "FTHISNAME", "FSTATIC": fieldKind(typeName(n.ints[0]), strings[n.ints[1]]);
 			case "CALLSTATIC", "CALLMEMBER", "CALLTHIS", "CALLSUPER":
-				strings[n.ints[1]] == "__Index" ? Int : resultKind(typeName(n.ints[0]), strings[n.ints[1]]);
+				strings[n.ints[1]] == "__Index" ? KInt : resultKind(typeName(n.ints[0]), strings[n.ints[1]]);
 			case "IFELSE":
-				kid(1) == kid(2) ? kid(1) : kid(1).isNumber && kid(2).isNumber ? Float : Obj;
-			case "BLOCK": n.kids.length == 0 ? Void : n.kids[n.kids.length - 1].kind;
-			case _: Obj;
+				kid(1) == kid(2) ? kid(1) : kid(1).isNumber && kid(2).isNumber ? KFloat : KObj;
+			case "BLOCK": n.kids.length == 0 ? KVoid : n.kids[n.kids.length - 1].kind;
+			case _: KObj;
 		};
 	}
 
 	static inline function both(n:OpNode):Bool
-		return n.kids[0].kind == Kind.Int && n.kids[1].kind == Kind.Int;
+		return n.kids[0].kind == KInt && n.kids[1].kind == KInt;
 }

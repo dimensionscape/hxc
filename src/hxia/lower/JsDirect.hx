@@ -5,6 +5,7 @@ import hxia.cppia.ModuleIR;
 import hxia.cppia.OpTree;
 import hxia.cppia.Typer;
 import hxia.lower.JsLowerer.LowerError;
+import hxia.lower.JsValues.*;
 
 // What JsDirect asks of the page while it translates
 interface DirectHost extends HostKinds {
@@ -64,7 +65,7 @@ class JsDirect {
 	final early:Map<String, Bool> = new Map();
 	var links = new StringBuf();
 	var out = new StringBuf();
-	var fn = new Fn(Void);
+	var fn = new Fn(KVoid);
 	var temps = 0;
 	var self = "";
 
@@ -214,7 +215,7 @@ class JsDirect {
 		var boot = out;
 		var body = new StringBuf();
 		out = body;
-		fn = new Fn(Void);
+		fn = new Fn(KVoid);
 		for (d in tree.decls)
 			for (f in d.fields)
 				if (f.kind == "var" && f.ints[0] == 1 && f.ints[3] != 1 && f.body != null) {
@@ -232,14 +233,14 @@ class JsDirect {
 		hoist();
 		out.add(body.toString());
 		out.add("}, main: function(){\n");
-		fn = new Fn(Void);
+		fn = new Fn(KVoid);
 		if (tree.main != null) {
 			var main = expr(tree.main);
 			hoist();
 			out.add(main + ";\n");
 		}
 		out.add("}};\n");
-		return "(function($host, $std, $global){\n\"use strict\";\n" + PRELUDE + links.toString() + out.toString() + "})";
+		return "(function($host, $std, $global){\n\"use strict\";\n" + JsValues.PRELUDE + PRELUDE + links.toString() + out.toString() + "})";
 	}
 
 	function hoist():Void
@@ -269,13 +270,6 @@ class JsDirect {
 		}
 		out.add(id + ".__constructs__ = [" + ctors.join(",") + "]; " + id + ".__empty_constructs__ = [" + empty.join(",") + "];\n");
 	}
-
-	static function zero(k:Kind):String
-		return switch (k) {
-			case Int | Float: "0";
-			case Bool: "false";
-			case _: "null";
-		};
 
 	static function isVar(f:FieldNode):Bool
 		return f.kind == "var" && f.ints[0] != 1 && f.ints[3] != 1;
@@ -371,7 +365,7 @@ class JsDirect {
 					if (n == "new")
 						continue;
 					if (n == "__init__") {
-						fn = new Fn(Void);
+						fn = new Fn(KVoid);
 						var body = block(f.body);
 						topLevel.push("function " + staticFuns.get(name + "." + n) + "(){\n" + hoisted() + body + "}\n");
 					} else if (f.ints[0] != 1)
@@ -582,7 +576,7 @@ class JsDirect {
 		var on = n.kids[0];
 		var b = new StringBuf();
 		// js compares a case by ===, which is right only where neither side can be of another kind
-		if ((on.kind == Int || on.kind == Str) && Lambda.foreach(values, l -> Lambda.foreach(l, v -> isConst(v) && v.kind == on.kind))) {
+		if ((on.kind == KInt || on.kind == KStr) && Lambda.foreach(values, l -> Lambda.foreach(l, v -> isConst(v) && v.kind == on.kind))) {
 			var loop = fn.loops[fn.loops.length - 1];
 			if (loop != null)
 				loop.inSwitch++;
@@ -662,72 +656,30 @@ class JsDirect {
 
 	// ---- values
 
-	static function conv(e:String, from:Kind, to:Kind):String {
-		if (from == to)
-			return e;
-		return switch (to) {
-			case Int: from.isNumber || from == Bool ? "(" + e + " | 0)" : "$i(" + e + ")";
-			case Float: from == Int ? e : from == Bool ? "(+" + e + ")" : "$f(" + e + ")";
-			case Bool: from == Void ? e : from.isNumber ? "(" + e + " != 0)" : "$b(" + e + ")";
-			case Str if (from == Obj): "$s(" + e + ")";
-			case _: e;
-		};
-	}
-
 	function as(n:OpNode, k:Kind):String {
 		if (n.kind == k)
 			return expr(n);
 		if (n.op == "NULL")
 			return zero(k);
-		if (k == Int && n.op == "CALLMEMBER" && strings[n.ints[1]] == "charCodeAt" && types[n.ints[0]] == "String")
+		if (k == KInt && n.op == "CALLMEMBER" && strings[n.ints[1]] == "charCodeAt" && types[n.ints[0]] == "String")
 			return "(" + expr(n.kids[0]) + ".charCodeAt(" + expr(n.kids[1]) + ") | 0)";
 		return conv(expr(n), n.kind, k);
 	}
 
 	// A piece of a string sum: js would print undefined for what C++ prints as null
 	function piece(e:String, k:Kind, n:Null<OpNode>):String {
-		if (k == Obj || k == Void)
-			return "$str(" + e + ")";
-		if (k != Str || n == null)
-			return k == Str ? "(" + e + " ?? \"null\")" : e;
-		return switch (n.op) {
-			case "s", "+": e;
-			case "CALLSTATIC" if (types[n.ints[0]] == "Std"): e;
-			case "CALLMEMBER" if (types[n.ints[0]] == "String" || isArray(types[n.ints[0]])): e;
-			case _: "(" + e + " ?? \"null\")";
-		};
+		if (k == KStr && n != null)
+			switch (n.op) {
+				case "s", "+": return e;
+				case "CALLSTATIC" if (types[n.ints[0]] == "Std"): return e;
+				case "CALLMEMBER" if (types[n.ints[0]] == "String" || isArray(types[n.ints[0]])): return e;
+				case _:
+			}
+		return text(e, k);
 	}
 
-	static function resultOf(op:String, a:Kind, b:Kind):Kind
-		return switch (op) {
-			case "+": a == Str || b == Str ? Str : a.isNumber && b.isNumber ? (a == Int && b == Int ? Int : Float) : Obj;
-			case "-" | "*" | "%": a == Int && b == Int ? Int : Float;
-			case "/": Float;
-			case _: Int;
-		};
-
-	function binary(op:String, a:String, ak:Kind, an:Null<OpNode>, b:String, bk:Kind, bn:Null<OpNode>):String {
-		var k = resultOf(op, ak, bk);
-		switch (op) {
-			case "+":
-				if (k == Str)
-					return "(" + piece(a, ak, an) + " + " + piece(b, bk, bn) + ")";
-				if (k == Obj)
-					return "$add(" + a + ", " + b + ")";
-				return k == Int ? "(" + a + " + " + b + " | 0)" : "(" + a + " + " + b + ")";
-			case "-", "%":
-				if (k == Int)
-					return "(" + a + " " + op + " " + b + " | 0)";
-			case "*":
-				if (k == Int)
-					return "Math.imul(" + a + ", " + b + ")";
-			case ">>>":
-				return "(" + a + " >>> " + b + " | 0)";
-			case "&", "|", "^", "<<", ">>":
-				return "(" + a + " " + op + " " + b + ")";
-		}
-		return "(" + conv(a, ak, ak == Int ? Int : Float) + " " + op + " " + conv(b, bk, bk == Int ? Int : Float) + ")";
-	}
+	function binary(op:String, a:String, ak:Kind, an:Null<OpNode>, b:String, bk:Kind, bn:Null<OpNode>):String
+		return op == "+" && (ak == KStr || bk == KStr) ? "(" + piece(a, ak, an) + " + " + piece(b, bk, bn) + ")" : arithmetic(op, a, ak, b, bk);
 
 	// Somewhere a value is stored. `first` holds the steps that must run once before it is read.
 	function place(n:OpNode):{first:String, ref:String} {
@@ -787,21 +739,13 @@ class JsDirect {
 	function read(n:OpNode, ref:String):String {
 		if (n.op == "ARRAYI")
 			return item(ref, n.kind);
-		return n.kind == Int && isHostField(n) ? "(" + ref + " | 0)" : ref;
+		return n.kind == KInt && isHostField(n) ? "(" + ref + " | 0)" : ref;
 	}
 
 	function isHostField(n:OpNode):Bool
 		return switch (n.op) {
 			case "FLINK", "FNAME": strings[n.ints[1]] != "length" && !typer.classes.exists(typer.typeName(n.ints[0]));
 			case _: false;
-		};
-
-	static function item(ref:String, k:Kind):String
-		return switch (k) {
-			case Int: "(" + ref + " | 0)";
-			case Float: "(" + ref + " ?? 0)";
-			case Bool: "!!" + ref;
-			case _: ref;
 		};
 
 	function modify(n:OpNode):String {
@@ -819,19 +763,19 @@ class JsDirect {
 		var by = op.charAt(0);
 		var was = read(to, p.ref);
 		if (op.length == 2)
-			return "(" + p.first + p.ref + " = " + (to.kind == Int ? "(" + was + " " + by + " 1 | 0)" : conv(was, to.kind, Float) + " " + by + " 1") + ")";
-		if (to.kind == Int && p.first == "")
+			return "(" + p.first + p.ref + " = " + (to.kind == KInt ? "(" + was + " " + by + " 1 | 0)" : conv(was, to.kind, KFloat) + " " + by + " 1") + ")";
+		if (to.kind == KInt && p.first == "")
 			return "((" + p.ref + " = (" + was + " " + by + " 1 | 0)) " + (by == "+" ? "-" : "+") + " 1 | 0)";
 		var t = temp();
-		return "(" + p.first + t + " = " + conv(was, to.kind, to.kind == Int ? Int : Float) + ", " + p.ref + " = "
-			+ (to.kind == Int ? "(" + t + " " + by + " 1 | 0)" : t + " " + by + " 1") + ", " + t + ")";
+		return "(" + p.first + t + " = " + conv(was, to.kind, to.kind == KInt ? KInt : KFloat) + ", " + p.ref + " = "
+			+ (to.kind == KInt ? "(" + t + " " + by + " 1 | 0)" : t + " " + by + " 1") + ", " + t + ")";
 	}
 
 	function args(kids:Array<OpNode>, from:Int, ?kinds:Array<Kind>):String {
 		var l = [];
 		for (i in from...kids.length) {
 			var k = kids[i];
-			l.push(kinds != null && i - from < kinds.length && kinds[i - from] != Obj ? as(k, kinds[i - from]) : expr(k));
+			l.push(kinds != null && i - from < kinds.length && kinds[i - from] != KObj ? as(k, kinds[i - from]) : expr(k));
 		}
 		return l.join(", ");
 	}
@@ -857,7 +801,7 @@ class JsDirect {
 					return "(L" + to.ints[0] + " = " + as(n.kids[1], to.kind) + ")";
 				var ref = switch (to.op) {
 					case "FLINK", "FNAME": expr(to.kids[0]) + dot(strings[to.ints[1]]);
-					case "ARRAYI": expr(to.kids[0]) + "[" + as(to.kids[1], Int) + "]";
+					case "ARRAYI": expr(to.kids[0]) + "[" + as(to.kids[1], KInt) + "]";
 					case _: place(to).ref;
 				};
 				var v = as(n.kids[1], to.kind);
@@ -867,24 +811,13 @@ class JsDirect {
 			case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>":
 				return binary(n.op, kid(0), n.kids[0].kind, n.kids[0], kid(1), n.kids[1].kind, n.kids[1]);
 			case "<", ">", "<=", ">=":
-				var a = n.kids[0].kind, b = n.kids[1].kind;
-				// Nothing is less or more than null, which js takes for 0
-				if (a == Obj || b == Obj)
-					return (switch (n.op) { case "<": "$lt"; case ">": "$gt"; case "<=": "$le"; case _: "$ge"; }) + "(" + kid(0) + ", " + kid(1) + ")";
-				return "(" + kid(0) + " " + n.op + " " + kid(1) + ")";
+				return order(n.op, kid(0), n.kids[0].kind, kid(1), n.kids[1].kind);
 			case "==", "!=":
-				var a = n.kids[0].kind, b = n.kids[1].kind;
-				// js's == turns a value of one type into another, and === tells undefined from null
-				if ((a == Obj || b == Obj) && a != Str && b != Str && n.kids[0].op != "NULL" && n.kids[1].op != "NULL") {
-					if (a != Obj || b != Obj)
-						return "(" + kid(0) + " " + n.op + "= " + kid(1) + ")";
-					return (n.op == "!=" ? "!" : "") + "$eq(" + kid(0) + ", " + kid(1) + ")";
-				}
-				return "(" + kid(0) + " " + n.op + " " + kid(1) + ")";
+				return equality(n.op, kid(0), n.kids[0].kind, kid(1), n.kids[1].kind, n.kids[0].op == "NULL" || n.kids[1].op == "NULL");
 			case "&&", "||":
 				return "(" + kid(0) + " " + n.op + " " + kid(1) + ")";
 			case "NEG":
-				return n.kind == Int ? "(-" + kid(0) + " | 0)" : "(-" + conv(kid(0), n.kind, Float) + ")";
+				return n.kind == KInt ? "(-" + kid(0) + " | 0)" : "(-" + conv(kid(0), n.kind, KFloat) + ")";
 			case "!": return "!" + kid(0);
 			case "~": return "(~" + kid(0) + ")";
 			case "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ">>=", ">>>=", "<<=":
@@ -893,8 +826,8 @@ class JsDirect {
 				return crement(n, n.op);
 			case "ISNULL": return "(" + kid(0) + " == null)";
 			case "NOTNULL": return "(" + kid(0) + " != null)";
-			case "CASTINT": return as(n.kids[0], Int);
-			case "CASTBOOL": return as(n.kids[0], Bool);
+			case "CASTINT": return as(n.kids[0], KInt);
+			case "CASTBOOL": return as(n.kids[0], KBool);
 			case "CAST", "TOINTERFACE", "TOINTERFACEARRAY", "TODATAARRAY", "TODYNARRAY": return kid(0);
 			case "TCAST": return checked(n);
 			case "IFELSE":
@@ -911,7 +844,7 @@ class JsDirect {
 				return "(" + func(n, "", "", true) + ")";
 			case "ADEF":
 				var k = Kind.ofItem(typer.typeName(n.ints[0]));
-				return "[" + [for (v in n.kids) k == Obj ? expr(v) : as(v, k)].join(", ") + "]";
+				return "[" + [for (v in n.kids) k == KObj ? expr(v) : as(v, k)].join(", ") + "]";
 			case "ARRAYI":
 				return item(kid(0) + "[" + kid(1) + "]", n.kind);
 			case "OBJDEF":
@@ -923,7 +856,7 @@ class JsDirect {
 			case "FSTATIC":
 				var t = types[n.ints[0]], m = strings[n.ints[1]];
 				var ref = staticRef(t, m);
-				return n.kind == Int && !typer.classes.exists(t) ? "(" + ref + " | 0)" : ref;
+				return n.kind == KInt && !typer.classes.exists(t) ? "(" + ref + " | 0)" : ref;
 			case "FTHISINST", "FTHISNAME": return member("this", typer.typeName(n.ints[0]), strings[n.ints[1]], n);
 			case "FLINK", "FNAME": return member(kid(0), typer.typeName(n.ints[0]), strings[n.ints[1]], n);
 			case "NEW": return make(n);
@@ -980,13 +913,9 @@ class JsDirect {
 	function checked(n:OpNode):String {
 		var type = typer.typeName(n.ints[0]);
 		var k = n.kids[0];
-		switch (Kind.ofType(type)) {
-			case Int: return k.kind == Obj || k.kind == Float ? "$castInt(" + expr(k) + ")" : as(k, Int);
-			case Float: return as(k, Float);
-			case Bool: return k.kind == Obj ? "$castBool(" + expr(k) + ")" : as(k, Bool);
-			case Str: return k.kind == Obj ? "$castText(" + expr(k) + ")" : expr(k);
-			case _:
-		}
+		var kind = Kind.ofType(type);
+		if (kind != KObj && kind != KVoid)
+			return castTo(kind, expr(k), k.kind);
 		if (type == "Dynamic" || type == "Any" || type == "" || isArray(type))
 			return expr(k);
 		if (!classIds.exists(type) && host.hostClass(type) == null)
@@ -1019,7 +948,7 @@ class JsDirect {
 
 	function member(on:String, type:String, name:String, n:OpNode):String {
 		var m = isMethod(type, name);
-		if (m == false || n.kind != Obj)
+		if (m == false || n.kind != KObj)
 			return read(n, on + dot(name));
 		if (type == "String" || isArray(type))
 			return "$native(" + on + ", " + quote(name) + ")";
@@ -1060,7 +989,7 @@ class JsDirect {
 	}
 
 	function hostResult(e:String, n:OpNode):String
-		return n.kind == Int ? "(" + e + " | 0)" : e;
+		return n.kind == KInt ? "(" + e + " | 0)" : e;
 
 	// A value called. One read from a field is called on its object: a closure pays no heed, and a
 	// function of a host's plain object, such as a map's iterator, uses its js this
@@ -1107,13 +1036,13 @@ class JsDirect {
 				}
 			case "Math":
 				switch (name) {
-					case "floor", "ceil": return "(Math." + name + "(" + as(n.kids[0], Float) + ") | 0)";
-					case "round": return "(Math.floor(" + as(n.kids[0], Float) + " + 0.5) | 0)";
-					case "ffloor": return "Math.floor(" + as(n.kids[0], Float) + ")";
-					case "fceil": return "Math.ceil(" + as(n.kids[0], Float) + ")";
-					case "fround": return "Math.floor(" + as(n.kids[0], Float) + " + 0.5)";
-					case "isNaN", "isFinite": return name + "(" + as(n.kids[0], Float) + ")";
-					case _: return "Math." + name + "(" + [for (k in n.kids) as(k, Float)].join(", ") + ")";
+					case "floor", "ceil": return "(Math." + name + "(" + as(n.kids[0], KFloat) + ") | 0)";
+					case "round": return "(Math.floor(" + as(n.kids[0], KFloat) + " + 0.5) | 0)";
+					case "ffloor": return "Math.floor(" + as(n.kids[0], KFloat) + ")";
+					case "fceil": return "Math.ceil(" + as(n.kids[0], KFloat) + ")";
+					case "fround": return "Math.floor(" + as(n.kids[0], KFloat) + " + 0.5)";
+					case "isNaN", "isFinite": return name + "(" + as(n.kids[0], KFloat) + ")";
+					case _: return "Math." + name + "(" + [for (k in n.kids) as(k, KFloat)].join(", ") + ")";
 				}
 			case "String" if (name == "fromCharCode"):
 				return "String.fromCodePoint(" + expr(n.kids[0]) + ")";
@@ -1124,11 +1053,25 @@ class JsDirect {
 			case "Date" if (name == "now"):
 				return "new Date()";
 			case "Date" if (name == "fromTime"):
-				return "new Date(" + as(n.kids[0], Float) + ")";
+				return "new Date(" + as(n.kids[0], KFloat) + ")";
+			case INT64:
+				// The module passes an Int where the page's Int64 wants its two halves
+				return hostResult(staticRef(type, name) + "("
+					+ [for (i in 0...n.kids.length) takesInt(name, i) ? expr(n.kids[i]) : "$host.int64(" + expr(n.kids[i]) + ")"].join(", ") + ")", n);
 			case _:
 		}
 		return hostResult(staticRef(type, name) + "(" + args(n.kids, 0) + ")", n);
 	}
+
+	static inline final INT64 = "haxe._Int64.Int64_Impl_";
+
+	// Whether an argument of a function of Int64 is anything but an Int64 itself
+	static function takesInt(name:String, i:Int):Bool
+		return switch (name) {
+			case "make" | "ofInt" | "parseString" | "fromFloat" | "isInt64" | "is": true;
+			case "shl" | "shr" | "ushr": i == 1;
+			case _: i == 1 ? StringTools.endsWith(name, "Int") : i == 0 && StringTools.startsWith(name, "int");
+		};
 
 	function callMember(n:OpNode, on:String, from:Int):String {
 		var type = typer.typeName(n.ints[0]), name = strings[n.ints[1]];
@@ -1184,7 +1127,7 @@ class JsDirect {
 			case "substr" if (isNull(kids, 1)): on + ".substr(" + arg(0) + ")";
 			case "substr": "$substr(" + on + ", " + arg(0) + ", " + arg(1) + ")";
 			case "substring" if (isNull(kids, 1)): on + ".substring(" + arg(0) + ")";
-			case "substring" if (kids[1].kind == Obj): "$substring(" + on + ", " + arg(0) + ", " + arg(1) + ")";
+			case "substring" if (kids[1].kind == KObj): "$substring(" + on + ", " + arg(0) + ", " + arg(1) + ")";
 			case "indexOf" if (isNull(kids, 1)): on + ".indexOf(" + arg(0) + ")";
 			case "lastIndexOf" if (isNull(kids, 1)): on + ".lastIndexOf(" + arg(0) + ")";
 			case "lastIndexOf": "$dyn(" + on + ", \"lastIndexOf\", [" + arg(0) + ", " + arg(1) + "])";
@@ -1199,7 +1142,7 @@ class JsDirect {
 		inline function arg(i:Int):String
 			return expr(kids[i]);
 		inline function value(i:Int):String
-			return k == Obj ? expr(kids[i]) : as(kids[i], k);
+			return k == KObj ? expr(kids[i]) : as(kids[i], k);
 		return switch (name) {
 			case "push", "unshift": on + "." + name + "(" + value(0) + ")";
 			case "pop", "shift", "reverse", "concat", "splice", "sort": on + "." + name + "(" + args(kids, 0) + ")";
@@ -1224,26 +1167,8 @@ const $own = Object.prototype.hasOwnProperty;
 const $estr = $host.enumText;
 function $def(c, n, v){ Object.defineProperty(c, n, {value: v, writable: true, enumerable: true, configurable: true}); }
 function $props(o, p){ o.__properties__ = Object.assign({}, o.__properties__, p); }
-function $f(v){ return typeof v === \"number\" ? v : v == null ? 0 : $host.badCast(); }
-function $i(v){ return typeof v === \"number\" ? v | 0 : $int(v); }
-function $int(v){ return typeof v === \"string\" || typeof v === \"boolean\" ? v | 0 : 0; }
-function $b(v){ return typeof v === \"boolean\" ? v : $i(v) !== 0; }
-function $castInt(v){ return typeof v === \"number\" && (v | 0) === v ? v : v == null ? 0 : $host.badCast(); }
-function $castBool(v){ return typeof v === \"boolean\" ? v : v == null ? false : $host.badCast(); }
-function $castText(v){ return typeof v === \"string\" ? v : v == null ? null : $host.badCast(); }
-function $s(v){ return typeof v === \"string\" ? v : v == null ? null : $str(v); }
-function $eq(a, b){ return a === b || (a == null && b == null); }
-function $lt(a, b){ return a != null && b != null && a < b; }
-function $gt(a, b){ return a != null && b != null && a > b; }
-function $le(a, b){ return a != null && b != null && a <= b; }
-function $ge(a, b){ return a != null && b != null && a >= b; }
-function $str(v){ return typeof v === \"string\" ? v : typeof v === \"number\" ? \"\" + v : v == null ? \"null\" : $std(v); }
 function $isInt(v){ return typeof v === \"number\" && (v | 0) === v; }
 function $isEnum(v, t){ return v != null && v.__enum__ === t; }
-function $add(a, b){
-	if (typeof a === \"number\" && typeof b === \"number\") return a + b;
-	return $str(a) + $str(b);
-}
 function $bind(o, m){
 	if (m == null) return null;
 	if (m.__id__ == null) m.__id__ = $global.$haxeUID++;
@@ -1272,7 +1197,7 @@ function $resize(a, n, z){ let i = a.length; if (n < i) a.length = n; else for (
 function $join(a, s){
 	for (let i = 0; i < a.length; i++) {
 		const t = typeof a[i];
-		if (t !== \"string\" && t !== \"number\") { const l = []; for (let k = 0; k < a.length; k++) l.push($str(a[k])); return l.join(s); }
+		if (t !== \"string\" && (t !== \"number\" || (a[i] | 0) !== a[i])) { const l = []; for (let k = 0; k < a.length; k++) l.push($str(a[k])); return l.join(s); }
 	}
 	return a.join(s);
 }

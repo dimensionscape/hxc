@@ -11,6 +11,7 @@ haxe.io.BytesBuffer
 haxe.ds.ObjectMap
 haxe.crypto.Base64
 -dce no
+-D HXCPP_CHECK_POINTER
 -D scriptable
 -D dll_export=build/export_classes.info
 --cpp build/oracle

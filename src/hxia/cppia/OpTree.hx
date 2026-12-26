@@ -12,7 +12,7 @@ class OpNode {
 	public var file:Int = 0;
 	public var line:Int = 0;
 	// What it yields, once a Typer has read the module
-	public var kind:Kind = Obj;
+	public var kind:Kind = KObj;
 
 	public function new(op:String, ?ints:Array<Int>, ?kids:Array<OpNode>) {
 		this.op = op;

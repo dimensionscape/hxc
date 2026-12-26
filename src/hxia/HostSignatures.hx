@@ -28,13 +28,13 @@ class HostSignatures implements HostKinds {
 		while (type != "") {
 			var c = shape(type);
 			if (c == null)
-				return Obj;
+				return KObj;
 			var k = (isField ? c.fields : c.results).get(name);
 			if (k != null)
 				return k;
 			type = c.sup;
 		}
-		return Obj;
+		return KObj;
 	}
 
 	function shape(type:String) {
@@ -46,7 +46,7 @@ class HostSignatures implements HostKinds {
 			return null;
 		var parts = l.split(";");
 		c = {sup: parts[1], fields: new Map(), results: new Map()};
-		var kinds:Array<Kind> = [Int, Float, Bool, Str];
+		var kinds:Array<Kind> = [KInt, KFloat, KBool, KStr];
 		for (i in 0...4) {
 			for (n in parts[2 + i].split(","))
 				c.fields.set(n, kinds[i]);

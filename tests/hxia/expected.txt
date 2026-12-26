@@ -80,3 +80,25 @@ mapWalk	c;9;10;3
 dynSums	null3;4.5;anull;nulla;Plain4a;true3;Plain43;3;threw Invalid Cast;4.5;1;1.5;-3;nullnull;truetrue
 dynMixed	null1;null0.5;a1;a0.5;Plain41;true1;null1;1null;1true;0.5a;false;false;false;false;false;true;false;false;false;false;false
 dynTests	false;true;false;true;true;true;true;true;true;true;false;true;false;false;false
+nullUse	threw Null Object Reference;threw Null Object Reference;threw Null Object Reference;threw Null Object Reference;threw Null Object Reference;;threw Null Object Reference;threw Null Object Reference
+printed	0.30000000000000004;0.3333333333333333;1e+21;1e-7;1e+20;123456789.125;-0;5e-324;1.7976931348623157e+308;Infinity;-Infinity;3 0.30000000000000004 1e+21
+bigInts	1410065408;-1410065408;-2147483648;0
+missingNull	0 null true true true null 1
+plainText	CounterDeep[Counter]
+fieldsOf	b,f,late,n,s
+dynText	true;true;true;false;true;false;false
+bigText	100000000000000;1e+15;1e+16;1e+17;1.2345678901234568e+17;999999999999999;9999999999999998;9.999999999999998e+16;123456789012345.67;0.0001;1e-5;0.000123;1.23e-5;1.5e-7;-1e+17;1e+100
+dynOrder	false;false;false;false;false;false
+anonText	[a => 1][d => [e => null], b => x, c => [1,2]]function
+hostText	HostBaseHammerMoodPlain
+loopVars	1,21,41
+staticEarly	6 0 2.5
+int64	2 7 1 38654705678 -7 true
+toolOnly	bang bang 3 bang true false false
+castOwn	threw Invalid Cast;threw Invalid Cast;counter;threw Invalid Cast;counter
+castUsed	threw Invalid Cast;threw Invalid Cast;b
+shapeMake	error: Invalid enum arg count for HostShape_obj.Box: expected 0, got 2
+shapeCall	30 Dot
+hostCount	6 host b plain true
+ownError	bad3 true
+ownErrorAny	bad true

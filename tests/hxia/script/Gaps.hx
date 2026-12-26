@@ -152,6 +152,29 @@ enum Mood
 	Angry(why:String, much:Int);
 }
 
+class Order
+{
+	public static var first:Int = Late.value + 1;
+	public static var second:String = "" + third;
+	public static var third:Float = 2.5;
+}
+
+class Late
+{
+	public static var value:Int = 5;
+}
+
+class Oops extends haxe.Exception
+{
+	public var code:Int;
+
+	public function new(text:String, code:Int)
+	{
+		super(text);
+		this.code = code;
+	}
+}
+
 class Gaps
 {
 	static function big(v:Int):Int return v;
@@ -266,9 +289,32 @@ class Gaps
 	public static function printed():String return [0.1 + 0.2, 1 / 3, 1e21, 1e-7, 100000000000000000000.0, 123456789.125, -0.0, 5e-324, 1.7976931348623157e308, 1 / 0.0, -1 / 0.0, 3.0].join(";") + " " + (0.1 + 0.2) + " " + 1e21;
 	public static function bigInts():String return [Std.int(1e10), Std.int(-1e10), Std.int(2147483648.0), Std.int(Math.NaN)].join(";");
 
+	// An item past the end, and what a class without a toString prints and holds
+	public static function missingNull():String { var a = [1], n:Array<Null<Int>> = [1], s = ["s"], d:Array<Dynamic> = [2]; return "" + a[big(5)] + " " + n[big(5)] + " " + (n[big(5)] == null) + " " + (s[big(2)] == null) + " " + (d[big(1)] == null) + " " + d[big(1)] + " " + a.length; }
+	public static function plainText():String return "" + new Counter() + Std.string(new Deep()) + [new Counter()];
+	public static function fieldsOf():String { var l = Reflect.fields(new Counter()); l.sort(Reflect.compare); return l.join(","); }
+	public static function dynText():String { var t = "" + unit(); return [dyn(1) == t, dyn("1") == t, dyn(true) == "true", dyn(null) == t, t == dyn(1), t != dyn(1.0), dyn("a") != "a"].join(";"); }
+	public static function bigText():String return [1e14, 1e15, 1e16, 1e17, 123456789012345678.0, 999999999999999.0, 9999999999999998.0, 99999999999999980.0, 123456789012345.67, 1e-4, 1e-5, 0.000123, 0.0000123, 1.5e-7, -1e17, 1e100].join(";");
+	public static function dynOrder():String return [dyn(true) > dyn(0), dyn("a") < dyn(1), dyn("10") < dyn(9), dyn("10") > 9.0, dyn(true) < 2.0, dyn(new Plain()) > 1.0].join(";");
+	public static function anonText():String { var o:Dynamic = {a: 1}; return "" + o + {b: "x", c: [1, 2], d: {e: null}} + dyn(function() return 1); }
+	public static function hostText():String return "" + new HostBase("b") + new Hammer(2) + Std.string(Mood) + Std.string(Plain);
+	public static function loopVars():String { var fs = [], i = 0; while (i < 3) { var k = i * 10; fs.push(function() return k++); i++; } return [for (f in fs) f() + f()].join(","); }
+	public static function staticEarly():String return Order.first + " " + Order.second + " " + Order.third;
+	public static function int64():String { var a = haxe.Int64.make(big(1), big(2)), b = a + big(5), c = b * a; return a.low + " " + b.low + " " + b.high + " " + haxe.Int64.toStr(c) + " " + haxe.Int64.toInt(haxe.Int64.ofInt(big(-7))) + " " + (b > a); }
+
+	// Host types a script only uses
+	public static function toolOnly():String { var h:Dynamic = new Hammer(1.5); var t:HostTool = cast(h, HostTool); return HostUtil.work(new Hammer(1.5)) + " " + t.use(1) + " " + Std.isOfType(h, HostTool) + " " + Std.isOfType(h, HostBase) + " " + Std.isOfType(dyn(new Counter()), HostTool); }
+	public static function castOwn():String return [for (v in ([new Plain(), null, new Counter(), "s", new Deep()] : Array<Dynamic>)) attempt(function() { var p:Counter = cast(v, Counter); return p == null ? "null" : "counter"; })].join(";");
+	public static function castUsed():String return [for (v in ([null, new Counter(), new HostBase("b")] : Array<Dynamic>)) attempt(function() { var p:HostBase = cast(v, HostBase); return p == null ? "null" : p.name; })].join(";");
+	public static function shapeMake():String { var f = HostShape.Box; return HostUtil.area(f(2, 3)) + " " + f(1, 2); }
+	public static function shapeCall():String return HostUtil.stretch(function(s) return switch (s) { case Box(w, h): Pair(Box(w * 2, h), s); case o: o; });
+	public static function hostCount():String { var b = new HostBase("b"); b.count += 2; b.add(1); return b.count + " " + b.hello() + " " + (b.count == 6); }
+	public static function ownError():String { try { throw new Oops("bad", 3); } catch (e:Oops) return e.message + e.code + " " + Std.isOfType(e, haxe.Exception); return "no"; }
+	public static function ownErrorAny():String { try { throw new Oops("bad", 3); } catch (e:haxe.Exception) return e.message + " " + Std.isOfType(e, Oops); return "no"; }
+
 	public static function names():Array<String>
 	{
-		return "wrapAdd wrapEdge wrapSub wrapMul wrapNeg wrapLocal wrapField wrapStatic wrapArray wrapHash wrapHost noWrapFloat shifts divide first firstEarly firstStatic firstEmpty nullInt nullFloat nullBool nullArg missingMap missingItem missingField toInt defaults kid kidFields kidSuper kidDeep kidIs kidType kidHost kidBack kidReflect kidMake kidDynamic kidMethod tool toolIs shape shapeBack shapeSame mood caught caughtHost caughtAny caughtByHost caughtThrough caughtOrder closures closureThis closureHost loops words map maps boxed arrays strings nullText property dynamics anon maths types buffer bytes floatOf intOf boolOf castFloat castInt castText castClass castHost textOf mapWalk dynSums dynMixed dynTests nullUse printed bigInts".split(" ");
+		return "wrapAdd wrapEdge wrapSub wrapMul wrapNeg wrapLocal wrapField wrapStatic wrapArray wrapHash wrapHost noWrapFloat shifts divide first firstEarly firstStatic firstEmpty nullInt nullFloat nullBool nullArg missingMap missingItem missingField toInt defaults kid kidFields kidSuper kidDeep kidIs kidType kidHost kidBack kidReflect kidMake kidDynamic kidMethod tool toolIs shape shapeBack shapeSame mood caught caughtHost caughtAny caughtByHost caughtThrough caughtOrder closures closureThis closureHost loops words map maps boxed arrays strings nullText property dynamics anon maths types buffer bytes floatOf intOf boolOf castFloat castInt castText castClass castHost textOf mapWalk dynSums dynMixed dynTests nullUse printed bigInts missingNull plainText fieldsOf dynText bigText dynOrder anonText hostText loopVars staticEarly int64 toolOnly castOwn castUsed shapeMake shapeCall hostCount ownError ownErrorAny".split(" ");
 	}
 
 	public static function one(name:String):String

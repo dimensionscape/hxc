@@ -37,7 +37,7 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 		for (r in tree.resources)
 			resource(strings[r.nameId], r.data);
 		// Called by another name, eval runs the source on its own: its names are found faster so
-		code = (js.Syntax.code("(0, eval)({0})", source) : Dynamic)(this, Std.string, global);
+		code = (js.Syntax.code("(0, eval)({0})", source) : Dynamic)(this, hxia.interp.Values.text, global);
 	}
 
 	// A script's own resources join the page's, as hxcpp's cppia adds them to the host's
@@ -157,6 +157,13 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 	// hxcpp's words. Its cppia refuses null too, where a compiled cast gives null back
 	public function badCast():Dynamic
 		throw "Invalid Cast";
+
+	// An object read as an Int: an Int64 gives its low half, anything else 0
+	public function lowInt(v:Dynamic):Int
+		return haxe.Int64.isInt64(v) ? (v : haxe.Int64).low : 0;
+
+	public function int64(v:Dynamic):Dynamic
+		return Std.isOfType(v, Float) ? haxe.Int64.ofInt(v) : v;
 
 	// The value a catch sees: what was thrown, out of the exception js carried it in
 	public function raw(e:Dynamic):Dynamic {

@@ -34,9 +34,9 @@ class CppStringBuf {
 		if (charBuf != null)
 			flush();
 		if (b == null)
-			b = [Std.string(x)];
+			b = [hxia.interp.Values.text(x)];
 		else
-			b.push(Std.string(x));
+			b.push(hxia.interp.Values.text(x));
 	}
 
 	public function addSub(s:String, pos:Int, ?len:Int):Void
