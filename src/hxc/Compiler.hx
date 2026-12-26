@@ -1598,13 +1598,15 @@ class Compiler {
 			// read of its result local, and inline constructors consume exactly that read to splice the
 			// block flat. Dropping the read earlier would leave a nested value-typed block for DCE to mark.
 			hxc.typing.Finalization.run(ctx);
-			// A fully-typed compile that populates the cache caches its modules into the process cache,
-			// activating server/module and server/type lookups for later requests in the same process. Both
-			// flags hold outside display runs, and a JSON diagnostics request sets them again, being a
-			// whole-program report compilation; the LEGACY diagnostics request does not populate the cache.
-			// A compilation that ERRORED is not cached, so its half-typed modules are not offered to the
-			// next request.
-			if (!ctx.hasError() && (ctx.displaySpec == null || (isDisplay(ctx, "diagnostics") && ctx.jsonRpcId != null))) {
+			// A fully-typed compile that populates the cache caches its modules into the process cache,
+			// activating server/module and server/type lookups for later requests in the same process. Both
+			// flags hold outside display runs, and a JSON diagnostics request sets them again, being a
+			// whole-program report compilation; the LEGACY diagnostics request does not populate the cache.
+			// A compilation that ERRORED is not cached, so its half-typed modules are not offered to the
+			// next request, and an error of a filter or of the generator is found again. A compilation
+			// caches where it ends; a diagnostics request answers from the filters, so it caches here.
+			function cacheContext():Void {
+				if (ctx.hasError()) return;
 				hxc.context.DisplayJson.cache.cacheContext(ctx);
 				// The modules of the com being finished are cached, and the MACRO com is one of those (a
 				// fresh one per compilation). Its modules carry the macro signature, so they land in that
@@ -1613,6 +1615,7 @@ class Compiler {
 				if (mw != null) hxc.context.DisplayJson.cache.cacheContext(mw);
 				hxc.compiler.ServerMessage.cachedModules(ctx, "", ctx.modules.length);
 			}
+			if (isDisplay(ctx, "diagnostics") && ctx.jsonRpcId != null) cacheContext();
 			if (!isDisplay(ctx, "diagnostics")) abortOnDiagnostics(ctx, platform);
 			// The --xml / --json type descriptions are written after typing but before the target
 			// generation, and are not gated on --no-output.
@@ -1729,6 +1732,7 @@ class Compiler {
 				var r = runCommand(ctx, c);
 				if (r != 0) throw "Command failed with error " + r;
 			}
+			if (ctx.displaySpec == null) cacheContext();
 		} catch (mj:hxc.context.DisplayJson.JsonDisplayOutput) {
 			// Sending a json result raises a completion answer, so a macro that sent one ends the request
 			// there and the compilation answers nothing further.
