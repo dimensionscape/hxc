@@ -103,3 +103,4 @@ hostCount	6 host b plain true
 ownError	bad3 true
 ownErrorAny	bad true
 stepped	10 9 10 9 10 1 0 1073741824 3 2 5 4 -2147483648 2147483647 2147483647 -2147483648 1.5 0.5 1.5 0
+beforeSuper	7 1.5 false null 0; 3 2.5 false early 0; 0 0 true null 0; 0 0 false null 4; 7 1.5; 0 0

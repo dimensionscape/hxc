@@ -282,19 +282,37 @@ class JsDirect {
 		if (c.superName == null || !typer.classes.exists(c.superName))
 			return;
 		for (f in d.fields)
-			if (f.kind == "function" && f.body != null && strings[f.ints[2]] == "new") {
-				var body = f.body.kids[f.body.kids.length - 1];
-				for (k in body.kids) {
-					if (k.op == "CALLSUPERNEW")
-						return;
-					stores(k, c.superName);
-				}
-			}
+			if (f.kind == "function" && f.body != null && strings[f.ints[2]] == "new")
+				beforeSuper(f.body.kids[f.body.kids.length - 1], c.superName);
+	}
+
+	// Notes what a constructor may store in the order it runs, as far as its super constructor's call.
+	// Answers whether that call was made on every way through.
+	function beforeSuper(n:OpNode, from:String):Bool {
+		return switch (n.op) {
+			case "CALLSUPERNEW":
+				for (k in n.kids)
+					stores(k, from);
+				true;
+			case "BLOCK":
+				for (k in n.kids)
+					if (beforeSuper(k, from))
+						return true;
+				false;
+			case "IFELSE":
+				stores(n.kids[0], from);
+				var yes = beforeSuper(n.kids[1], from), no = beforeSuper(n.kids[2], from);
+				yes && no;
+			case _:
+				stores(n, from);
+				false;
+		};
 	}
 
 	function stores(n:OpNode, from:String):Void {
-		if (n.op == "SET" && n.kids[0].op == "FTHISINST") {
-			var name = strings[n.kids[0].ints[1]];
+		// Read or written, by `=` or by `+=`: a field named this early is rare enough not to ask
+		if (n.op == "FTHISINST" || n.op == "FTHISNAME") {
+			var name = strings[n.ints[1]];
 			var c = typer.classes.get(from);
 			while (c != null) {
 				if (c.fields.exists(name))

@@ -316,13 +316,14 @@ class Gaps
 		var out = [a--, a++, a, --a, ++a, l[0]--, l[0], l[1]++, o.n--, o.n++, kept--, kept, low--, low, high++, high];
 		return out.join(" ") + " " + (f--) + " " + (f++) + " " + f + " " + 255 * l[0]--;
 	}
+	public static function beforeSuper():String return [for (w in 0...4) new Branched(w).show()].join("; ") + "; " + new Marked(true).show() + "; " + new Marked(false).show();
 	public static function hostCount():String { var b = new HostBase("b"); b.count += 2; b.add(1); return b.count + " " + b.hello() + " " + (b.count == 6); }
 	public static function ownError():String { try { throw new Oops("bad", 3); } catch (e:Oops) return e.message + e.code + " " + Std.isOfType(e, haxe.Exception); return "no"; }
 	public static function ownErrorAny():String { try { throw new Oops("bad", 3); } catch (e:haxe.Exception) return e.message + " " + Std.isOfType(e, Oops); return "no"; }
 
 	public static function names():Array<String>
 	{
-		return "wrapAdd wrapEdge wrapSub wrapMul wrapNeg wrapLocal wrapField wrapStatic wrapArray wrapHash wrapHost noWrapFloat shifts divide first firstEarly firstStatic firstEmpty nullInt nullFloat nullBool nullArg missingMap missingItem missingField toInt defaults kid kidFields kidSuper kidDeep kidIs kidType kidHost kidBack kidReflect kidMake kidDynamic kidMethod tool toolIs shape shapeBack shapeSame mood caught caughtHost caughtAny caughtByHost caughtThrough caughtOrder closures closureThis closureHost loops words map maps boxed arrays strings nullText property dynamics anon maths types buffer bytes floatOf intOf boolOf castFloat castInt castText castClass castHost textOf mapWalk dynSums dynMixed dynTests nullUse printed bigInts missingNull plainText fieldsOf dynText bigText dynOrder anonText hostText loopVars staticEarly int64 toolOnly castOwn castUsed shapeMake shapeCall hostCount ownError ownErrorAny stepped".split(" ");
+		return "wrapAdd wrapEdge wrapSub wrapMul wrapNeg wrapLocal wrapField wrapStatic wrapArray wrapHash wrapHost noWrapFloat shifts divide first firstEarly firstStatic firstEmpty nullInt nullFloat nullBool nullArg missingMap missingItem missingField toInt defaults kid kidFields kidSuper kidDeep kidIs kidType kidHost kidBack kidReflect kidMake kidDynamic kidMethod tool toolIs shape shapeBack shapeSame mood caught caughtHost caughtAny caughtByHost caughtThrough caughtOrder closures closureThis closureHost loops words map maps boxed arrays strings nullText property dynamics anon maths types buffer bytes floatOf intOf boolOf castFloat castInt castText castClass castHost textOf mapWalk dynSums dynMixed dynTests nullUse printed bigInts missingNull plainText fieldsOf dynText bigText dynOrder anonText hostText loopVars staticEarly int64 toolOnly castOwn castUsed shapeMake shapeCall hostCount ownError ownErrorAny stepped beforeSuper".split(" ");
 	}
 
 	public static function one(name:String):String
@@ -331,4 +332,59 @@ class Gaps
 	}
 
 	static function main():Void {}
+}
+
+// What a class sets before it calls its super constructor stays set, whichever way it gets there
+class Rooted
+{
+	public var a:Int;
+	public var b:Float;
+	public var c:Bool;
+	public var word:String;
+	public var sum:Int;
+	public function new() {}
+	function mark():Void { a = 7; b = 1.5; }
+	public function show():String return a + " " + b + " " + c + " " + word + " " + sum;
+}
+
+class Branched extends Rooted
+{
+	public function new(way:Int)
+	{
+		if (way == 0)
+		{
+			super();
+			a++;
+			mark();
+		}
+		else if (way == 1)
+		{
+			a = 3;
+			word = "early";
+			super();
+			b = 2.5;
+		}
+		else if (way == 3)
+		{
+			sum += 4;
+			super();
+		}
+		else super();
+		if (way == 2) c = true;
+	}
+}
+
+// Apart from the classes above, since a method called early may store to any field of its base
+class Markable
+{
+	public var a:Int;
+	public var b:Float;
+	public function new() {}
+	function mark():Void { a = 7; b = 1.5; }
+	public function show():String return a + " " + b;
+}
+
+class Marked extends Markable
+{
+	public function new(on:Bool) { if (on) mark(); super(); }
 }
