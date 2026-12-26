@@ -191,9 +191,10 @@ class Compiler {
 			ctx.addDiagnostic(text, Position.nullPos);
 			flushPendingMessages(ctx);
 		} else {
-			Sys.stderr().writeString(text + "\n");
+			answerOut(text + "\n");
 		}
-		hxc.compiler.HostRuntime.exit(1);
+		// In a request this ends the request alone: the server answers and waits for the next.
+		exitRequest(1);
 	}
 
 	// The wait loop: length-prefixed request/response over stdin/stderr; each request is one
@@ -512,8 +513,10 @@ class Compiler {
 			// A non-zero exit code marks the compile failed, then the accumulated messages are FLUSHED
 			// before the code is returned. The macro that exits has usually queued the warnings saying why.
 			var c = argFailureCtx;
+			// An error reported before a Sys.exit(0) still fails the request.
+			var failedRequest = requestOutput != null && c != null && c.hasError();
 			if (c != null) flushPendingMessages(c);
-			hxc.compiler.HostRuntime.exit(se.code);
+			exitRequest(se.code == 0 && failedRequest ? 1 : se.code);
 		}
 		catch (af:ArgFailure) fatalArgError(af.message)
 		catch (e:hxc.core.JsonRpc.InvalidArgument) fatalArgError(e.message, false)
@@ -521,6 +524,7 @@ class Compiler {
 	}
 
 	static function runInner(args:Array<String>):Void {
+		argFailureCtx = null;
 		hxc.core.BinaryStdio.set();
 		// The mono seams (create, bind, classify) route through TypeUnification; without this
 		// the printer's constraint rendering sees the CUnknown stub and drops " : Constraint".
