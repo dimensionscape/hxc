@@ -24,6 +24,9 @@ permissions:
 
 env:
   CONFORMANCE_COMMIT: e8b1a642e79f27a5525f6ee2b7b4eb6387b7318f
+  # libhxcpp 6.1.0, whose cppia gives the answers that hxia is held to. hxc itself is built with another
+  # commit, which the build-hxc action names.
+  HXIA_HXCPP_COMMIT: 2953cdf5309c67153736b23c34f41c48aa80fbc6
 
 jobs:
   build:
@@ -150,6 +153,47 @@ jobs:
           EOF
           cd bin && java -jar unit.jar | tee "$RUNNER_TEMP/jvm.log"
           grep -q "ALL TESTS OK" "$RUNNER_TEMP/jvm.log"
+
+  hxia:
+    name: hxia
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: t
+        uses: ./.github/actions/setup-tests
+        with:
+          artifact: hxc-linux-x64
+          conformance-commit: ${{ env.CONFORMANCE_COMMIT }}
+
+      - name: Install libhxcpp
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/hxcpp" && cd "$RUNNER_TEMP/hxcpp"
+          git init -q && git remote add origin https://github.com/openfl/libhxcpp.git
+          git fetch -q --depth 1 origin "$HXIA_HXCPP_COMMIT" && git checkout -q FETCH_HEAD
+          haxelib dev hxcpp "$RUNNER_TEMP/hxcpp"
+          cd tools/hxcpp && haxe compile.hxml
+
+      - name: Build the reference host
+        run: bash tests/hxia/build-oracle.sh
+
+      # expected.txt is the reference's answers, so a change in it is either libhxcpp's or the compiler's.
+      - name: A script compiled by Haxe
+        shell: bash
+        run: |
+          bash tests/hxia/run.sh
+          git diff --exit-code tests/hxia/expected.txt
+          bash tests/hxia/build-cpp.sh
+
+      - name: A script compiled by hxc
+        shell: bash
+        run: |
+          HXC="${{ steps.t.outputs.hxc }}" bash tests/hxia/run.sh
+          git diff --exit-code tests/hxia/expected.txt
+          cd tests/hxia && ./build/cpp/Tiers build/gaps.cppia expected.txt
 
   haxe-suites:
     name: Haxe's suites

@@ -83,6 +83,11 @@ class Tiers
 		var lines = StringTools.replace(text, "\r", "").split("\n").filter(l -> l != "");
 		var tiers = args[2] != null ? args[2].split(",") : #if js ["direct", "T1", "T3"] #else ["T3"] #end;
 		var bad = 0;
+		if (lines.length == 0)
+		{
+			say("no answers in " + args[1]);
+			bad++;
+		}
 		for (tier in tiers)
 		{
 			var failed = [];
