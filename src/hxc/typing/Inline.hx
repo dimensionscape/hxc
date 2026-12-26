@@ -21,6 +21,11 @@ private class InlineBail extends haxe.Exception {
 	}
 }
 
+private typedef InlineConfig = {
+	map:T->T,
+	bind:(params:Array<TExpr>, supplied:Int)->Void
+}
+
 // Compile-time expansion of inline-function calls. It handles expression-bodied inline
 // functions (single or final return, no early returns, no nested switch/try/closures, no type
 // parameters): arguments and `this` bind to fresh locals and the body is substituted in place.
@@ -131,9 +136,10 @@ class Inline {
 		// a mutation of `this` must write back to an lvalue receiver.
 		var absMember = TypeFunctions.hasClassFieldFlag(cf, CfImpl);
 		var absThisArg = absMember && cf.name != "_new";
-		var mapType = buildMapType(c, cf, ethis, params, tret);
+		var config = inlineConfig(c, cf, ethis, params, tret, p);
 		// Collapse the arguments matching a trailing haxe.Rest parameter into one value.
-		params = inlineRestParams(ctx, tf, params, mapType == null ? (function(t) return t) : mapType, p);
+		params = inlineRestParams(ctx, tf, params, config == null ? (function(t) return t) : config.map, p);
+		var supplied = params.length;
 		// An omitted trailing optional argument binds to null and falls back to its default; the call
 		// already type-checked, so a missing trailing argument is optional.
 		if (params.length < tf.args.length) {
@@ -148,7 +154,7 @@ class Inline {
 		if (cfStack.indexOf(cf) >= 0) return null;
 		cfStack.push(cf);
 		depth++;
-		var r = try doInline(ctx, tf, ethis, isStatic, params, tret, absMember, mapType, p, absThisArg, false, recv) catch (b:InlineBail) {
+		var r = try doInline(ctx, tf, ethis, isStatic, params, supplied, tret, absMember, config, p, absThisArg, false, recv) catch (b:InlineBail) {
 			// A forced inline of a normal method with an early return cannot fall back to a
 			// call; it is reported at the call.
 			if (forceInline && b.notFinalReturn && !cf.kind.match(Method(MethInline))) {
@@ -232,8 +238,9 @@ class Inline {
 		}
 		var absMember = TypeFunctions.hasClassFieldFlag(cf, CfImpl);
 		var absThisArg = absMember && cf.name != "_new";
-		var mapType = buildMapType(c, cf, ethis, params, tret);
-		params = inlineRestParams(ctx, tf, params, mapType == null ? (function(t) return t) : mapType, p);
+		var config = inlineConfig(c, cf, ethis, params, tret, p);
+		params = inlineRestParams(ctx, tf, params, config == null ? (function(t) return t) : config.map, p);
+		var supplied = params.length;
 		// An argument the call did not supply binds to its default, or to null at the argument's own
 		// position when it has none. There is no arity guard: bailing here would leave an inline
 		// constructor with an optional argument uninlined, which would then keep the inline constructor
@@ -249,7 +256,7 @@ class Inline {
 		if (cfStack.indexOf(cf) >= 0) return null;
 		cfStack.push(cf);
 		depth++;
-		var r = try doInline(ctx, tf, ethis, ethis == null, params, tret, absMember, mapType, p, absThisArg, selfCallingClosure, ethis) catch (_:InlineBail) null
+		var r = try doInline(ctx, tf, ethis, ethis == null, params, supplied, tret, absMember, config, p, absThisArg, selfCallingClosure, ethis) catch (_:InlineBail) null
 			catch (e:Dynamic) { depth--; cfStack.pop(); throw e; };
 		depth--;
 		cfStack.pop();
@@ -327,89 +334,63 @@ class Inline {
 		}
 	}
 
-	// The type substitution for an inline expansion; null when there is nothing to substitute.
-	static function buildMapType(c:Null<TClass>, cf:TClassField, ethis:Null<TExpr>, params:Array<TExpr>, tret:T):Null<T->T> {
-		if (c != null && c.kind.match(KAbstractImpl(_)) && TypeFunctions.hasClassFieldFlag(cf, CfImpl)) {
-			var t = cf.name == "_new" ? tret : (params.length > 0 ? params[0].type : null);
-			if (t == null) return null;
-			return switch (TypeFunctions.follow(t)) {
-				case TAbstract(a, pl) if (a.params.length > 0 || cf.params.length > 0):
-					var aParams = a.params, cfParams = cf.params;
-					var monos:TParams = [for (_ in cfParams) TypeFunctions.mkMono()];
-					var map = function(tt:T):T return TypeFunctions.applyParams(aParams, pl, TypeFunctions.applyParams(cfParams, monos, tt));
-					// Building the substitution does not bind the fresh method monomorphs: they are bound
-					// by unifying
-					// the mapped signature against the ACTUAL arguments, done here when the method has type
-					// parameters.
-					// For an abstract implementation method the FIRST argument is replaced by
-					// `map(a.thisType)`, since
-					// the receiver is the abstract while the parameter is its underlying type. Without this
-					// an
-					// abstract's own generic method leaves its parameters as unbound monomorphs that close
-					// to Dynamic.
-					if (cfParams.length > 0 && cf.name != "_new") switch (TypeFunctions.follow(cf.type)) {
-						case TFun(sig) if (sig.args.length == params.length && params.length > 0):
-							var tl:Array<hxc.core.Type.TSignatureArg> = [
-								for (i in 0...params.length)
-									{name: "", opt: false, t: i == 0 ? map(a.thisType) : params[i].type}
-							];
-							try hxc.core.TypeUnification.unifyDefault(map(cf.type), TFun({args: tl, ret: tret}))
-							catch (_:haxe.Exception) {}
-						case _:
-					}
-					map;
-				case _: null;
-			}
-		}
+	// The substitution an inline expansion applies to its body's types, over fresh monomorphs for the
+	// method's own parameters, and the unification that binds them. Null when the callee has no type
+	// parameters.
+	static function inlineConfig(c:Null<TClass>, cf:TClassField, ethis:Null<TExpr>, params:Array<TExpr>, tret:T, p:Position):Null<InlineConfig> {
+		var cfParams = cf.params;
+		var monos:TParams = [for (_ in cfParams) TypeFunctions.mkMono()];
 		var ps:TypeParams = [];
 		var ts:TParams = [];
-		function collect(c2:TClass, pl:TParams):Void {
-			ps = ps.concat(c2.params);
-			ts = ts.concat(pl);
-			if (c2.superClass != null) {
-				var spl = switch (TypeFunctions.applyParams(c2.params, pl, TInst(c2.superClass.c, c2.superClass.params))) {
-					case TInst(_, pl2): pl2;
-					case _: [];
-				};
-				collect(c2.superClass.c, spl);
-			}
-		}
-		if (ethis != null) switch (TypeFunctions.follow(ethis.type)) {
-			case TInst(c2, pl):
-				switch (c2.kind) {
-					case KTypeParameter(ctl):
+		var implOf = c == null || !TypeFunctions.hasClassFieldFlag(cf, CfImpl) ? null : switch (c.kind) { case KAbstractImpl(a): a; case _: null; };
+		var host = implOf == null ? null : cf.name == "_new" ? tret : params.length > 0 ? params[0].type : null;
+		var map:Null<T->T> = null;
+		switch (host == null ? null : TypeFunctions.follow(host)) {
+			case TAbstract(a, pl):
+				if (a.params.length == 0 && cfParams.length == 0) return null;
+				map = function(t) return TypeFunctions.applyParams(a.params, pl, TypeFunctions.applyParams(cfParams, monos, t));
+			case _:
+				// The class's parameters, its parents' among them, or those of a type parameter's constraints.
+				function collect(c2:TClass, pl:TParams):Void {
+					ps = ps.concat(c2.params);
+					ts = ts.concat(pl);
+					if (c2.superClass != null) {
+						var spl = switch (TypeFunctions.applyParams(c2.params, pl, TInst(c2.superClass.c, c2.superClass.params))) {
+							case TInst(_, pl2): pl2;
+							case _: [];
+						};
+						collect(c2.superClass.c, spl);
+					}
+				}
+				if (ethis != null) switch (TypeFunctions.follow(ethis.type)) {
+					case TInst({kind: KTypeParameter(ctl)}, _):
 						for (ct in ctl) switch (TypeFunctions.follow(ct)) {
 							case TInst(c3, pl3): collect(c3, pl3);
 							case _:
 						}
-					case _: collect(c2, pl);
+					case TInst(c2, pl): collect(c2, pl);
+					case _:
 				}
-			case _:
+				ps = ps.concat(cfParams);
+				ts = ts.concat(monos);
+				if (ps.length == 0) return null;
+				map = function(t) return TypeFunctions.applyParams(ps, ts, t);
 		}
-		if (cf.params.length > 0) {
-			var methodMonos:TParams = [for (_ in cf.params) TypeFunctions.mkMono()];
-			ps = ps.concat(cf.params);
-			ts = ts.concat(methodMonos);
-			// Bind the method's own type parameters from the actual arguments: a using/static call like
-			// address<T>(Array<T>) infers T from its argument, so map cf.type's arg types through the
-			// substitution so far and unify each against the passed argument. Without this the method
-			// type params stay open monomorphs and render as Dynamic (a Pointer<T> becomes Pointer<Dynamic>).
-			var mapSoFar = function(tt:T):T return TypeFunctions.applyParams(ps, ts, tt);
-			switch (TypeFunctions.follow(cf.type)) {
-				case TFun(sig):
-					for (i in 0...params.length) if (i < sig.args.length)
-						try hxc.core.TypeUnification.unifyDefault(params[i].type, mapSoFar(sig.args[i].t)) catch (_:haxe.Exception) {};
-					// Also bind a RETURN-only method type parameter from the (already inferred) return type,
-					// so a generic function whose type parameter appears only in its result - e.g.
-					// cpp.Stdlib.malloc<T>:cpp.Pointer<T> - infers T instead of leaving it Dynamic.
-					if (tret != null)
-						try hxc.core.TypeUnification.unifyDefault(tret, mapSoFar(sig.ret)) catch (_:haxe.Exception) {};
-				case _:
-			}
+		// The mapped signature unifies with the call's own, the result before the arguments, once the
+		// expansion has been compared with the expected type. An argument the call leaves out counts as an
+		// optional one of any type.
+		function bind(params:Array<TExpr>, supplied:Int):Void {
+			if (implOf != null && cf.name == "_new") return;
+			var args:Array<hxc.core.Type.TSignatureArg> = [
+				for (i in 0...params.length) i < supplied ? {name: "", opt: false, t: params[i].type} : {name: "", opt: true, t: TypeFunctions.mkMono()}
+			];
+			// An implementation method's first parameter is the type under the abstract, its argument the
+			// abstract.
+			if (implOf != null && args.length > 0) args[0].t = map(implOf.thisType);
+			try hxc.core.TypeUnification.unifyDefault(map(cf.type), TFun({args: args, ret: tret}))
+			catch (ue:hxc.core.TypeUnification.UnifyError) throw new TypingError(hxc.core.TPrinting.betterErrorMessage(ue.errors), p);
 		}
-		if (ps.length == 0) return null;
-		var psf = ps, tsf = ts;
-		return function(tt:T):T return TypeFunctions.applyParams(psf, tsf, tt);
+		return {map: map, bind: bind};
 	}
 
 	// Substitute the callee's type parameters throughout an inlined tree; original call-argument
@@ -495,7 +476,7 @@ class Inline {
 		return f(root);
 	}
 
-	static function doInline(ctx:TyperContext, tf:TFunc, ethis:Null<TExpr>, isStatic:Bool, params:Array<TExpr>, tret:T, absMember:Bool, mapType:Null<T->T>, p:Position, absThisArg:Bool, selfCallingClosure:Bool = false, ?recv:TExpr):TExpr {
+	static function doInline(ctx:TyperContext, tf:TFunc, ethis:Null<TExpr>, isStatic:Bool, params:Array<TExpr>, supplied:Int, tret:T, absMember:Bool, config:Null<InlineConfig>, p:Position, absThisArg:Bool, selfCallingClosure:Bool = false, ?recv:TExpr):TExpr {
 		// `inlinerLocals` records the locals this inline declares, so a read of one takes the
 		// mapped position while a caller value stays verbatim. It has to be scoped to the current inline:
 		// a local an OUTER inline created is, from an inner one's point of view, an ordinary caller
@@ -507,7 +488,7 @@ class Inline {
 		inlinerLocals = new Map();
 		inlineIfCalled = new Map();
 		deferredFunctionSubst = new Map();
-		var r = try doInlineScoped(ctx, tf, ethis, isStatic, params, tret, absMember, mapType, p, absThisArg, selfCallingClosure, recv)
+		var r = try doInlineScoped(ctx, tf, ethis, isStatic, params, supplied, tret, absMember, config, p, absThisArg, selfCallingClosure, recv)
 			catch (e:Dynamic) {
 				inlinerLocals = savedInlinerLocals;
 				inlineIfCalled = savedInlineIfCalled;
@@ -520,7 +501,7 @@ class Inline {
 		return r;
 	}
 
-	static function doInlineScoped(ctx:TyperContext, tf:TFunc, ethis:Null<TExpr>, isStatic:Bool, params:Array<TExpr>, tret:T, absMember:Bool, mapType:Null<T->T>, p:Position, absThisArg:Bool, selfCallingClosure:Bool = false, ?recv:TExpr):TExpr {
+	static function doInlineScoped(ctx:TyperContext, tf:TFunc, ethis:Null<TExpr>, isStatic:Bool, params:Array<TExpr>, supplied:Int, tret:T, absMember:Bool, config:Null<InlineConfig>, p:Position, absThisArg:Bool, selfCallingClosure:Bool = false, ?recv:TExpr):TExpr {
 		var subst = new Map<Int, TExpr>();
 		var binds:Array<TExpr> = [];
 		var tvoid = ctx.com.basic.tvoid;
@@ -687,9 +668,7 @@ class Inline {
 					// position, so each runtime default check sits on the argument it guards, not on the call.
 					var dp = param.pos;
 					var dfltAt = TypeFunctions.mk(dflt.expr, dflt.type, dp);
-					var ve = TypeFunctions.mk(TLocal(nv), nv.type, dp);
-					var cond = TypeFunctions.mk(TBinop(OpEq, ve, TypeFunctions.mk(TConst(TNull), nv.type, dp)), ctx.com.basic.tbool, dp);
-					defaultChecks.unshift(TypeFunctions.mk(TIf(cond, TypeFunctions.mk(TBinop(OpAssign, ve, dfltAt), nv.type, dp), null), tvoid, dp));
+					defaultChecks.unshift(TexprTools.setDefault(ctx.com.basic, nv, dfltAt, dp));
 				}
 			}
 		}
@@ -704,9 +683,19 @@ class Inline {
 		var keepPositions = selfCallingClosure || ctx.com.defines.rawDefined("keep_inline_positions");
 		// The return-type rule consults the inlined function's declared return type; scope it to
 		// this body map (save/restore so a nested inline restores the outer value).
-		var savedRetType = inlineFuncRetType;
+		var savedRetType = inlineFuncRetType, savedDeclared = bodyDeclared, savedRead = bodyRead;
 		inlineFuncRetType = tf.type;
-		var value = inlineParams(inlineBody(ctx, tf.expr, subst, vthis, ethis, p, keepPositions, absMember));
+		bodyDeclared = null;
+		bodyRead = null;
+		var mapped = try inlineBody(ctx, tf.expr, subst, vthis, ethis, p, keepPositions, absMember) catch (e:Dynamic) {
+			bodyDeclared = savedDeclared;
+			bodyRead = savedRead;
+			throw e;
+		};
+		var declaredHere = bodyDeclared, readHere = bodyRead;
+		bodyDeclared = savedDeclared;
+		bodyRead = savedRead;
+		var value = inlineParams(mapped);
 		inlineFuncRetType = savedRetType;
 		if (absMember) checkAbstractWrite(value, p);
 		// A single-expression block unwraps to its expression only when the body returned a
@@ -740,10 +729,39 @@ class Inline {
 			// wrote, not on the macro's own source line.
 			TypeFunctions.mk(TBlock(binds.concat(bodyEls)), tret, bindPos);
 		};
-		// The wrap check reads the followed type before the type map substitutes parameters, so an
-		// inlined body typed as an open mono or a raw type parameter casts even when the substituted type
-		// equals tret (the cpp output keeps `cast unsafeGet(...)` for Vector.get<String>).
-		var preMapType = result.type;
+		// With no bindings the value stands alone: it keeps its own type when that equals the expected
+		// return, and gets a cast otherwise.
+		if (binds.length == 0) {
+			if (!hasReturnValue) {
+				// A body without a value return keeps its block, retyped to
+				// the return type; a bare statement gains one. No cast on this path.
+				result = switch (result.expr) {
+					case TBlock(_): TypeFunctions.mk(result.expr, tret, result.pos);
+					case _: TypeFunctions.mk(TBlock([result]), tret, result.pos);
+				};
+			} else {
+				// A body typed as an open mono or a raw type parameter is accepted bare only for a Void
+				// return, even when the substituted type equals tret (Vector.get<String> keeps its `cast
+				// unsafeGet(...)` in C++). Anything else compares its MAPPED type to tret with
+				// EqDoNotFollowNull on static targets (EqStrict elsewhere), the method's own parameters not
+				// bound yet.
+				var needsCast = switch (TypeFunctions.follow(result.type)) {
+					case TMono(_) | TInst({kind: KTypeParameter(_)}, _):
+						!TypeFunctions.follow(tret).match(TAbstract({path: {pack: [], name: "Void"}}, _));
+					case _:
+						try {
+							hxc.core.TypeUnification.typeEqKind(ctx.com.platformConfig.isStatic ? EqDoNotFollowNull : EqStrict,
+								config != null ? config.map(result.type) : result.type, tret);
+							false;
+						} catch (_:hxc.core.TypeUnification.UnifyError) true;
+				};
+				// The cast wraps at the position of the value being cast, not the call site: the cast
+				// prints
+				// nothing, so at p it would emit a stray source mapping.
+				if (needsCast) result = TypeFunctions.mk(TCast(result, null), tret, result.pos);
+			}
+		}
+		if (config != null) config.bind(params, supplied);
 		// Map every inlined body, using the identity map for an unparameterized callee. The traversal
 		// re-resolves TField against its substituted receiver; skipping it can leave FAnon access on a
 		// concrete class until analyzer cleanup, too late for expression reduction and inlining. Only the
@@ -751,48 +769,11 @@ class Inline {
 		// anonymous structures fresh identities, so unsafe-cast reduction preserves casts on an inlined
 		// method's receiver.
 		var skipExprs = params.copy();
-		result = mapInlinedTypes(ctx, mapType != null ? mapType : function(t:T):T return t, skipExprs, result);
-		// The finalize below (the retyped block, the wrap's cast) belongs BEFORE the type map, so
-		// those nodes' `tret` maps with the rest of the body - and applying params follows a bound
-		// monomorph, so a cast typed Null<V> with V bound to Int comes out Null<Int>, which
-		// unsafe-cast reduction then sees is the type it holds. Built after the mapping, they have
-		// to take the mapped type themselves.
-		var mappedTret = mapType != null ? mapType(tret) : tret;
-		// With no bindings the value stands alone: it keeps its own (substituted) type when that
-		// equals the expected return, and gets a cast otherwise.
-		if (binds.length == 0) {
-			if (!hasReturnValue) {
-				// A body without a value return keeps its block, retyped to
-				// the return type; a bare statement gains one. No cast on this path.
-				result = switch (result.expr) {
-					case TBlock(_): TypeFunctions.mk(result.expr, mappedTret, result.pos);
-					case _: TypeFunctions.mk(TBlock([result]), mappedTret, result.pos);
-				};
-			} else {
-				// A mono/type-param body is accepted bare only for a
-				// Void return; otherwise it casts. Anything else compares the MAPPED type to
-				// tret with EqDoNotFollowNull on static targets (EqStrict elsewhere).
-				var needsCast = switch (TypeFunctions.follow(preMapType)) {
-					case TMono(_) | TInst({kind: KTypeParameter(_)}, _):
-						!TypeFunctions.follow(tret).match(TAbstract({path: {pack: [], name: "Void"}}, _));
-					case _:
-						try {
-							hxc.core.TypeUnification.typeEqKind(
-								ctx.com.platformConfig.isStatic ? EqDoNotFollowNull : EqStrict, result.type, tret);
-							false;
-						} catch (_:Dynamic) true;
-				};
-				// The cast wraps at the position of the value being cast, not the call site: the cast
-				// prints
-				// nothing, so at p it would emit a stray source mapping.
-				if (needsCast) result = TypeFunctions.mk(TCast(result, null), mappedTret, result.pos);
-			}
-		}
+		result = mapInlinedTypes(ctx, config != null ? config.map : function(t:T):T return t, skipExprs, result);
 		// A constant-initialized local this inline bound, with no remaining use, drops to an empty block
 		// (expression reduction's no-op filter strips it from block element lists). Covers the null
-		// receiver a multiType @:to cast is called with (the `var t = null` of Map's toIntMap).
-		// Eligibility is restricted to the binds; body-declared clones live in subst values
-		// indistinguishably from substituted caller locals, so they stay exempt.
+		// receiver a multiType @:to cast is called with (the `var t = null` of Map's toIntMap). The vars
+		// the body itself declares count too, their reads noted while the body is mapped.
 		var inlineVars = new Map<Int, Bool>();
 		for (b in binds) switch (b.expr) {
 			case TVarExpr(v, _): inlineVars.set(v.id, true);
@@ -810,7 +791,8 @@ class Inline {
 		countLocals(result);
 		function dropUnusedVars(e:TExpr):TExpr {
 			return switch (e.expr) {
-				case TVarExpr(v, {expr: TConst(_)}) if (inlineVars.exists(v.id) && !used.exists(v.id)):
+				case TVarExpr(v, {expr: TConst(_)}) if ((inlineVars.exists(v.id) && !used.exists(v.id))
+						|| (declaredHere != null && declaredHere.exists(v.id) && (readHere == null || !readHere.exists(v.id)))):
 					TypeFunctions.mk(TBlock([]), e.type, e.pos);
 				case _: TexprTools.mapExpr(dropUnusedVars, e);
 			}
@@ -1225,6 +1207,10 @@ class Inline {
 		return real == null ? v.name : real;
 	}
 
+	// The vars the body being inlined declares, by their copies' ids, and those of them it reads or writes.
+	static var bodyDeclared:Null<Map<Int, Bool>> = null;
+	static var bodyRead:Null<Map<Int, Bool>> = null;
+
 	// A fresh local named and kinded by declareName, keeping the original's extra and its
 	// metadata less @:this.
 	static function declareVar(v:TVar):TVar {
@@ -1283,7 +1269,11 @@ class Inline {
 					// value keeps its own position verbatim.
 					var read = switch (se.expr) {
 						case TLocal(sv) if (inlinerLocals.exists(sv.id)):
-							TypeFunctions.mk(se.expr, se.type, keepPositions ? e.pos : inlinePos);
+							if (bodyRead == null) bodyRead = new Map();
+							bodyRead.set(sv.id, true);
+							// The read keeps its own type, which need not be the var's: a multiType
+							// receiver stays typed as its specialization.
+							TypeFunctions.mk(se.expr, e.type, keepPositions ? e.pos : inlinePos);
 						// A function expression inlined at a read has its locals duplicated, so each read
 						// declares
 						// its own - in inlineParams, after the map.
@@ -1332,10 +1322,11 @@ class Inline {
 			case TArrayDecl(vals): TArrayDecl([for (x in vals) m(x)]);
 			case TCall(se = {expr: TField(_, FStatic({path: {pack: [], name: "Std"}}, {name: "string"}))}, [sp]):
 				// When substitution changes the argument's type (an abstract flowing into a scalar param),
-				// cast it back so Std.string keeps the parameter's static-type semantics.
+				// cast it back so Std.string keeps the parameter's static-type semantics. The cast stands
+				// where the read stood.
 				var msp = m(sp);
 				if (!hxc.core.TypeUnification.fastEq(TypeFunctions.follow(sp.type), TypeFunctions.follow(msp.type)))
-					msp = TypeFunctions.mk(TCast(msp, null), sp.type, msp.pos);
+					msp = TypeFunctions.mk(TCast(msp, null), sp.type, keepPositions ? sp.pos : inlinePos);
 				TCall(m(se), [msp]);
 			case TCall(e1, ps):
 				// A nested inline call in the body expands too, so a sibling call mutating the
@@ -1370,6 +1361,8 @@ class Inline {
 				// The initializer maps before the var is declared.
 				var meo = eo == null ? null : m(eo);
 				var nv = declareVar(v);
+				if (bodyDeclared == null) bodyDeclared = new Map();
+				bodyDeclared.set(nv.id, true);
 				subst.set(v.id, substLocal(nv, v.pos));
 				TVarExpr(nv, meo);
 			case TBlock(el): TBlock([for (x in el) m(x)]);
