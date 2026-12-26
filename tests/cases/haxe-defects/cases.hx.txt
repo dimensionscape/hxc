@@ -79,3 +79,16 @@ class P {
 ===
 haxe.macro.Ref
 
+--- deprecated-inline-constant-as-a-default-argument
+class A { @:deprecated("use other") public static inline var IV = 3; }
+class P { static function d(a:Int = A.IV) return a; static function main() d(); }
+===
+P.hx:2: characters 37-41 : Warning : (WDeprecated) use other
+
+--- deprecated-inline-constant-as-an-enum-abstract-value
+class A { @:deprecated("use other") public static inline var S = "s"; }
+enum abstract Q(String) { var q1 = A.S; var q2 = "z"; }
+class P { static function main() { var q:Q = q2; switch (q) { case q1: trace(1); case q2: trace(2); } } }
+===
+P.hx:3: characters 68-70 : Warning : (WDeprecated) use other
+P.hx:2: characters 36-39 : Warning : (WDeprecated) use other
