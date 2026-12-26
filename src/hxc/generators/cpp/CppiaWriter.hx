@@ -315,32 +315,59 @@ class CppiaWriter {
 		return size;
 	}
 
-	// Text passes through; binary re-parses each token as an integer and
-	// emits it length-prefixed (1 byte below 254, 254+2 bytes below 65536, else 255+4 bytes).
+	// Text passes through; binary re-parses each token as an integer and emits it length-prefixed (1 byte
+	// below 254, 254+2 bytes below 65536, else 255+4 bytes).
+	// The tokens are split by hand: an EReg here would be compiled again for every write.
 	public function write(str:String):Void {
 		if (asciiOut) {
 			buffer.addString(str);
 		} else {
-			for (tok in ~/[\n\t ]+/g.split(str)) {
-				if (tok == "") continue;
-				var i = Std.parseInt(tok);
-				if (i == null) throw new TypingError("Bad cppia binary token: " + tok, Position.nullPos);
-				if (i >= 0 && i < 254) {
-					buffer.addByte(i & 255);
-				} else if (i >= 0 && i < 65536) {
-					buffer.addByte(254);
-					buffer.addByte(i & 255);
-					buffer.addByte((i >> 8) & 255);
-				} else {
-					buffer.addByte(255);
-					buffer.addByte(i & 255);
-					buffer.addByte((i >> 8) & 255);
-					buffer.addByte((i >> 16) & 255);
-					buffer.addByte((i >> 24) & 255);
+			var pos = 0;
+			var len = str.length;
+			while (pos < len) {
+				var c = str.fastCodeAt(pos);
+				if (isTokenBlank(c)) {
+					pos++;
+					continue;
 				}
+				var start = pos;
+				var negative = c == "-".code;
+				if (negative) pos++;
+				var firstDigit = pos;
+				// Summed below zero so that -2147483648 fits.
+				var sum = 0;
+				while (pos < len) {
+					c = str.fastCodeAt(pos);
+					if (c < "0".code || c > "9".code) break;
+					sum = sum * 10 - (c - "0".code);
+					pos++;
+				}
+				if (pos == firstDigit || (pos < len && !isTokenBlank(c))) {
+					while (pos < len && !isTokenBlank(str.fastCodeAt(pos))) pos++;
+					throw new TypingError("Bad cppia binary token: " + str.substring(start, pos), Position.nullPos);
+				}
+				writeBinaryInt(negative ? sum : -sum);
 			}
 		}
 		justFinishedBlock = false;
+	}
+
+	static inline function isTokenBlank(c:Int):Bool return c == " ".code || c == "\n".code || c == "\t".code;
+
+	function writeBinaryInt(i:Int):Void {
+		if (i >= 0 && i < 254) {
+			buffer.addByte(i & 255);
+		} else if (i >= 0 && i < 65536) {
+			buffer.addByte(254);
+			buffer.addByte(i & 255);
+			buffer.addByte((i >> 8) & 255);
+		} else {
+			buffer.addByte(255);
+			buffer.addByte(i & 255);
+			buffer.addByte((i >> 8) & 255);
+			buffer.addByte((i >> 16) & 255);
+			buffer.addByte((i >> 24) & 255);
+		}
 	}
 
 	public function comment(text:String):Void if (doComment) write("# " + text + "\n");
