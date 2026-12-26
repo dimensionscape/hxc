@@ -691,7 +691,7 @@ class Compiler {
 				case "--server-connect":
 					// Handled before the argument loop; a request's own argument list repeats it.
 					i++;
-				case "--resource" | "-r" | "-resource": addResource(ctx, argValue(args, i++, a));
+				case "--resource" | "-r" | "-resource": addResource(ctx, argValue(args, i++, a), userCp, platform);
 				case "--remap":
 					var spec = argValue(args, i++, a);
 					var sep = spec.indexOf(":");
@@ -4627,17 +4627,36 @@ class Compiler {
 		answerOut(epos + " : " + parts.join("\n" + epos + " : ") + "\n");
 	}
 
-	static function addResource(ctx:Context, spec:String):Void {
+	// The class paths given before the --resource are searched, then the name as it is. The lookup keeps
+	// nothing: the class path is not complete yet.
+	static function findResourceFile(ctx:Context, file:String, userCp:Array<String>, platform:Platform):String {
+		var cp = [for (p in userCp) Setup.addTrailingSlash(p)];
+		cp.reverse();
+		var savedCp = ctx.classPath, savedFiles = ctx.fileLookupCache, savedDirs = ctx.readdirCache, savedPlatform = ctx.platform;
+		ctx.classPath = cp.concat(savedCp);
+		ctx.fileLookupCache = new haxe.ds.StringMap();
+		ctx.readdirCache = new haxe.ds.StringMap();
+		ctx.platform = platform;
+		var found = ModuleLoader.findFileOpt(ctx, file);
+		ctx.classPath = savedCp;
+		ctx.fileLookupCache = savedFiles;
+		ctx.readdirCache = savedDirs;
+		ctx.platform = savedPlatform;
+		return found == null ? file : found;
+	}
+
+	static function addResource(ctx:Context, spec:String, userCp:Array<String>, platform:Platform):Void {
 		var parts = spec.split("@");
 		if (parts.length > 2) throw "Invalid Resource format, expected file@name";
 		var file = parts[0];
 		var name = parts.length == 1 ? file : parts[1];
-		if (ctx.resources.exists(name)) throw "Duplicate resource name " + name;
+		file = findResourceFile(ctx, file, userCp, platform);
 		// A read failure becomes a message that names the file; letting the underlying error out would
 		// print the raw exception value.
 		// The failure is reported PLAIN (ArgFailure); a String thrown here would take the bad-argument
 		// shape instead and come out as `: <msg>.`
 		var bytes = try sys.io.File.getBytes(file) catch (_:Dynamic) throw new ArgFailure("Resource file not found: " + file);
+		if (ctx.resources.exists(name)) throw new ArgFailure("Duplicate resource name " + name);
 		ctx.addResource(name, bytes);
 	}
 }
