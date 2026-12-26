@@ -99,6 +99,8 @@ class ProcessState {
 		hxc.typing.ExprPreprocessing.markedCall = null;
 		hxc.typing.ExprPreprocessing.markedNode = null;
 		hxc.typing.Inline.inlineFuncRetType = null;
+		hxc.typing.Inline.bodyDeclared = null;
+		hxc.typing.Inline.bodyRead = null;
 		hxc.typing.Matcher.PatternMaker.matchSubjectPos = null;
 		hxc.typing.Matcher.PatternMaker.markedPatternMade = null;
 		hxc.typing.TypeFields.savedDisplayFile = null;
