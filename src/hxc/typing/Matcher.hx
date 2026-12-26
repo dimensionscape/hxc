@@ -904,9 +904,10 @@ class PatternMaker {
 										sig2.args;
 									case _: fail();
 								};
-								// A single `_` argument matches every constructor argument; otherwise match
-								// positionally, filling omitted trailing optional args with wildcards.
-								var single = el.length == 1 && (switch (el[0].expr) { case EConst(CIdent("_")): true; case _: false; });
+								// A final `_` matches every constructor argument that is left; an omitted
+								// trailing optional argument is a wildcard at the whole pattern's position.
+								var last = el.length - 1;
+								var finalAny = last >= 0 && el[last].expr.match(EConst(CIdent("_")));
 								// Constructor arguments are patterned from the last to the first: the REST of the arguments
 								// are patterned before the current one, and the arity checks fire from the deepest
 								// recursion before any of them. Two observable effects: the arity error precedes every
@@ -916,18 +917,18 @@ class PatternMaker {
 								var pairIdx:Array<Int> = [];
 								var ei = 0;
 								for (ai in 0...args.length) {
-									if (single) pairIdx.push(-1);
+									if (finalAny && ei >= last) { pairIdx.push(-1); ei = el.length; }
 									else if (ei < el.length) { pairIdx.push(ei); ei++; }
 									else if (args[ai].opt) pairIdx.push(-1);
 									else throw new TypingError("Not enough arguments", p);
 								}
-								if (!single && ei < el.length) throw new TypingError("Too many arguments", p);
+								if (ei < el.length) throw new TypingError("Too many arguments", p);
 								var subs:Array<Pattern> = [];
 								var ai = args.length - 1;
 								while (ai >= 0) {
 									var idx = pairIdx[ai];
 									subs.push(idx < 0
-										? ({pat: PatAny, pos: single ? el[0].pos : p} : Pattern)
+										? ({pat: PatAny, pos: finalAny ? el[last].pos : p} : Pattern)
 										: make(pctx, false, args[ai].t, el[idx]));
 									ai--;
 								}

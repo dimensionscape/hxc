@@ -1886,7 +1886,7 @@ class Typer {
 	// typeExprInner's `ETry(e1, catches)` arm, a function of its own so the switch keeps a small frame.
 	static function typeTryExpr(ctx:TyperContext, withType:WithType, p:Position, e1:Expr, catches:Array<Catch>):TExpr {
 		return {
-			var te = typeExpr(ctx, e1, withType);
+			var te = typeExpr(ctx, Expr.ensureBlock(e1), withType);
 			var tcatches:Array<TCatch> = [];
 			var bodies = [te];
 			for (c in catches) {
