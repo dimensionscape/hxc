@@ -308,13 +308,21 @@ class Gaps
 	public static function castUsed():String return [for (v in ([null, new Counter(), new HostBase("b")] : Array<Dynamic>)) attempt(function() { var p:HostBase = cast(v, HostBase); return p == null ? "null" : p.name; })].join(";");
 	public static function shapeMake():String { var f = HostShape.Box; return HostUtil.area(f(2, 3)) + " " + f(1, 2); }
 	public static function shapeCall():String return HostUtil.stretch(function(s) return switch (s) { case Box(w, h): Pair(Box(w * 2, h), s); case o: o; });
+	// The value of `x--` and `x++` is the one before, wherever x lives
+	static var kept:Int = 5;
+	public static function stepped():String
+	{
+		var a = 10, f = 1.5, l = [1, 1 << 30], o = {n: 3}, low = 1 << 31, high = 0x7fffffff;
+		var out = [a--, a++, a, --a, ++a, l[0]--, l[0], l[1]++, o.n--, o.n++, kept--, kept, low--, low, high++, high];
+		return out.join(" ") + " " + (f--) + " " + (f++) + " " + f + " " + 255 * l[0]--;
+	}
 	public static function hostCount():String { var b = new HostBase("b"); b.count += 2; b.add(1); return b.count + " " + b.hello() + " " + (b.count == 6); }
 	public static function ownError():String { try { throw new Oops("bad", 3); } catch (e:Oops) return e.message + e.code + " " + Std.isOfType(e, haxe.Exception); return "no"; }
 	public static function ownErrorAny():String { try { throw new Oops("bad", 3); } catch (e:haxe.Exception) return e.message + " " + Std.isOfType(e, Oops); return "no"; }
 
 	public static function names():Array<String>
 	{
-		return "wrapAdd wrapEdge wrapSub wrapMul wrapNeg wrapLocal wrapField wrapStatic wrapArray wrapHash wrapHost noWrapFloat shifts divide first firstEarly firstStatic firstEmpty nullInt nullFloat nullBool nullArg missingMap missingItem missingField toInt defaults kid kidFields kidSuper kidDeep kidIs kidType kidHost kidBack kidReflect kidMake kidDynamic kidMethod tool toolIs shape shapeBack shapeSame mood caught caughtHost caughtAny caughtByHost caughtThrough caughtOrder closures closureThis closureHost loops words map maps boxed arrays strings nullText property dynamics anon maths types buffer bytes floatOf intOf boolOf castFloat castInt castText castClass castHost textOf mapWalk dynSums dynMixed dynTests nullUse printed bigInts missingNull plainText fieldsOf dynText bigText dynOrder anonText hostText loopVars staticEarly int64 toolOnly castOwn castUsed shapeMake shapeCall hostCount ownError ownErrorAny".split(" ");
+		return "wrapAdd wrapEdge wrapSub wrapMul wrapNeg wrapLocal wrapField wrapStatic wrapArray wrapHash wrapHost noWrapFloat shifts divide first firstEarly firstStatic firstEmpty nullInt nullFloat nullBool nullArg missingMap missingItem missingField toInt defaults kid kidFields kidSuper kidDeep kidIs kidType kidHost kidBack kidReflect kidMake kidDynamic kidMethod tool toolIs shape shapeBack shapeSame mood caught caughtHost caughtAny caughtByHost caughtThrough caughtOrder closures closureThis closureHost loops words map maps boxed arrays strings nullText property dynamics anon maths types buffer bytes floatOf intOf boolOf castFloat castInt castText castClass castHost textOf mapWalk dynSums dynMixed dynTests nullUse printed bigInts missingNull plainText fieldsOf dynText bigText dynOrder anonText hostText loopVars staticEarly int64 toolOnly castOwn castUsed shapeMake shapeCall hostCount ownError ownErrorAny stepped".split(" ");
 	}
 
 	public static function one(name:String):String

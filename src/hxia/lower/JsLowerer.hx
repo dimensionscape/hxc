@@ -983,9 +983,9 @@ class JsLowerer {
 		var was = conv(at.read, lv.kind, k);
 		if (!used || n.op.length == 2)
 			return at.once(at.write(step(was)));
-		// The commonest of them, a loop's `i++`: the old value is one less, also where the sum wrapped
+		// The commonest of them, a loop's `i++`: the old value is one step back, also where the sum wrapped
 		if (lv.op == "VAR" && k == KInt && lv.kind == KInt)
-			return "(" + at.write(step(was)) + " - 1 | 0)";
+			return "(" + at.write(step(was)) + (op == "+" ? " - 1 | 0)" : " + 1 | 0)");
 		return at.once("(($x) => (" + at.write(step("$x")) + ", $x))(" + was + ")");
 	}
 

@@ -102,3 +102,4 @@ shapeCall	30 Dot
 hostCount	6 host b plain true
 ownError	bad3 true
 ownErrorAny	bad true
+stepped	10 9 10 9 10 1 0 1073741824 3 2 5 4 -2147483648 2147483647 2147483647 -2147483648 1.5 0.5 1.5 0
