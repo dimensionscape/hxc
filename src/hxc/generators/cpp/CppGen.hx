@@ -33,12 +33,9 @@ class CppGen {
 
 		// The class-id pre-pass (buildTypeIds) assigns every eligible type its id (collision-avoided)
 		// before any class is emitted, so classId()/parent-id lookups are stable.
-		// Fix overrides (Cpp only): rewrite each override method's signature to match its overridden base
-		// (return type + arg types) so C++ virtual overrides are covariant-clean; must run before
-		// generation.
-		for (mt in com.types) CppFixOverrides.fixOverrides(com, mt);
 		// Constructor synthesis (the forwarding/inherited/compiler-generated constructors) is done at typer
-		// time by Filters.run -> Typer.ensureInheritedCtor for every platform, so no cpp-gen pass is needed.
+		// time by Filters.run -> Typer.ensureInheritedCtor for every platform, so no cpp-gen pass is
+		// needed.
 		CppGenClass.buildTypeIds(com);
 		CppGenClass.createMemberTypes(com);
 		CppGenClass.superDeps = CppReferenced.createSuperDependencies(com);

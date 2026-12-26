@@ -9,7 +9,7 @@ import hxc.context.Context;
 	the overridden base method's (argument types + return type), so C++ sees a matching, non-covariant
 	virtual signature. An argument whose type differs from the base is renamed to a `_tmp_` shadow and the
 	real argument is rebound from a cast at the top of the body. This is cpp-only (js skips it, eval never
-	generates), so it is safe to run as a mutation pass in CppGen.generate.
+	generates), so it is safe to run before the dump and the generator.
 **/
 class CppFixOverrides {
 	// The overridden field, searched up the super chain (cpp skips interfaces), falling back to c's own

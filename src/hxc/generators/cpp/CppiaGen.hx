@@ -536,8 +536,6 @@ class CppiaGen {
 	public static function generate(com:Context):Void {
 		var debug = com.debug;
 		var trace = com.defines.rawDefined("cppgen-trace");
-		// Override fixing runs for the Cpp platform before either generator.
-		for (mt in com.types) CppFixOverrides.fixOverrides(com, mt);
 		mkdirFromPath(com.file);
 		var script = new CppiaWriter(com, com.file, com.debug);
 		script.stringId("");

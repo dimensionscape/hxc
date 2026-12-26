@@ -1675,6 +1675,9 @@ class Compiler {
 				// The dump happens at generation time, after every filter including the analyzer, so it shows
 				// the tree generation actually sees. It is part of Generate.generate, which --no-output skips.
 				if (!noOutput) {
+					// Each override takes the signature of the method it overrides, so C++ virtual
+					// overrides agree. The dump shows it.
+					if (platform == Cpp) for (mt in ctx.types) hxc.generators.cpp.CppFixOverrides.fixOverrides(ctx, mt);
 					hxc.debug.Dump.run(ctx);
 					// The output's directory is made before generation: the output path itself for cpp, cs, php
 					// and java without --jvm, the directory holding the output file otherwise.
