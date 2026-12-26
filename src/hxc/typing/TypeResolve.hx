@@ -1079,13 +1079,16 @@ class TypeResolve {
 				if (req != null) target.kind = Var({read: AccRequire(req.r, req.msg), write: AccRequire(req.r, req.msg)});
 				// A non-static override with no explicit `public`/`private` inherits the overridden field's
 				// visibility; registerFields defaulted it to private before superClass was resolved.
-				if (!isStatic && cff.cffName.name != "new") {
-					var isOverride = false, explicitVis = false;
-					for (a in cff.cffAccess) switch (a.access) {
-						case AOverride: isOverride = true;
-						case APublic | APrivate: explicitVis = true;
-						case _:
-					}
+				var isOverride = false, explicitVis = false;
+				for (a in cff.cffAccess) switch (a.access) {
+					case AOverride: isOverride = true;
+					case APublic | APrivate: explicitVis = true;
+					case _:
+				}
+				if (isStatic || cff.cffName.name == "new") {
+					// With no parent field to follow, a superclass's @:publicFields decides.
+					if (!explicitVis && extendsPublic(c)) TypeFunctions.addClassFieldFlag(target, CfPublic);
+				} else {
 					if (isOverride) {
 						// An `override` field carries CfOverride, which the cpp generator reads to suppress
 						// a redundant
