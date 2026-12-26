@@ -665,6 +665,8 @@ class ModuleDef {
 	// The types whose global metadata module resolution has not applied yet
 	// (ModuleLoader.applyPendingGlobalMeta).
 	@:noCompletion public var hxcGlobalMetaPending:Null<Array<ModuleType>> = null;
+	// First loaded by a filter, after the type list was final (Exceptions.filter).
+	@:noCompletion public var hxcFromFilters:Bool = false;
 	public var id:Int;
 	public var path:Path;
 	public var types:Array<ModuleType>;

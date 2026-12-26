@@ -413,15 +413,18 @@ class Exceptions {
 			// The filters' context's module, nullModule included: addDependency ignores that one.
 			var saved = com.currentModule;
 			com.currentModule = tctx.filterModule;
-			// The program's type list is final once typing ends. A module first loaded here joins the
-			// module table only, so its types are not generated.
-			var known = com.types.length;
+			// The program's types and modules are final once typing ends. A module first loaded here joins
+			// the module table only: its types are not generated. The dependency it leaves does lead the
+			// next request to it, which has to build it, so the server leaves the module out.
+			var knownTypes = com.types.length, knownModules = com.modules.length;
 			var t = try hxc.typing.Typeload.loadInstance(com, [], tp(dotted), Position.nullPos, true)
 				catch (e:Dynamic) { com.currentModule = saved; throw e; };
 			com.currentModule = saved;
-			com.types.resize(known);
 			var mt = try TypeFunctions.moduleTypeOfType(t) catch (_:hxc.core.ExitException) null;
 			if (mt != null) resolved(mt);
+			com.types.resize(knownTypes);
+			for (i in knownModules...com.modules.length) com.modules[i].hxcFromFilters = true;
+			com.modules.resize(knownModules);
 			return t;
 		}
 		function loadType(dotted:String):T {

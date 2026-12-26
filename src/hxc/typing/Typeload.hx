@@ -777,11 +777,19 @@ class Typeload {
 		var std = ctx.moduleLut.get(Context.pathKey({pack: [], name: "StdTypes"}));
 		var old = ctx.currentModule;
 		ctx.currentModule = std;
-		var t = try loadInstance(ctx, [], {tpackage: [], tname: name, tparams: [], tsub: null}, Position.nullPos, false) catch (e:Dynamic) {
+		// What the load adds to the std module's dependencies is taken back: a server adds a module's
+		// dependencies right after it, so one too many moves the types of the next request.
+		var stdDeps = std != null ? std.extra.deps : null;
+		if (std != null) std.extra.deps = stdDeps.copy();
+		inline function show() {
 			ctx.currentModule = old;
+			if (std != null) std.extra.deps = stdDeps;
+		}
+		var t = try loadInstance(ctx, [], {tpackage: [], tname: name, tparams: [], tsub: null}, Position.nullPos, false) catch (e:Dynamic) {
+			show();
 			throw e;
 		};
-		ctx.currentModule = old;
+		show();
 		var m = switch (t) {
 			case TInst(c, _): c.module;
 			case TType(td, _): td.module;

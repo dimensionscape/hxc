@@ -264,7 +264,7 @@ class ServerCache {
 	// from its typed snapshot.
 	static function addModules(com:Context, mRoot:ModuleDef, p:Position):Void {
 		function add(tabs:String, m0:ModuleDef, m:ModuleDef):Void {
-			if (m.extra.added >= compilationStep) return;
+			if (m.extra.added >= compilationStep || m.hxcFromFilters) return;
 			// The test is on the kind of the WALK ROOT, not of the module's immediate parent, so a
 			// macro-created (MFake) root matches neither exclusion arm and its whole transitive subgraph is
 			// walked, macro-world modules included. What stops it is adding the module itself: the
