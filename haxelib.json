@@ -4,8 +4,8 @@
 	"license": "LGPL",
 	"tags": ["compiler", "tool", "cross", "hxia", "scripting"],
 	"description": "The Haxe compiler, written in Haxe: a drop-in replacement for Haxe 4.3.7, and the hxia sandboxed scripting runtime. Licensed MPL-2.0.",
-	"version": "0.7.0",
-	"releasenote": "Linux x64 and macOS arm64 binaries, the JVM target, and fixes for Lime and OpenFL projects.",
+	"version": "0.8.0",
+	"releasenote": "Fast writing of large cppia modules, faster function-value calls in C++ and cppia, and fixes to typing, macros and the compilation server.",
 	"contributors": ["Dimensionscape"],
 	"classPath": "src",
 	"dependencies": {}
