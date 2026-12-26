@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 env:
-  CONFORMANCE_COMMIT: 4349f29f713ae367fcb0407beb95d27ea02e466c
+  CONFORMANCE_COMMIT: e8b1a642e79f27a5525f6ee2b7b4eb6387b7318f
 
 jobs:
   build:
