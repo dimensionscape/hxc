@@ -23,6 +23,10 @@ class HostRegistry {
 	// answer without a scan.
 	final types:Map<String, Bool> = new Map();
 
+	// Whether a type is one of the application's own, and not of the neutral std
+	public dynamic function exposes(type:String):Bool
+		return false;
+
 	public function new() {}
 
 	public function knowsType(type:String):Bool

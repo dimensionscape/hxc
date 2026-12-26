@@ -10,7 +10,18 @@ class HostSignatures implements HostKinds {
 	final lines:Map<String, String> = new Map();
 	final read:Map<String, {sup:String, fields:Map<String, Kind>, results:Map<String, Kind>}> = new Map();
 
-	public function new(?text:String) {
+	// Classes a module is given a stand-in for, whose fields are not those of the host's own class:
+	// each with the class to ask instead, or "" when nothing is known of it
+	final standIns:Map<String, String>;
+
+	// For the interpreter and the sandboxed js, which hand out the Neutral shims
+	public static function sandboxed():HostSignatures
+		return new HostSignatures([
+			for (t in ["StringBuf", "List", "haxe.ds.List", "haxe.io.Bytes", "haxe.io.BytesBuffer", "Sys"]) t => ""
+		]);
+
+	public function new(?standIns:Map<String, String>, ?text:String) {
+		this.standIns = standIns == null ? [] : standIns;
 		if (text == null)
 			text = haxe.Resource.getString("hxia.signatures");
 		if (text != null)
@@ -25,6 +36,8 @@ class HostSignatures implements HostKinds {
 		return find(type, name, false);
 
 	function find(type:String, name:String, isField:Bool):Kind {
+		if (standIns.exists(type))
+			type = standIns.get(type);
 		while (type != "") {
 			var c = shape(type);
 			if (c == null)

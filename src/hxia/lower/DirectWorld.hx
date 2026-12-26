@@ -8,7 +8,7 @@ import hxia.lower.JsDirect.DirectHost;
 // a class of the page here, so most answers are Haxe's own Type and Reflect.
 @:access(js.Boot)
 class DirectWorld implements DirectHost implements hxia.ScriptWorld {
-	static final signatures = new HostSignatures();
+	static final signatures = new HostSignatures(["StringBuf" => "hxia.lower.CppStringBuf", "haxe.io.BytesBuffer" => "hxia.lower.CppBytesBuffer"]);
 	static var classes(get, never):haxe.DynamicAccess<Dynamic>;
 	static var enums(get, never):haxe.DynamicAccess<Dynamic>;
 
@@ -56,18 +56,10 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 		code.main();
 
 	public function field(type:String, name:String):Kind
-		return signatures.field(standIn(type), name);
+		return signatures.field(type, name);
 
 	public function result(type:String, name:String):Kind
-		return signatures.result(standIn(type), name);
-
-	// The class whose members a stand-in has in place of the page's own
-	static function standIn(type:String):String
-		return switch (type) {
-			case "StringBuf": "hxia.lower.CppStringBuf";
-			case "haxe.io.BytesBuffer": "hxia.lower.CppBytesBuffer";
-			case _: type;
-		};
+		return signatures.result(type, name);
 
 	public function hostClass(name:String):Dynamic {
 		return switch (name) {

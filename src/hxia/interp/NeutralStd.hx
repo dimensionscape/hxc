@@ -114,6 +114,30 @@ class NeutralStd {
 		reg.bindMember(bytes, "fill", function(o, a) { (o : NeutralBytes).fill(a[0], a[1], a[2]); return null; });
 		reg.bindMember(bytes, "sub", function(o, a) return (o : NeutralBytes).sub(a[0], a[1]));
 		reg.bindMember(bytes, "compare", function(o, a) return (o : NeutralBytes).compare(a[0]));
+		reg.bindMember(bytes, "getUInt16", function(o, a) return (o : NeutralBytes).getUInt16(a[0]));
+		reg.bindMember(bytes, "setUInt16", function(o, a) { (o : NeutralBytes).setUInt16(a[0], a[1]); return null; });
+		reg.bindMember(bytes, "getInt32", function(o, a) return (o : NeutralBytes).getInt32(a[0]));
+		reg.bindMember(bytes, "setInt32", function(o, a) { (o : NeutralBytes).setInt32(a[0], a[1]); return null; });
+		reg.bindMember(bytes, "getInt64", function(o, a) return (o : NeutralBytes).getInt64(a[0]));
+		reg.bindMember(bytes, "setInt64", function(o, a) { (o : NeutralBytes).setInt64(a[0], a[1]); return null; });
+		reg.bindMember(bytes, "getFloat", function(o, a) return (o : NeutralBytes).getFloat(a[0]));
+		reg.bindMember(bytes, "setFloat", function(o, a) { (o : NeutralBytes).setFloat(a[0], a[1]); return null; });
+		reg.bindMember(bytes, "getDouble", function(o, a) return (o : NeutralBytes).getDouble(a[0]));
+		reg.bindMember(bytes, "setDouble", function(o, a) { (o : NeutralBytes).setDouble(a[0], a[1]); return null; });
+
+		// BytesBuffer: its addByte is inlined into pushes on `b`, which only the shim's `b` takes
+		reg.bindNew("haxe.io.BytesBuffer", function(_) return new NeutralBytesBuffer());
+		var bbuf = Type.getClassName(NeutralBytesBuffer);
+		reg.bindMember(bbuf, "get_length", function(o, a) return (o : NeutralBytesBuffer).get_length());
+		reg.bindMember(bbuf, "addByte", function(o, a) { (o : NeutralBytesBuffer).addByte(a[0]); return null; });
+		reg.bindMember(bbuf, "add", function(o, a) { (o : NeutralBytesBuffer).add(a[0]); return null; });
+		reg.bindMember(bbuf, "addString", function(o, a) { (o : NeutralBytesBuffer).addString(a[0], a.length > 1 ? a[1] : null); return null; });
+		reg.bindMember(bbuf, "addInt32", function(o, a) { (o : NeutralBytesBuffer).addInt32(a[0]); return null; });
+		reg.bindMember(bbuf, "addInt64", function(o, a) { (o : NeutralBytesBuffer).addInt64(a[0]); return null; });
+		reg.bindMember(bbuf, "addFloat", function(o, a) { (o : NeutralBytesBuffer).addFloat(a[0]); return null; });
+		reg.bindMember(bbuf, "addDouble", function(o, a) { (o : NeutralBytesBuffer).addDouble(a[0]); return null; });
+		reg.bindMember(bbuf, "addBytes", function(o, a) { (o : NeutralBytesBuffer).addBytes(a[0], a[1], a[2]); return null; });
+		reg.bindMember(bbuf, "getBytes", function(o, a) return (o : NeutralBytesBuffer).getBytes());
 
 		// BytesInput reads over a host Bytes; construct it from the shim and wrap Bytes it returns.
 		reg.bindNew("haxe.io.BytesInput", function(a) return new haxe.io.BytesInput((a[0] : NeutralBytes).toHost(),
@@ -208,7 +232,7 @@ class NeutralStd {
 		reg.bindMember("Array", "__SetSize", function(o, a) { (o : Array<Dynamic>).resize(a[0]); return o; });
 		// Haxe's Array.toString is `[a,b,c]`; the native js/cpp Array.toString the mediator would
 		// reflect gives the bracket-less `a,b,c`, so bind the Haxe form explicitly.
-		reg.bindMember("Array", "toString", function(o, a) return "[" + (o : Array<Dynamic>).join(",") + "]");
+		reg.bindMember("Array", "toString", function(o, a) return Values.text(o));
 		reg.bindMember("Array", "push", function(o, a) return (o : Array<Dynamic>).push(a[0]));
 		reg.bindMember("Array", "pop", function(o, a) return (o : Array<Dynamic>).pop());
 		reg.bindMember("Array", "shift", function(o, a) return (o : Array<Dynamic>).shift());
@@ -219,9 +243,13 @@ class NeutralStd {
 		reg.bindMember("Array", "lastIndexOf", function(o, a) return (o : Array<Dynamic>).lastIndexOf(a[0], (a.length > 1 && a[1] != null) ? a[1] : (o : Array<Dynamic>).length - 1));
 		reg.bindMember("Array", "insert", function(o, a) { (o : Array<Dynamic>).insert(a[0], a[1]); return null; });
 		reg.bindMember("Array", "splice", function(o, a) return (o : Array<Dynamic>).splice(a[0], a[1]));
-		reg.bindMember("Array", "slice", function(o, a) return (o : Array<Dynamic>).slice(a[0], a.length > 1 ? a[1] : null));
+		reg.bindMember("Array", "slice", function(o, a) {
+			// An omitted end arrives as null, which js would read as 0
+			var l:Array<Dynamic> = o;
+			return l.slice(a[0], a.length > 1 && a[1] != null ? a[1] : l.length);
+		});
 		reg.bindMember("Array", "concat", function(o, a) return (o : Array<Dynamic>).concat(a[0]));
-		reg.bindMember("Array", "join", function(o, a) return (o : Array<Dynamic>).join(a[0]));
+		reg.bindMember("Array", "join", function(o, a) return [for (x in (o : Array<Dynamic>)) Values.text(x)].join(a[0]));
 		reg.bindMember("Array", "reverse", function(o, a) { (o : Array<Dynamic>).reverse(); return null; });
 		reg.bindMember("Array", "sort", function(o, a) { (o : Array<Dynamic>).sort(a[0]); return null; });
 		reg.bindMember("Array", "copy", function(o, a) return (o : Array<Dynamic>).copy());
@@ -288,13 +316,19 @@ class NeutralStd {
 			return (a.length > 1 && a[1] != null) ? s.substring(start, a[1]) : s.substring(start);
 		});
 
+		// The same null again, which js would read as 0 for the last place to look from
+		reg.bindMember("String", "lastIndexOf", function(o, a) {
+			var s:String = o;
+			return a.length > 1 && a[1] != null ? s.lastIndexOf(a[0], a[1]) : s.lastIndexOf(a[0]);
+		});
+
 		// Statics: the owned sinks + pure compute
-		reg.bindStatic("Sys", "println", function(a) { logSink(Std.string(a[0])); return null; });
-		reg.bindStatic("Sys", "print", function(a) { logSink(Std.string(a[0])); return null; });
+		reg.bindStatic("Sys", "println", function(a) { logSink(Values.text(a[0])); return null; });
+		reg.bindStatic("Sys", "print", function(a) { logSink(Values.text(a[0])); return null; });
 		reg.bindStatic("Sys", "systemName", function(_) return #if (js && !nodejs) "Web" #else Sys.systemName() #end);
 		reg.bindStatic("Sys", "time", function(_) return #if (js && !nodejs) js.lib.Date.now() / 1000 #else Sys.time() #end);
 		reg.bindStatic("Sys", "getEnv", function(a) return #if (js && !nodejs) null #else Sys.getEnv(a[0]) #end);
-		reg.bindStatic("Std", "string", function(a) return Std.string(a[0]));
+		reg.bindStatic("Std", "string", function(a) return Values.text(a[0]));
 		reg.bindStatic("Std", "isOfType", function(a) return Std.isOfType(a[0], a[1]));
 		reg.bindStatic("String", "fromCharCode", function(a) return String.fromCharCode(a[0]));
 		reg.bindStatic("Std", "int", function(a) return Std.int(a[0]));

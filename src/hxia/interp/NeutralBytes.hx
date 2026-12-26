@@ -57,6 +57,43 @@ class NeutralBytes {
 	public function set(pos:Int, v:Int):Void
 		b[pos] = v & 0xFF;
 
+	// Several bytes at once, low byte first
+	public function getUInt16(pos:Int):Int
+		return get(pos) | (get(pos + 1) << 8);
+
+	public function setUInt16(pos:Int, v:Int):Void {
+		set(pos, v);
+		set(pos + 1, v >> 8);
+	}
+
+	public function getInt32(pos:Int):Int
+		return get(pos) | (get(pos + 1) << 8) | (get(pos + 2) << 16) | (get(pos + 3) << 24);
+
+	public function setInt32(pos:Int, v:Int):Void {
+		setUInt16(pos, v);
+		setUInt16(pos + 2, v >> 16);
+	}
+
+	public function getInt64(pos:Int):haxe.Int64
+		return haxe.Int64.make(getInt32(pos + 4), getInt32(pos));
+
+	public function setInt64(pos:Int, v:haxe.Int64):Void {
+		setInt32(pos, v.low);
+		setInt32(pos + 4, v.high);
+	}
+
+	public function getFloat(pos:Int):Float
+		return haxe.io.FPHelper.i32ToFloat(getInt32(pos));
+
+	public function setFloat(pos:Int, v:Float):Void
+		setInt32(pos, haxe.io.FPHelper.floatToI32(v));
+
+	public function getDouble(pos:Int):Float
+		return haxe.io.FPHelper.i64ToDouble(getInt32(pos), getInt32(pos + 4));
+
+	public function setDouble(pos:Int, v:Float):Void
+		setInt64(pos, haxe.io.FPHelper.doubleToI64(v));
+
 	public function getString(pos:Int, len:Int):String {
 		if (pos < 0 || len < 0 || pos + len > length)
 			throw haxe.io.Error.OutsideBounds;

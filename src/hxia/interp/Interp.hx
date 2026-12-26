@@ -3,7 +3,9 @@ package hxia.interp;
 import haxe.io.Bytes;
 import hxia.cppia.ModuleIR;
 import hxia.cppia.Decoder;
+import hxia.cppia.Kind;
 import hxia.cppia.OpTree;
+import hxia.cppia.Typer;
 import hxia.Runtime.Limits;
 import hxia.Errors;
 
@@ -17,6 +19,8 @@ class Interp implements hxia.ScriptWorld {
 	final types:Array<String>;
 	final registry:HostRegistry;
 	final tree:ModuleTree;
+	// What each op yields, so an Int sum wraps at 32 bits on js too and a null stored as an Int is 0
+	final typer:Typer;
 	// "Type.method" -> the FUN op node of a script static method.
 	final scriptStatics:Map<String, OpNode> = new Map();
 	// Cache the closure a script static method yields when read as a value, so two reads return the
@@ -36,7 +40,7 @@ class Interp implements hxia.ScriptWorld {
 	final hostTokenNames:haxe.ds.ObjectMap<Dynamic, String> = new haxe.ds.ObjectMap();
 	// "Class.field" -> current value of a script static var; its initializers run before main.
 	final scriptStaticVars:Map<String, Dynamic> = new Map();
-	final pendingStatics:Array<{key:String, body:Null<OpNode>}> = [];
+	final pendingStatics:Array<{key:String, type:String, body:Null<OpNode>}> = [];
 	final pendingInits:Array<OpNode> = [];
 	var mainCall:Null<OpNode>;
 
@@ -70,6 +74,7 @@ class Interp implements hxia.ScriptWorld {
 		this.strings = [for (b in ir.strings) normStr(b.getString(0, b.length))];
 		this.types = [for (b in ir.types) b.getString(0, b.length)];
 		this.tree = Decoder.decode(ir);
+		this.typer = new Typer(tree, strings, types, hxia.HostSignatures.sandboxed());
 		index();
 		installSerialization();
 		installResources();
@@ -106,9 +111,10 @@ class Interp implements hxia.ScriptWorld {
 				continue;
 			}
 			var className = types[d.ints[0]];
-			var sc = new ScriptClass(className);
+			var sc = new ScriptClass(className, this);
+			sc.isInterface = d.kind == "interface";
 			var superId = d.ints[1];
-			if (superId >= 0 && superId < types.length)
+			if (superId >= 0 && superId < types.length && types[superId] != "")
 				sc.superName = types[superId];
 			// classDecl ints: [instId, superId, nIfaces, ifaceId...]. Record interface names so
 			// scriptClassImplements can answer `is`/checked-cast against implemented interfaces.
@@ -130,7 +136,7 @@ class Interp implements hxia.ScriptWorld {
 					var isStatic = f.ints[0] == 1;
 					var vname = strings[f.ints[4]];
 					if (isStatic) {
-						pendingStatics.push({key: className + "." + vname, body: f.body});
+						pendingStatics.push({key: className + "." + vname, type: typer.typeName(f.ints[5]), body: f.body});
 						sc.staticFields.push(vname);
 					} else {
 						sc.instanceVars.push(vname);
@@ -168,8 +174,12 @@ class Interp implements hxia.ScriptWorld {
 	// Evaluate static-var initializers once, before main. Declaration order across the module;
 	// good enough for the corpus (cross-static init dependencies are rare and forward-declared).
 	function initStatics():Void {
+		// Every var holds its type's zero until its own initializer has run, which one before it may read.
 		for (p in pendingStatics)
-			scriptStaticVars.set(p.key, p.body != null ? compile(p.body)(new Frame()) : null);
+			scriptStaticVars.set(p.key, emptyFieldDefault(p.type));
+		for (p in pendingStatics)
+			if (p.body != null)
+				scriptStaticVars.set(p.key, compileAs(p.body, Kind.ofType(p.type))(new Frame()));
 		// Class static initializers (__init__) run after the static vars exist, since they assign to
 		// them (often through a property setter), matching Haxe's class-init order before main.
 		for (body in pendingInits)
@@ -225,15 +235,19 @@ class Interp implements hxia.ScriptWorld {
 				if (v == null)
 					v = compile(defExpr)(frame);
 			}
-			frame.declare(vId, v);
+			frame.declare(vId, Values.conv(v, typer.typeKind(fun.ints[idx + 3])));
 			idx += 5;
 		}
 		var body = fun.kids[fun.kids.length - 1];
+		// Compiled at the first call and kept
+		if (body.code == null)
+			body.code = compile(body);
+		var code:Frame->Dynamic = body.code;
 		try {
-			compile(body)(frame);
+			code(frame);
 		} catch (r:ReturnSignal) {
 			depth--;
-			return r.value;
+			return Values.conv(r.value, typer.typeKind(fun.ints[0]));
 		} catch (e:haxe.Exception) {
 			depth--;
 			throw e;
@@ -244,6 +258,39 @@ class Interp implements hxia.ScriptWorld {
 
 	// Compile an op node to a closure over a frame. Compiled once, then executed by call.
 	function compile(n:OpNode):Frame->Dynamic {
+		var e = compileOp(n);
+		// What a host, an array or a map hands over may be null where the module was told of a number
+		return switch (n.op) {
+			case "ARRAYI", "CALLSTATIC", "CALLMEMBER", "CALLTHIS", "CALLSUPER", "FLINK", "FNAME", "FTHISINST", "FTHISNAME", "FSTATIC":
+				switch (n.kind) {
+					case KInt: function(f):Dynamic return Values.int(e(f));
+					case KFloat: function(f):Dynamic { var v = e(f); return v == null ? 0.0 : v; }
+					case KBool: function(f):Dynamic { var v = e(f); return v == null ? false : v; }
+					case _: e;
+				}
+			case _: e;
+		};
+	}
+
+	static function usedLocals(n:OpNode, ids:Array<Int>):Array<Int> {
+		if (n.op == "VAR" && !ids.contains(n.ints[0]))
+			ids.push(n.ints[0]);
+		for (k in n.kids)
+			usedLocals(k, ids);
+		return ids;
+	}
+
+	// An expression stored where a kind is declared
+	function compileAs(n:OpNode, k:Kind):Frame->Dynamic {
+		if (n.op == "NULL") {
+			var v = Values.zero(k);
+			return function(f) return v;
+		}
+		var e = compile(n);
+		return n.kind == k || k == KObj || k == KVoid ? e : function(f) return Values.conv(e(f), k);
+	}
+
+	function compileOp(n:OpNode):Frame->Dynamic {
 		switch (n.op) {
 			case "BLOCK":
 				var kids = [for (k in n.kids) compile(k)];
@@ -253,11 +300,12 @@ class Interp implements hxia.ScriptWorld {
 				return function(f) { for (c in kids) c(f); return null; };
 			case "VARDECLI":
 				var vId = n.ints[1];
-				var init = compile(n.kids[0]);
+				var init = compileAs(n.kids[0], typer.typeKind(n.ints[3]));
 				return function(f) { f.declare(vId, init(f)); return null; };
 			case "VARDECL":
 				var vId = n.ints[1];
-				return function(f) { f.declare(vId, null); return null; };
+				var v = emptyFieldDefault(typer.typeName(n.ints[3]));
+				return function(f) { f.declare(vId, v); return null; };
 			case "VAR":
 				var vId = n.ints[0];
 				return function(f) return f.get(vId);
@@ -285,23 +333,27 @@ class Interp implements hxia.ScriptWorld {
 			case "++", "+++", "--", "---":
 				return compileCrement(n);
 			case "FUN":
-				// A function literal used as a value: capture the defining frame and return a
-				// host-callable closure. The captured frame is the live scope, so the closure
-				// reads and mutates enclosing locals through the parent chain.
+				// A function literal used as a value: capture the locals it uses and return a
+				// host-callable closure. Their cells are shared with the defining frame, so the closure
+				// reads and mutates the enclosing locals.
+				var uses = usedLocals(n, []);
 				return function(f) {
 					countAlloc(32);
-					var captured = f;
+					var captured = f.capture(uses);
 					return Reflect.makeVarArgs(function(args:Array<Dynamic>):Dynamic
-						return runFun(n, new Frame(null, captured), args));
+						return runFun(n, new Frame(null, captured), [for (a in args) wrapHostEnum(a)]));
 				};
 			case "CALL":
 				// Invoke a closure value (kids[0]) with the remaining kids as args.
 				var fnE = compile(n.kids[0]);
+				var isVar = n.kids[0].op == "VAR";
 				var argcs = [for (i in 1...n.kids.length) compile(n.kids[i])];
 				return function(f) {
 					burnFuel();
 					var fn = fnE(f);
 					var args = [for (c in argcs) c(f)];
+					if (fn == null && isVar)
+						throw "Null Object Reference";
 					if (fn == null || !Reflect.isFunction(fn))
 						throw new InterpError("hxia: CALL target is not a function (a host method read as a value may be inlined/DCE'd on this target)");
 					return Reflect.callMethod(null, fn, args);
@@ -361,6 +413,8 @@ class Interp implements hxia.ScriptWorld {
 				var he = tryResolveEnumHost(etype);
 				if (he != null) {
 					var hidx = Type.getEnumConstructs(he).indexOf(name);
+					if (!hxia.HostCore.isConstant(he, name))
+						return function(f) return Reflect.makeVarArgs(function(args:Array<Dynamic>) return mkHostEnum(he, etype, hidx, name, args));
 					return function(f) return mkHostEnum(he, etype, hidx, name, []);
 				}
 				var idx = enumIdxOf(n.ints[0], n.ints[1]);
@@ -401,7 +455,8 @@ class Interp implements hxia.ScriptWorld {
 					var m = sc != null ? sc.lookup(member) : null;
 					if (m != null)
 						return invokeFun(m, f.thisv, args);
-					return mediator.callMethod(f.thisv, member, args);
+					var self:ScriptObject = f.thisv;
+					return mediator.callMethod(self.error != null ? self.error : self, member, args);
 				};
 			case "CALLSUPERNEW":
 				// Run the super constructor against the instance under construction (this).
@@ -412,6 +467,8 @@ class Interp implements hxia.ScriptWorld {
 					var sc = scriptClasses.get(superType);
 					if (sc != null && sc.ctor != null)
 						invokeFun(sc.ctor, f.thisv, args);
+					else if (sc == null)
+						(f.thisv : ScriptObject).error = newError(args);
 					return null;
 				};
 			case "NEW":
@@ -423,15 +480,19 @@ class Interp implements hxia.ScriptWorld {
 					return construct(typeName, args);
 				};
 			case "ADEF":
-				var argcs = [for (k in n.kids) compile(k)];
+				var item = Kind.ofItem(typer.typeName(n.ints[0]));
+				var argcs = [for (k in n.kids) compileAs(k, item)];
 				return function(f) { countAlloc(8 + argcs.length * 8); return [for (c in argcs) c(f)]; };
 			case "ARRAYI":
 				var arr = compile(n.kids[0]);
-				var idx = compile(n.kids[1]);
-				// Out-of-bounds reads yield null per the Haxe spec; hxcpp returns 0 for value-typed
-				// arrays, so bounds-check explicitly to keep the interpreter target-neutral.
+				var idx = compileAs(n.kids[1], KInt);
+				// Out-of-bounds reads yield null per the Haxe spec, which compile() turns into the zero of a
+				// value-typed array as hxcpp does. Bounds-check explicitly to keep the interpreter
+				// target-neutral.
 				return function(f) {
 					var a:Array<Dynamic> = arr(f);
+					if (a == null)
+						throw "Null Object Reference";
 					var i:Int = idx(f);
 					return (i >= 0 && i < a.length) ? a[i] : null;
 				};
@@ -488,8 +549,8 @@ class Interp implements hxia.ScriptWorld {
 			case "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", "&", "|", "^", ">>", ">>>", "<<":
 				var l = compile(n.kids[0]);
 				var r = compile(n.kids[1]);
-				var op = n.op;
-				return function(f) return binop(op, l(f), r(f));
+				var fn = binop(n.op, n.kids[0], n.kids[1]);
+				return function(f) return fn(l(f), r(f));
 			case "&&":
 				var l = compile(n.kids[0]);
 				var r = compile(n.kids[1]);
@@ -503,7 +564,9 @@ class Interp implements hxia.ScriptWorld {
 				return function(f):Dynamic return !(e(f) : Bool);
 			case "NEG":
 				var e = compile(n.kids[0]);
-				return function(f):Dynamic return -(e(f) : Float);
+				if (n.kind == KInt)
+					return function(f):Dynamic return Values.ints("-", 0, e(f));
+				return function(f):Dynamic return -Values.float(e(f));
 			case "IF":
 				var c = compile(n.kids[0]);
 				var t = compile(n.kids[1]);
@@ -536,7 +599,13 @@ class Interp implements hxia.ScriptWorld {
 				return compileTry(n);
 			case "THROW":
 				var e = compile(n.kids[0]);
-				return function(f):Dynamic throw new ScriptThrow(e(f));
+				return function(f):Dynamic {
+					var v = e(f);
+					// A host exception travels as itself, for the host to catch
+					if (Std.isOfType(v, haxe.Exception))
+						throw (v : haxe.Exception);
+					throw new ScriptThrow(v);
+				};
 			// Type coercions: identity on a dynamic shared heap (the value already is the host value; the
 			// writer's cast/interface wrappers carry no runtime representation here).
 			case "CAST", "TOINTERFACE", "TOINTERFACEARRAY", "TODATAARRAY", "TODYNARRAY":
@@ -560,14 +629,12 @@ class Interp implements hxia.ScriptWorld {
 				var e = compile(n.kids[0]);
 				return function(f):Dynamic return e(f) != null;
 			case "~":
-				var e = compile(n.kids[0]);
+				var e = compileAs(n.kids[0], KInt);
 				return function(f):Dynamic return ~(e(f) : Int);
 			case "CASTINT":
-				var e = compile(n.kids[0]);
-				return function(f):Dynamic return Std.int(e(f));
+				return compileAs(n.kids[0], KInt);
 			case "CASTBOOL":
-				var e = compile(n.kids[0]);
-				return function(f):Dynamic return (e(f) : Bool);
+				return compileAs(n.kids[0], KBool);
 			case _:
 				throw new InterpError("unimplemented op '" + n.op + "'");
 		}
@@ -575,14 +642,21 @@ class Interp implements hxia.ScriptWorld {
 
 	// SWITCH ints=[caseCount, hasDefault, nValues per case...]; kids=[cond, (values, body) per
 	// case, optional default]. Guards are already lowered to IFs inside the case bodies.
-	// Checked-cast enforcement (see the TCAST arm). Only a script object cast to a registered
-	// script class/interface is decided here; everything else (host values, unresolved types,
-	// null, Dynamic) passes through, since host isOfType is unreliable across the neutral-static seam.
+	// Checked-cast enforcement (see the TCAST arm). A number, a Bool and a String are told apart by the
+	// value itself, a script class by its descriptor. A host class counts when the application exposed
+	// it; any other type (an interface of the module, a class of the std) passes through, since host
+	// isOfType is unreliable across the neutral-static seam. Null is of every type.
 	function checkedCast(v:Dynamic, rawType:String):Dynamic {
-		if (v != null && Std.isOfType(v, ScriptObject) && stripPath(rawType) != "Dynamic"
-			&& scriptClasses.exists(rawType) && !scriptClassImplements((v : ScriptObject).cls, rawType))
-			throw new ScriptThrow("Cannot cast to " + stripPath(rawType));
-		return v;
+		if (Values.fits(v, Kind.ofType(rawType)) && (v == null || castFits(v, rawType)))
+			return v == null ? Values.zero(Kind.ofType(rawType)) : v;
+		throw new ScriptThrow("Cannot cast to " + hxia.HostCore.typeName(rawType));
+	}
+
+	function castFits(v:Dynamic, rawType:String):Bool {
+		var sc = scriptClasses.get(rawType);
+		var known = Std.isOfType(v, ScriptObject) ? sc != null || registry.exposes(rawType)
+			: (sc != null && !sc.isInterface && tryResolveClass(rawType) == null) || registry.exposes(rawType);
+		return !known || isOfTypeNamed(v, rawType);
 	}
 
 	function compileSwitch(n:OpNode):Frame->Dynamic {
@@ -590,19 +664,20 @@ class Interp implements hxia.ScriptWorld {
 		var hasDefault = n.ints[1] == 1;
 		var cond = compile(n.kids[0]);
 		var ki = 1;
-		var cases:Array<{vals:Array<Frame->Dynamic>, body:Frame->Dynamic}> = [];
+		var cases:Array<{vals:Array<Frame->Dynamic>, same:Array<(Dynamic, Dynamic)->Dynamic>, body:Frame->Dynamic}> = [];
 		for (ci in 0...caseCount) {
 			var nv = n.ints[2 + ci];
+			var same = [for (i in 0...nv) binop("==", n.kids[0], n.kids[ki + i])];
 			var vals = [for (_ in 0...nv) compile(n.kids[ki++])];
 			var body = compile(n.kids[ki++]);
-			cases.push({vals: vals, body: body});
+			cases.push({vals: vals, same: same, body: body});
 		}
 		var def = hasDefault ? compile(n.kids[ki++]) : null;
 		return function(f):Dynamic {
 			var cv:Dynamic = cond(f);
 			for (c in cases)
-				for (v in c.vals)
-					if (v(f) == cv)
+				for (i in 0...c.vals.length)
+					if (c.same[i](cv, c.vals[i](f)))
 						return c.body(f);
 			return def != null ? def(f) : null;
 		};
@@ -689,14 +764,14 @@ class Interp implements hxia.ScriptWorld {
 						isValue ? new haxe.ValueException(raw) : raw;
 					case _: raw;
 				};
-				f.locals.set(c.vId, bound);
+				f.declare(c.vId, bound);
 				return c.body(f);
 			}
 		}
 		// No clause matched: rethrow so an outer try (or the host) sees it.
-		if (isValue)
-			throw new ScriptThrow(raw);
-		throw (raw : haxe.Exception);
+		if (Std.isOfType(raw, haxe.Exception))
+			throw (raw : haxe.Exception);
+		throw new ScriptThrow(raw);
 	}
 
 	static inline function loopBody(b:Frame->Dynamic, f:Frame):Void {
@@ -705,7 +780,7 @@ class Interp implements hxia.ScriptWorld {
 
 	function compileSet(n:OpNode):Frame->Dynamic {
 		var lv = n.kids[0];
-		var rhs = compile(n.kids[1]);
+		var rhs = compileAs(n.kids[1], lv.kind);
 		switch (lv.op) {
 			case "VAR":
 				var vId = lv.ints[0];
@@ -748,98 +823,81 @@ class Interp implements hxia.ScriptWorld {
 		}
 	}
 
-	// A compound assignment "<op>=" on a local: read, apply the base op, store.
-	function compileModify(n:OpNode):Frame->Dynamic {
-		var lv = n.kids[0];
-		var rhs = compile(n.kids[1]);
-		var base = n.op.substr(0, n.op.length - 1);
+	// Where a value is stored, as a pair of a reader and a writer over the parts that name it. Each part
+	// runs once, so `a[i++] += 1` steps i once.
+	function place(lv:OpNode):{parts:Frame->Array<Dynamic>, read:(Frame, Array<Dynamic>)->Dynamic, write:(Frame, Array<Dynamic>, Dynamic)->Void} {
+		static final none:Array<Dynamic> = [];
 		switch (lv.op) {
 			case "VAR":
 				var vId = lv.ints[0];
-				return function(f) {
-					var nv = binop(base, f.get(vId), rhs(f));
-					f.assign(vId, nv);
-					return nv;
-				};
+				return {parts: function(_) return none, read: function(f, _) return f.get(vId), write: function(f, _, v) f.assign(vId, v)};
 			case "ARRAYI":
 				var arr = compile(lv.kids[0]);
-				var idx = compile(lv.kids[1]);
-				return function(f) {
-					var a:Array<Dynamic> = arr(f);
-					var i:Int = idx(f);
-					var nv = binop(base, a[i], rhs(f));
-					a[i] = nv;
-					return nv;
+				var idx = compileAs(lv.kids[1], KInt);
+				return {
+					parts: function(f) {
+						var a = arr(f);
+						if (a == null)
+							throw "Null Object Reference";
+						return [a, idx(f)];
+					},
+					read: function(_, p) return (p[0] : Array<Dynamic>)[p[1]],
+					write: function(_, p, v) (p[0] : Array<Dynamic>)[p[1]] = v
 				};
-			case "FLINK", "FNAME", "FTHISINST":
+			case "FLINK", "FNAME", "FTHISINST", "FTHISNAME":
 				var name = strings[lv.ints[1]];
-				var obj = lv.op == "FTHISINST" ? null : compile(lv.kids[0]);
-				return function(f) {
-					var o = obj != null ? obj(f) : f.thisv;
-					var nv = binop(base, getMember(o, name), rhs(f));
-					setMember(o, name, nv);
-					return nv;
+				var obj = lv.op == "FLINK" || lv.op == "FNAME" ? compile(lv.kids[0]) : function(f:Frame) return f.thisv;
+				return {
+					parts: function(f) return [obj(f)],
+					read: function(_, p) return getMember(p[0], name),
+					write: function(_, p, v) setMember(p[0], name, v)
 				};
 			case "FSTATIC":
-				var key = types[lv.ints[0]] + "." + strings[lv.ints[1]];
-				var type = types[lv.ints[0]], name = strings[lv.ints[1]];
-				return function(f) {
-					var nv = binop(base, getStatic(key, type, name), rhs(f));
-					setStatic(key, type, name, nv);
-					return nv;
+				var type = types[lv.ints[0]], name = strings[lv.ints[1]], key = type + "." + name;
+				return {
+					parts: function(_) return none,
+					read: function(_, _) return getStatic(key, type, name),
+					write: function(_, _, v) setStatic(key, type, name, v)
 				};
 			case _:
 				throw new InterpError("unimplemented modify lvalue '" + lv.op + "'");
 		}
 	}
 
-	// ++/-- (prefix return new) and +++/--- (postfix return old) on a local.
+	// A compound assignment "<op>=": read, apply the base op, store.
+	function compileModify(n:OpNode):Frame->Dynamic {
+		var lv = n.kids[0];
+		var at = place(lv);
+		var rhs = compile(n.kids[1]);
+		var op = n.op.substr(0, n.op.length - 1);
+		var fn = binop(op, lv, n.kids[1]);
+		var k = lv.kind, same = Kind.resultOf(op, k, n.kids[1].kind) == k;
+		return function(f) {
+			var p = at.parts(f);
+			var nv = fn(at.read(f, p), rhs(f));
+			if (!same)
+				nv = Values.conv(nv, k);
+			at.write(f, p, nv);
+			return nv;
+		};
+	}
+
+	// ++/-- (prefix return new) and +++/--- (postfix return old).
 	function compileCrement(n:OpNode):Frame->Dynamic {
 		var lv = n.kids[0];
+		var at = place(lv);
 		var delta = (n.op == "++" || n.op == "+++") ? 1 : -1;
 		var post = n.op.length == 3;
-		switch (lv.op) {
-			case "VAR":
-				var vId = lv.ints[0];
-				return function(f) {
-					var old:Dynamic = f.get(vId);
-					var nv = numAdd(old, delta);
-					f.assign(vId, nv);
-					return post ? old : nv;
-				};
-			case "ARRAYI":
-				var arr = compile(lv.kids[0]);
-				var idx = compile(lv.kids[1]);
-				return function(f) {
-					var a:Array<Dynamic> = arr(f);
-					var i:Int = idx(f);
-					var old:Dynamic = a[i];
-					var nv = numAdd(old, delta);
-					a[i] = nv;
-					return post ? old : nv;
-				};
-			case "FSTATIC":
-				var key = types[lv.ints[0]] + "." + strings[lv.ints[1]];
-				var type = types[lv.ints[0]], name = strings[lv.ints[1]];
-				return function(f) {
-					var old:Dynamic = getStatic(key, type, name);
-					var nv = numAdd(old, delta);
-					setStatic(key, type, name, nv);
-					return post ? old : nv;
-				};
-			case "FTHISINST", "FLINK", "FNAME":
-				var name = strings[lv.ints[1]];
-				var obj = lv.op == "FTHISINST" ? null : compile(lv.kids[0]);
-				return function(f) {
-					var o = obj != null ? obj(f) : f.thisv;
-					var old:Dynamic = getMember(o, name);
-					var nv = numAdd(old, delta);
-					setMember(o, name, nv);
-					return post ? old : nv;
-				};
-			case _:
-				throw new InterpError("unimplemented crement lvalue '" + lv.op + "'");
-		}
+		var isInt = lv.kind == KInt;
+		return function(f) {
+			var p = at.parts(f);
+			var old:Dynamic = at.read(f, p);
+			if (old == null)
+				old = 0;
+			var nv:Dynamic = isInt ? Values.ints("+", old, delta) : Values.add(old, delta);
+			at.write(f, p, nv);
+			return post ? old : nv;
+		};
 	}
 
 	function callStatic(type:String, member:String, args:Array<Dynamic>):Dynamic {
@@ -909,11 +967,48 @@ class Interp implements hxia.ScriptWorld {
 			if (handled != hxia.WorldReflect.NotHandled)
 				return handled;
 		}
-		return hxia.HostCore.callStaticTail(registry, mediator, type, member, args);
+		// The host would wrap an instance of a script's own exception class as a mere value
+		if (type == "haxe.Exception" && (member == "caught" || member == "thrown") && isExceptionValue(args[0]))
+			return args[0];
+		return hxia.HostCore.callStaticTail(registry, mediator, type, member, hostArgs(type, args));
+	}
+
+	// A new instance before its constructor runs: every field holds its type's zero
+	function blank(sc:ScriptClass):ScriptObject {
+		var root = sc;
+		while (root.superClass != null)
+			root = root.superClass;
+		if (root.superName != null && root.superName != "haxe.Exception")
+			hxia.HostCore.refuseSuper(sc.name, root.superName);
+		var so = new ScriptObject(sc);
+		function zeros(c:ScriptClass):Void {
+			if (c.superClass != null)
+				zeros(c.superClass);
+			for (v in c.instanceVars)
+				so.fields.set(v, emptyFieldDefault(c.instanceVarTypes.get(v)));
+		}
+		zeros(sc);
+		return so;
+	}
+
+	// The exception behind a script class that extends haxe.Exception
+	function newError(args:Array<Dynamic>):haxe.Exception {
+		var before:Dynamic = args[1];
+		if (Std.isOfType(before, ScriptObject))
+			before = (before : ScriptObject).error;
+		return new haxe.Exception(Values.text(args[0]), Std.isOfType(before, haxe.Exception) ? before : null);
+	}
+
+	// What an instance prints as: its own toString, or like any hxcpp object its class's name
+	public function print(so:ScriptObject):String {
+		var m = so.cls.lookup("toString");
+		if (m != null)
+			return invokeFun(m, so, []);
+		return so.error != null ? so.error.toString() : so.cls.name;
 	}
 
 	function instantiate(sc:ScriptClass, args:Array<Dynamic>):Dynamic {
-		var so = new ScriptObject(sc);
+		var so = blank(sc);
 		if (sc.ctor != null)
 			invokeFun(sc.ctor, so, args != null ? args : []);
 		return so;
@@ -934,7 +1029,12 @@ class Interp implements hxia.ScriptWorld {
 		return new EnumValue(index, ctor, params, enumType);
 	}
 
-	function mkHostEnum(he:Enum<Dynamic>, enumType:String, index:Int, ctor:String, params:Array<Dynamic>):EnumValue {
+	function mkHostEnum(he:Enum<Dynamic>, enumType:String, index:Int, ctor:String, params:Array<Dynamic>):Dynamic {
+		// The wrapper is there for hxcpp (see EnumValue). On js a host enum value is itself on both sides,
+		// so it also crosses inside an array, an object or a closure's result.
+		#if js
+		return Type.createEnum(he, ctor, params);
+		#else
 		if (params.length == 0) {
 			var key = enumType + "." + ctor;
 			var s = enumSingletons.get(key);
@@ -945,6 +1045,7 @@ class Interp implements hxia.ScriptWorld {
 			return s;
 		}
 		return new EnumValue(index, ctor, params, enumType, he);
+		#end
 	}
 
 	// Materialize a real host enum from our wrapper (recursively, so nested host enums in params
@@ -958,12 +1059,33 @@ class Interp implements hxia.ScriptWorld {
 		return v;
 	}
 
+	// The arguments of a call into one of the application's own types, which knows nothing of the wrapper.
+	// The neutral std keeps it: a value put in an Array or a Map has to come out as it went in.
+	function hostArgs(type:String, args:Array<Dynamic>):Array<Dynamic>
+		#if js
+		return args;
+		#else
+		return registry.exposes(type) ? [for (a in args) toHostEnum(a)] : args;
+		#end
+
+	static function hostTypeOf(v:Dynamic):String {
+		#if js
+		return "";
+		#else
+		var c = Type.getClass(v);
+		return c == null ? "" : Type.getClassName(c);
+		#end
+	}
+
 	// Wrap a host enum value RETURNED from a host call (e.g. Type.typeof -> ValueType) in our
 	// EnumValue, so a script `switch` on it uses our representation - hxcpp miscompiles reading the
 	// index off a raw host-enum Dynamic that reaches a switch through the interpreter. Safe here at
 	// the return boundary (Type.enumIndex works outside a switch). Non-enum values pass through; our
 	// own EnumValue is left as-is. No-arg ctors share the singleton so they == a script-built one.
 	function wrapHostEnum(v:Dynamic):Dynamic {
+		#if js
+		return v;
+		#end
 		if (v != null && !Std.isOfType(v, EnumValue) && Reflect.isEnumValue(v)) {
 			var he = Type.getEnum(v);
 			return mkHostEnum(he, Type.getEnumName(he), Type.enumIndex(v), Type.enumConstructor(v),
@@ -1084,16 +1206,7 @@ class Interp implements hxia.ScriptWorld {
 		return instantiate(scriptClasses.get(name), args);
 
 	public function createDefaulted(name:String):Dynamic {
-		var sc = scriptClasses.get(name);
-		var so = new ScriptObject(sc);
-		var c = sc;
-		while (c != null) {
-			for (v in c.instanceVars)
-				if (!so.fields.exists(v))
-					so.fields.set(v, emptyFieldDefault(c.instanceVarTypes.get(v)));
-			c = c.superClass;
-		}
-		return so;
+		return blank(scriptClasses.get(name));
 	}
 
 	public function enumCtorNames(name:String):Array<String>
@@ -1136,14 +1249,14 @@ class Interp implements hxia.ScriptWorld {
 	// `x is T` resolved against the compile-time type name (from CLASSOF), which is exact even
 	// when the runtime Class object is unreliable across the neutral-static boundary.
 	public function isOfTypeNamed(v:Dynamic, rawType:String):Bool {
-		var name = stripPath(rawType);
+		var name = hxia.HostCore.typeName(rawType);
 		if (name == "Dynamic")
 			return true;
 		// Dispatch on the value's world first: a std class (e.g. haxe.ds.List) may be embedded in the
 		// cppia as a decl and thus present in scriptClasses, but a host value must still be checked as a
 		// host type, and a script value is never a host-class instance.
 		if (Std.isOfType(v, ScriptObject))
-			return scriptClasses.exists(rawType) && scriptIsOfType(v, scriptClasses.get(rawType));
+			return scriptClassImplements((v : ScriptObject).cls, stripPath(rawType));
 		if (Std.isOfType(v, EnumValue))
 			return scriptEnums.exists(rawType) && (v : EnumValue).enumType == rawType;
 		var shim = hxia.HostCore.shimTypeNames(v);
@@ -1151,6 +1264,10 @@ class Interp implements hxia.ScriptWorld {
 			return shim.indexOf(name) >= 0;
 		if (PrimType.isPrimitive(name))
 			return new PrimType(name).matches(v);
+		if (Reflect.isEnumValue(v)) {
+			var he = tryResolveEnumHost(rawType);
+			return he != null && Type.getEnum(v) == he;
+		}
 		// A host value: prefer real Class identity, then a name comparison up the super chain
 		// (handles the fragmented-Class case and unqualified typedef names like `List`).
 		var rc = tryResolveClass(rawType);
@@ -1178,6 +1295,8 @@ class Interp implements hxia.ScriptWorld {
 			return token == StringBuf;
 		if (Std.isOfType(v, NeutralList))
 			return token == haxe.ds.List;
+		if (Std.isOfType(v, NeutralBytesBuffer))
+			return token == haxe.io.BytesBuffer;
 		if (Std.isOfType(v, token))
 			return true;
 		return sameByName(v, token);
@@ -1194,7 +1313,7 @@ class Interp implements hxia.ScriptWorld {
 			if (k == null || seen.exists(k.name))
 				continue;
 			seen.set(k.name, true);
-			if (k.name == targetName)
+			if (k.name == targetName || k.superName == targetName)
 				return true;
 			if (k.superClass != null)
 				stack.push(k.superClass);
@@ -1231,12 +1350,9 @@ class Interp implements hxia.ScriptWorld {
 	function construct(type:String, args:Array<Dynamic>):Dynamic {
 		var sc = scriptClasses.get(type);
 		if (sc != null) {
-			var so = new ScriptObject(sc);
-			if (sc.ctor != null)
-				invokeFun(sc.ctor, so, args);
-			return so;
+			return instantiate(sc, args);
 		}
-		return hxia.HostCore.construct(registry, type, args);
+		return hxia.HostCore.construct(registry, type, hostArgs(type, args));
 	}
 
 	// Member access that understands script instances: a ScriptObject stores its fields in a
@@ -1275,7 +1391,7 @@ class Interp implements hxia.ScriptWorld {
 				so.bound.set(name, closure);
 				return closure;
 			}
-			return null;
+			return so.error != null ? mediator.getField(so.error, name) : null;
 		}
 		// A registry-bound method read as a value resolves to a bound closure (reliable when the
 		// host method has no reflective field, e.g. inline iterator methods on js).
@@ -1292,23 +1408,30 @@ class Interp implements hxia.ScriptWorld {
 	}
 
 	function setMember(obj:Dynamic, name:String, v:Dynamic):Void {
+		if (obj == null)
+			throw "Null Object Reference";
 		if (Std.isOfType(obj, ScriptObject))
 			(obj : ScriptObject).fields.set(name, v);
 		else
-			mediator.setField(obj, name, v);
+			mediator.setField(obj, name, hostArgs(hostTypeOf(obj), [v])[0]);
 	}
 
 	function callMember(obj:Dynamic, name:String, args:Array<Dynamic>):Dynamic {
 		if (Std.isOfType(obj, ScriptObject)) {
-			var m = (obj : ScriptObject).cls.lookup(name);
+			var so:ScriptObject = obj;
+			var m = so.cls.lookup(name);
 			if (m != null)
 				return invokeFun(m, obj, args);
+			if (so.error != null)
+				return mediator.callMethod(so.error, name, args);
 		}
+		if (obj == null)
+			throw "Null Object Reference";
 		// The cppia map remap (setString/getInt/...) only applies to map receivers; translating
 		// it unconditionally would clobber same-named methods elsewhere (e.g. Bytes.getString).
 		if (Std.isOfType(obj, haxe.Constraints.IMap))
 			name = hxia.HostCore.mapMethodShim(name);
-		return mediator.callMethod(obj, name, args);
+		return mediator.callMethod(obj, name, hostArgs(hostTypeOf(obj), args));
 	}
 
 	// Reflect.field/getProperty over a script class's static member. getProperty honours a property
@@ -1438,46 +1561,27 @@ class Interp implements hxia.ScriptWorld {
 		};
 	}
 
-	static function binop(op:String, a:Dynamic, b:Dynamic):Dynamic {
-		switch (op) {
-			case "+":
-				if (Std.isOfType(a, String) || Std.isOfType(b, String))
-					return Std.string(a) + Std.string(b);
-				return numAdd(a, b);
-			case "-": return num(a) - num(b);
-			case "*": return num(a) * num(b);
-			case "/": return num(a) / num(b);
-			case "%": return num(a) % num(b);
-			// String operands compare lexicographically. On js `num()` is a no-op cast so string `<`
-			// worked by accident; on cpp `(String : Float)` collapses to 0 and every comparison was
-			// false, so dispatch on the operand types explicitly.
-			case "<": return (Std.isOfType(a, String) && Std.isOfType(b, String)) ? (a : String) < (b : String) : num(a) < num(b);
-			case ">": return (Std.isOfType(a, String) && Std.isOfType(b, String)) ? (a : String) > (b : String) : num(a) > num(b);
-			case "<=": return (Std.isOfType(a, String) && Std.isOfType(b, String)) ? (a : String) <= (b : String) : num(a) <= num(b);
-			case ">=": return (Std.isOfType(a, String) && Std.isOfType(b, String)) ? (a : String) >= (b : String) : num(a) >= num(b);
-			case "==": return a == b;
-			case "!=": return a != b;
-			case "&": return int(a) & int(b);
-			case "|": return int(a) | int(b);
-			case "^": return int(a) ^ int(b);
-			case ">>": return int(a) >> int(b);
-			case ">>>": return int(a) >>> int(b);
-			case "<<": return int(a) << int(b);
-			case _: throw new InterpError("unimplemented binop '" + op + "'");
-		}
+	// `a op b` over the kinds the two sides are known to have
+	static function binop(op:String, an:OpNode, bn:OpNode):(Dynamic, Dynamic)->Dynamic {
+		var ak = an.kind, bk = bn.kind;
+		var ints = ak == KInt && bk == KInt;
+		return switch (op) {
+			case "==", "!=":
+				var not = op == "!=";
+				if (an.op != "NULL" && bn.op != "NULL" && ak == KStr && bk == KObj) function(a, b) return Values.same(b, a) != not;
+				else if (an.op != "NULL" && bn.op != "NULL" && ak == KObj && bk == KStr) function(a, b) return Values.same(a, b) != not;
+				else function(a, b) return Values.equal(a, b) != not;
+			case "<", ">", "<=", ">=": function(a, b) return Values.order(op, a, b);
+			case "+" if (ak == KStr || bk == KStr): function(a, b) return Values.text(a) + Values.text(b);
+			case "+" if (!ak.isNumber || !bk.isNumber): Values.add;
+			case "+" if (ints): function(a, b) return Values.ints("+", a, b);
+			case "-" if (ints): function(a, b) return Values.ints("-", a, b);
+			case "*" if (ints): function(a, b) return Values.ints("*", a, b);
+			case "%" if (ints): function(a, b) return Values.ints("%", a, b);
+			case "+", "-", "*", "/", "%": function(a, b) return Values.floats(op, Values.float(a), Values.float(b));
+			case _: function(a, b) return Values.ints(op, Values.int(a), Values.int(b));
+		};
 	}
-
-	static inline function numAdd(a:Dynamic, b:Dynamic):Dynamic {
-		if (Std.isOfType(a, Int) && Std.isOfType(b, Int))
-			return (a : Int) + (b : Int);
-		return num(a) + num(b);
-	}
-
-	static inline function num(x:Dynamic):Float
-		return (x : Float);
-
-	static inline function int(x:Dynamic):Int
-		return (x : Int);
 }
 
 class ReturnSignal extends haxe.Exception {
@@ -1498,10 +1602,9 @@ class ContinueSignal extends haxe.Exception {
 }
 
 // A value thrown by script `throw`; caught by script `try`. Distinct from ReturnSignal and
-// BudgetError so those flow past a catch.
-class ScriptThrow extends haxe.Exception {
-	public var value:Dynamic;
-	public function new(value:Dynamic) { super("script-throw"); this.value = value; }
+// BudgetError so those flow past a catch. A ValueException, so the host catches the value itself.
+class ScriptThrow extends haxe.ValueException {
+	public function new(value:Dynamic) super(value);
 }
 
 // A script class descriptor: its constructor and instance-method FUN nodes, keyed by name,
@@ -1518,7 +1621,16 @@ class ScriptClass {
 	// Directly-declared interface names (raw cppia type strings); the transitive implements-check
 	// lives in Interp.scriptClassImplements, which resolves interface names to their descriptors.
 	public var interfaces:Array<String> = [];
-	public function new(name:String) this.name = name;
+	public var isInterface:Bool = false;
+	public final world:Interp;
+
+	public function new(name:String, world:Interp) {
+		this.name = name;
+		this.world = world;
+	}
+
+	public function toString():String
+		return name;
 
 	// Resolve a method by name, walking up the super chain (virtual dispatch).
 	public function lookup(name:String):Null<OpNode> {
@@ -1562,6 +1674,9 @@ class ScriptEnum {
 
 	public function indexOf(ctor:String):Int
 		return ctorNames.indexOf(ctor);
+
+	public function toString():String
+		return name;
 }
 
 // A script-class instance: its class descriptor plus a field map. Fields and methods on it
@@ -1573,7 +1688,14 @@ class ScriptObject {
 	// Bound method closures cached per name, so `o.m` reads the same closure each time - matching
 	// Haxe's stable bound methods and letting Reflect.compareMethods(o.m, o.m) hold.
 	public var bound:Map<String, Dynamic> = new Map();
+	// The exception behind an instance of a class that extends haxe.Exception
+	public var error:Null<haxe.Exception> = null;
+
 	public function new(cls:ScriptClass) this.cls = cls;
+
+	// The host prints a script value by calling this
+	public function toString():String
+		return cls.world.print(this);
 }
 
 // A CLASSOF token for a primitive type, which has no runtime Class on some targets (js). It
@@ -1604,6 +1726,9 @@ class PrimType {
 			case _: false;
 		}
 	}
+
+	public function toString():String
+		return name;
 
 	public function matches(v:Dynamic):Bool {
 		return switch (name) {
@@ -1664,7 +1789,7 @@ class EnumValue {
 		for (i in 0...params.length) {
 			if (i > 0)
 				s += ",";
-			s += Std.string(params[i]);
+			s += Values.text(params[i]);
 		}
 		return s + ")";
 	}

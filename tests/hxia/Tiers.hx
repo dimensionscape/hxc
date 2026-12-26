@@ -14,10 +14,31 @@ class Tiers
 		"anonText" => "[a => 1][b => x, c => [1,2], d => [e => null]]function"
 	];
 
+	// The sandboxed tiers let null through a checked cast, as Haxe does and hxcpp's own cppia does not
+	static final SANDBOXED:Map<String, String> = [
+		"castOwn" => "threw Invalid Cast;null;counter;threw Invalid Cast;counter",
+		"castUsed" => "null;threw Invalid Cast;b"
+	];
+
+	// The sandboxed tiers refuse a class that extends one of the host's, since it would reach that
+	// class's private members. These cases have such a class.
+	static final EXTENDS:Array<String> = ("kid kidFields kidSuper kidDeep kidIs kidType kidHost kidBack kidReflect kidMake"
+		+ " kidDynamic kidMethod tool toolIs castClass castHost").split(" ");
+	static final REFUSED = ~/^error: hxia: (Kid|KidTool|Grandkid) extends the host class (HostBase), which a sandboxed module cannot do$/;
+
+	// The interpreter's instances are no objects of the host's, so a host interface does not find its
+	// methods on one; an application binds the interface with Bind instead.
+	static final INTERPRETED:Map<String, String> = ["toolOnly" => "error: t.use is not a function", "tool" => "error: t.use is not a function"];
+
+	static function expected(tier:String, name:String, want:String):String
+		return tier == "T3" && INTERPRETED.exists(name) ? INTERPRETED.get(name)
+			: tier != "direct" && SANDBOXED.exists(name) ? SANDBOXED.get(name)
+			: OTHERWISE.exists(name) ? OTHERWISE.get(name) : want;
+
 	static function host(tier:String, bytes:haxe.io.Bytes):hxia.Host
 	{
 		var b = hxia.Host.build().exposeStd().expose(HostBase).expose(HostUtil).expose(cast HostTool)
-			.expose(cast haxe.Exception).expose(haxe.io.BytesBuffer);
+			.expose(cast haxe.Exception);
 		if (tier == "direct") b.direct();
 		b.logSink((level, text, pos) -> if (level != Info) say("  " + text));
 		if (tier == "T1") b.pin(haxe.crypto.Sha256.make(bytes).toHex());
@@ -51,8 +72,14 @@ class Tiers
 			for (l in lines)
 			{
 				var at = l.indexOf("\t");
-				var name = l.substr(0, at), want = OTHERWISE.exists(name) ? OTHERWISE.get(name) : l.substr(at + 1);
+				var name = l.substr(0, at), want = expected(tier, name, l.substr(at + 1));
 				var got = try "" + mod.invoke("Gaps." + name) catch (e:haxe.Exception) "error: " + e.message;
+				if (tier != "direct")
+				{
+					// hxia names the type a cast was to; hxcpp does not
+					got = ~/Cannot cast to [A-Za-z]+/g.replace(got, "Invalid Cast");
+					if (EXTENDS.contains(name) && REFUSED.match(got)) got = want;
+				}
 				if (got != want) failed.push('  $name: got "$got", want "$want"');
 			}
 			say('$tier: ${lines.length - failed.length} of ${lines.length} pass');

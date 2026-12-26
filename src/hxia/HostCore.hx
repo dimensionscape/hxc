@@ -43,6 +43,32 @@ class HostCore {
 		return registry.construct(type, args);
 	}
 
+	// Whether an enum's constructor takes nothing, and so is a value rather than a function
+	public static function isConstant(e:Enum<Dynamic>, ctor:String):Bool {
+		for (v in Type.allEnums(e))
+			if (Type.enumConstructor(v) == ctor)
+				return true;
+		return false;
+	}
+
+	// The name a script's author would give a type of the module's table: "int" is Int, "::a::B" is a.B,
+	// and an array's items are not part of its name
+	public static function typeName(raw:String):String {
+		var t = StringTools.replace(StringTools.startsWith(raw, "::") ? raw.substr(2) : raw, "::", ".");
+		return switch (t) {
+			case "int" | "unsigned int" | "short" | "unsigned char": "Int";
+			case "float" | "double": "Float";
+			case "bool": "Bool";
+			case _: StringTools.startsWith(t, "Array.") ? "Array" : t;
+		};
+	}
+
+	// A script class may extend its own module's classes and haxe.Exception. Any other host class would
+	// open its insides to the module, past everything the Mediator is there to decide.
+	public static function refuseSuper(cls:String, hostClass:String):Dynamic
+		throw new hxia.interp.InterpError("hxia: " + cls + " extends the host class " + hostClass
+			+ ", which a sandboxed module cannot do");
+
 	// The neutral std shims stand in for host types that cannot be used directly across the
 	// script boundary, so `is` against the real type must hold for them. Returns the type
 	// names a value answers to, or null when it is not a shim.
@@ -53,6 +79,8 @@ class HostCore {
 			return ["StringBuf"];
 		if (Std.isOfType(v, hxia.interp.NeutralList))
 			return ["haxe.ds.List", "List"];
+		if (Std.isOfType(v, hxia.interp.NeutralBytesBuffer))
+			return ["haxe.io.BytesBuffer"];
 		return null;
 	}
 

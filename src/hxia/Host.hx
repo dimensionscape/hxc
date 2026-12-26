@@ -166,6 +166,7 @@ class Host {
 		var reg = new HostRegistry();
 		if (std)
 			NeutralStd.install(reg, function(line) emit(Info, line, {file: "", line: 0}));
+		reg.exposes = isExposed;
 		for (name in exposed.keys()) {
 			var cls = exposed.get(name);
 			reg.markNeutralStatic(name, cls);

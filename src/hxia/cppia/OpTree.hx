@@ -13,6 +13,8 @@ class OpNode {
 	public var line:Int = 0;
 	// What it yields, once a Typer has read the module
 	public var kind:Kind = KObj;
+	// A function body as the interpreter compiled it (hxia.interp.Interp), at its first call
+	public var code:Null<Dynamic> = null;
 
 	public function new(op:String, ?ints:Array<Int>, ?kids:Array<OpNode>) {
 		this.op = op;

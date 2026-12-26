@@ -59,19 +59,15 @@ class Values {
 	public static function badCast():Dynamic
 		throw new hxia.interp.Interp.ScriptThrow("Invalid Cast");
 
-	// The checked cast to a number, a Bool or a String. Null is let through as the kind's zero.
-	public static function castTo(v:Dynamic, k:Kind):Dynamic {
-		if (v == null)
-			return zero(k);
-		var fits = switch (k) {
+	// Whether a checked cast to a kind lets a value through. Null passes, as that kind's zero.
+	public static function fits(v:Dynamic, k:Kind):Bool
+		return v == null || switch (k) {
 			case KInt: Std.isOfType(v, Int);
 			case KFloat: Std.isOfType(v, Float);
 			case KBool: Std.isOfType(v, Bool);
 			case KStr: Std.isOfType(v, String);
 			case _: true;
 		};
-		return fits ? v : badCast();
-	}
 
 	// Two numbers add up; any other pair is joined as text
 	public static function add(a:Dynamic, b:Dynamic):Dynamic {

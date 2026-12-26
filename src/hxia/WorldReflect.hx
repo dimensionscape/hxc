@@ -147,9 +147,12 @@ class WorldReflect {
 			return world.isEnumVal(v) && world.enumTypeName(v) == world.tokenName(token);
 		if (world.isClassToken(token))
 			return world.isInstance(v) && world.instanceIsOfClass(v, world.tokenName(token));
-		// A script instance is never an instance of a host class.
-		if (world.isInstance(v))
-			return false;
+		// Of the host's types a script instance is only of the interfaces its class names, and of
+		// haxe.Exception when it extends that.
+		if (world.isInstance(v)) {
+			var name = Type.getClassName(token);
+			return name != null && world.instanceIsOfClass(v, name);
+		}
 		return world.hostIsOfType(v, token);
 	}
 

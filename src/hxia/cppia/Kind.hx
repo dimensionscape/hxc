@@ -29,6 +29,15 @@ enum abstract Kind(Int) to Int {
 			case _: KObj;
 		};
 
+	// What `a op b` yields
+	public static function resultOf(op:String, a:Kind, b:Kind):Kind
+		return switch (op) {
+			case "+": a == KStr || b == KStr ? KStr : a.isNumber && b.isNumber ? (a == KInt && b == KInt ? KInt : KFloat) : KObj;
+			case "-" | "*" | "%": a == KInt && b == KInt ? KInt : KFloat;
+			case "/": KFloat;
+			case _: KInt;
+		};
+
 	// The kind of an array type's items ("Array.int")
 	public static function ofItem(t:String):Kind
 		return StringTools.startsWith(t, "Array.") ? ofType(t.substr(6)) : KObj;

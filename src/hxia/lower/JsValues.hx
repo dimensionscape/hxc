@@ -76,17 +76,9 @@ function $add(a, b){
 			case _: ref;
 		};
 
-	public static function resultOf(op:String, a:Kind, b:Kind):Kind
-		return switch (op) {
-			case "+": a == KStr || b == KStr ? KStr : a.isNumber && b.isNumber ? (a == KInt && b == KInt ? KInt : KFloat) : KObj;
-			case "-" | "*" | "%": a == KInt && b == KInt ? KInt : KFloat;
-			case "/": KFloat;
-			case _: KInt;
-		};
-
 	// Any sum but a text one, whose parts each tier prints in its own way
 	public static function arithmetic(op:String, a:String, ak:Kind, b:String, bk:Kind):String {
-		var k = resultOf(op, ak, bk);
+		var k = Kind.resultOf(op, ak, bk);
 		switch (op) {
 			case "+":
 				if (k == KObj)

@@ -33,7 +33,7 @@ class NeutralStringBuf {
 	public function add(x:Dynamic):Void {
 		if (charBuf != null)
 			flush();
-		var s = Std.string(x);
+		var s = Values.text(x);
 		if (b == null)
 			b = [s];
 		else

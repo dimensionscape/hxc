@@ -753,7 +753,7 @@ class JsDirect {
 		var p = place(to);
 		var op = n.op.substr(0, n.op.length - 1);
 		var sum = binary(op, read(to, p.ref), to.kind, to, expr(by), by.kind, by);
-		return "(" + p.first + p.ref + " = " + conv(sum, resultOf(op, to.kind, by.kind), to.kind) + ")";
+		return "(" + p.first + p.ref + " = " + conv(sum, Kind.resultOf(op, to.kind, by.kind), to.kind) + ")";
 	}
 
 	// The three-letter ops yield the value from before
