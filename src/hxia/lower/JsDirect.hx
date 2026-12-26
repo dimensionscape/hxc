@@ -666,9 +666,10 @@ class JsDirect {
 		if (from == to)
 			return e;
 		return switch (to) {
-			case Int: "(" + e + " | 0)";
+			case Int: from.isNumber || from == Bool ? "(" + e + " | 0)" : "$i(" + e + ")";
 			case Float: from == Int ? e : from == Bool ? "(+" + e + ")" : "$f(" + e + ")";
-			case Bool: from == Void ? e : "!!" + e;
+			case Bool: from == Void ? e : from.isNumber ? "(" + e + " != 0)" : "$b(" + e + ")";
+			case Str if (from == Obj): "$s(" + e + ")";
 			case _: e;
 		};
 	}
@@ -867,9 +868,20 @@ class JsDirect {
 				return binary(n.op, kid(0), n.kids[0].kind, n.kids[0], kid(1), n.kids[1].kind, n.kids[1]);
 			case "<", ">", "<=", ">=":
 				var a = n.kids[0].kind, b = n.kids[1].kind;
-				return "(" + (a == Obj && b.isNumber ? "$f(" + kid(0) + ")" : kid(0)) + " " + n.op + " "
-					+ (b == Obj && a.isNumber ? "$f(" + kid(1) + ")" : kid(1)) + ")";
-			case "==", "!=", "&&", "||":
+				// Nothing is less or more than null, which js takes for 0
+				if (a == Obj || b == Obj)
+					return (switch (n.op) { case "<": "$lt"; case ">": "$gt"; case "<=": "$le"; case _: "$ge"; }) + "(" + kid(0) + ", " + kid(1) + ")";
+				return "(" + kid(0) + " " + n.op + " " + kid(1) + ")";
+			case "==", "!=":
+				var a = n.kids[0].kind, b = n.kids[1].kind;
+				// js's == turns a value of one type into another, and === tells undefined from null
+				if ((a == Obj || b == Obj) && a != Str && b != Str && n.kids[0].op != "NULL" && n.kids[1].op != "NULL") {
+					if (a != Obj || b != Obj)
+						return "(" + kid(0) + " " + n.op + "= " + kid(1) + ")";
+					return (n.op == "!=" ? "!" : "") + "$eq(" + kid(0) + ", " + kid(1) + ")";
+				}
+				return "(" + kid(0) + " " + n.op + " " + kid(1) + ")";
+			case "&&", "||":
 				return "(" + kid(0) + " " + n.op + " " + kid(1) + ")";
 			case "NEG":
 				return n.kind == Int ? "(-" + kid(0) + " | 0)" : "(-" + conv(kid(0), n.kind, Float) + ")";
@@ -920,7 +932,7 @@ class JsDirect {
 			case "ENUMI":
 				var t = types[n.ints[0]];
 				return enums.exists(t) ? kid(0) + ".p" + n.ints[1] : "$param(" + kid(0) + ", " + n.ints[1] + ")";
-			case "CALL": return kid(0) + "(" + args(n.kids, 1) + ")";
+			case "CALL": return call(n);
 			case "CALLSTATIC": return callStatic(n);
 			case "CALLMEMBER": return callMember(n, kid(0), 1);
 			case "CALLTHIS": return callMember(n, "this", 0);
@@ -969,10 +981,10 @@ class JsDirect {
 		var type = typer.typeName(n.ints[0]);
 		var k = n.kids[0];
 		switch (Kind.ofType(type)) {
-			case Int: return as(k, Int);
+			case Int: return k.kind == Obj || k.kind == Float ? "$castInt(" + expr(k) + ")" : as(k, Int);
 			case Float: return as(k, Float);
-			case Bool: return as(k, Bool);
-			case Str: return expr(k);
+			case Bool: return k.kind == Obj ? "$castBool(" + expr(k) + ")" : as(k, Bool);
+			case Str: return k.kind == Obj ? "$castText(" + expr(k) + ")" : expr(k);
 			case _:
 		}
 		if (type == "Dynamic" || type == "Any" || type == "" || isArray(type))
@@ -1049,6 +1061,21 @@ class JsDirect {
 
 	function hostResult(e:String, n:OpNode):String
 		return n.kind == Int ? "(" + e + " | 0)" : e;
+
+	// A value called. One read from a field is called on its object: a closure pays no heed, and a
+	// function of a host's plain object, such as a map's iterator, uses its js this
+	function call(n:OpNode):String {
+		var f = n.kids[0];
+		var on = switch (f.op) {
+			case "FLINK", "FNAME": expr(f.kids[0]);
+			case "FTHISINST", "FTHISNAME": "this";
+			case _: return expr(f) + "(" + args(n.kids, 1) + ")";
+		};
+		var type = typer.typeName(f.ints[0]), name = strings[f.ints[1]];
+		if (NATIVE.indexOf(name) >= 0 && !classIds.exists(type) && (type == "Dynamic" || host.hostClass(type) == null))
+			return "$dyn(" + on + ", " + quote(name) + ", [" + args(n.kids, 1) + "])";
+		return on + dot(name) + "(" + args(n.kids, 1) + ")";
+	}
 
 	function callStatic(n:OpNode):String {
 		var type = types[n.ints[0]], name = strings[n.ints[1]];
@@ -1197,14 +1224,25 @@ const $own = Object.prototype.hasOwnProperty;
 const $estr = $host.enumText;
 function $def(c, n, v){ Object.defineProperty(c, n, {value: v, writable: true, enumerable: true, configurable: true}); }
 function $props(o, p){ o.__properties__ = Object.assign({}, o.__properties__, p); }
-function $f(v){ return v == null ? 0 : +v; }
+function $f(v){ return typeof v === \"number\" ? v : v == null ? 0 : $host.badCast(); }
+function $i(v){ return typeof v === \"number\" ? v | 0 : $int(v); }
+function $int(v){ return typeof v === \"string\" || typeof v === \"boolean\" ? v | 0 : 0; }
+function $b(v){ return typeof v === \"boolean\" ? v : $i(v) !== 0; }
+function $castInt(v){ return typeof v === \"number\" && (v | 0) === v ? v : v == null ? 0 : $host.badCast(); }
+function $castBool(v){ return typeof v === \"boolean\" ? v : v == null ? false : $host.badCast(); }
+function $castText(v){ return typeof v === \"string\" ? v : v == null ? null : $host.badCast(); }
+function $s(v){ return typeof v === \"string\" ? v : v == null ? null : $str(v); }
+function $eq(a, b){ return a === b || (a == null && b == null); }
+function $lt(a, b){ return a != null && b != null && a < b; }
+function $gt(a, b){ return a != null && b != null && a > b; }
+function $le(a, b){ return a != null && b != null && a <= b; }
+function $ge(a, b){ return a != null && b != null && a >= b; }
 function $str(v){ return typeof v === \"string\" ? v : typeof v === \"number\" ? \"\" + v : v == null ? \"null\" : $std(v); }
 function $isInt(v){ return typeof v === \"number\" && (v | 0) === v; }
 function $isEnum(v, t){ return v != null && v.__enum__ === t; }
 function $add(a, b){
 	if (typeof a === \"number\" && typeof b === \"number\") return a + b;
-	if (typeof a === \"string\" || typeof b === \"string\") return $str(a) + $str(b);
-	return $f(a) + $f(b);
+	return $str(a) + $str(b);
 }
 function $bind(o, m){
 	if (m == null) return null;
@@ -1220,7 +1258,7 @@ function $member(o, v, n){ return typeof v !== \"function\" ? v : $bound(o, v, n
 function $field(o, n){ if (o == null) return null; const v = $host.read(o, n); return typeof v !== \"function\" ? v : $bound(o, v, n); }
 function $native(o, n){ return function(){ return $dyn(o, n, Array.prototype.slice.call(arguments)); }; }
 function $param(e, i){ return $host.enumParam(e, i); }
-function $cast(v, c){ return v == null || (typeof c === \"function\" && v instanceof c) ? v : $host.checkCast(v, c); }
+function $cast(v, c){ return typeof c === \"function\" && v instanceof c ? v : $host.checkCast(v, c); }
 function $raw(e){ return $host.raw(e); }
 function $cca(s, i){ const c = s.charCodeAt(i); return c === c ? c : null; }
 function $substr(s, p, l){

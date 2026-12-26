@@ -26,13 +26,18 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 
 	// ---- linking
 
+	// The js a module became, for a host that wants to read it
+	public static dynamic function onSource(source:String):Void {}
+
 	public function link(source:String, tree:ModuleTree, strings:Array<String>):Void {
+		onSource(source);
 		var global:Dynamic = js.Lib.global;
 		// The page's own counter behind $bind, so a method bound by either side is one closure
 		js.Syntax.code("{0}.$haxeUID |= 0", global);
 		for (r in tree.resources)
 			resource(strings[r.nameId], r.data);
-		code = (js.Lib.eval(source) : Dynamic)(this, (Std.string : Dynamic), global);
+		// Called by another name, eval runs the source on its own: its names are found faster so
+		code = (js.Syntax.code("(0, eval)({0})", source) : Dynamic)(this, Std.string, global);
 	}
 
 	// A script's own resources join the page's, as hxcpp's cppia adds them to the host's
@@ -51,10 +56,18 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 		code.main();
 
 	public function field(type:String, name:String):Kind
-		return signatures.field(type, name);
+		return signatures.field(standIn(type), name);
 
 	public function result(type:String, name:String):Kind
-		return signatures.result(type, name);
+		return signatures.result(standIn(type), name);
+
+	// The class whose members a stand-in has in place of the page's own
+	static function standIn(type:String):String
+		return switch (type) {
+			case "StringBuf": "hxia.lower.CppStringBuf";
+			case "haxe.io.BytesBuffer": "hxia.lower.CppBytesBuffer";
+			case _: type;
+		};
 
 	public function hostClass(name:String):Dynamic {
 		return switch (name) {
@@ -70,8 +83,21 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 			case "Sys" if (!classes.exists(name)): hxia.lower.CppStd.WebSys;
 			case "sys.io.File" if (!classes.exists(name)): hxia.lower.CppStd.WebFile;
 			case "$bytes": hxia.lower.CppStd.CppBytes;
-			case _: classes.get(name);
+			case _:
+				var c = classes.get(name);
+				c == null && StringTools.endsWith(name, "_Impl_") ? abstractClass(name) : c;
 		};
+	}
+
+	// The statics of an abstract are in an object Haxe registers nowhere. It is a variable of the
+	// page's program, which eval, called by its own name, still sees.
+	static function abstractClass(name:String):Dynamic {
+		// "haxe._Int64.Int64_Impl_" is written as the abstract itself, haxe_Int64
+		var path = name.substr(0, name.length - 6).split(".");
+		if (path.length > 1 && StringTools.startsWith(path[path.length - 2], "_"))
+			path.splice(path.length - 2, 1);
+		var id = [for (p in path) StringTools.replace(p, "_", "_$")].join("_");
+		return js.Syntax.code("eval({0})", "typeof " + id + " === 'undefined' ? null : " + id);
 	}
 
 	public function hostEnum(name:String):Dynamic
@@ -125,8 +151,12 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 	public function checkCast(v:Dynamic, t:Dynamic):Dynamic {
 		if (Std.isOfType(v, t))
 			return v;
-		throw "Cannot cast " + Std.string(v) + " to " + js.Boot.__string_rec(t, "");
+		return badCast();
 	}
+
+	// hxcpp's words. Its cppia refuses null too, where a compiled cast gives null back
+	public function badCast():Dynamic
+		throw "Invalid Cast";
 
 	// The value a catch sees: what was thrown, out of the exception js carried it in
 	public function raw(e:Dynamic):Dynamic {

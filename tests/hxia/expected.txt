@@ -67,3 +67,16 @@ maths	-2 2 3 2 3 true 2 2 4
 types	true false true true true Counter
 buffer	ab3y4
 bytes	2 1 02010000 Abc
+floatOf	3;2.5;threw Invalid Cast;threw Invalid Cast;threw Invalid Cast;0;threw Invalid Cast;threw Invalid Cast;threw Invalid Cast;threw Invalid Cast
+intOf	3;2;-2;7;0;1;0;0;0;0;1
+boolOf	true;false;true;true;false;true;false;false;false
+castFloat	3;2.5;threw Invalid Cast;threw Invalid Cast;0;threw Invalid Cast
+castInt	3;threw Invalid Cast;4;threw Invalid Cast;threw Invalid Cast;0;threw Invalid Cast
+castText	a;threw Invalid Cast;null;threw Invalid Cast
+castClass	plain;threw Invalid Cast;threw Invalid Cast;threw Invalid Cast;threw Invalid Cast
+castHost	kid;threw Invalid Cast;threw Invalid Cast;b
+textOf	3!;s!;null!;Plain4!;[1]!
+mapWalk	c;9;10;3
+dynSums	null3;4.5;anull;nulla;Plain4a;true3;Plain43;3;threw Invalid Cast;4.5;1;1.5;-3;nullnull;truetrue
+dynMixed	null1;null0.5;a1;a0.5;Plain41;true1;null1;1null;1true;0.5a;false;false;false;false;false;true;false;false;false;false;false
+dynTests	false;true;false;true;true;true;true;true;true;true;false;true;false;false;false
