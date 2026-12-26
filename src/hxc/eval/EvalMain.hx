@@ -12,11 +12,8 @@ import haxe.ds.StringMap;
 
 // Interpreter entry: registers prototypes for the loaded types, then runs an entry point.
 class EvalMain {
-	public static function create(isMacro:Bool, ?resources:StringMap<haxe.io.Bytes>, ?defines:Define, ?classPath:Array<String>, ?com:Context):EvalContext {
+	public static function create(isMacro:Bool, ?defines:Define, ?classPath:Array<String>, ?com:Context):EvalContext {
 		var ctx = new EvalContext(0, isMacro, defines, classPath, com);
-		if (resources != null) {
-			for (name in resources.keys()) ctx.resources.set(name, resources.get(name));
-		}
 		EvalContext.setCtx(ctx);
 		EvalStdLib.init(ctx);
 		installInterfaceIsOfType(ctx);

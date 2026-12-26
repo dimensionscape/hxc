@@ -1948,10 +1948,18 @@ class EvalStdLib {
 		return VInstance(new VInstance(proto.pinstanceFields.copy(), proto, IMap(m)));
 	}
 
+	// The compiler context whose resources a macro or an interpreted program sees; the macro world shares
+	// its host's (Context.shareResources).
+	static function resourceCom(ctx:EvalContext):hxc.context.Context
+		return ctx.com != null ? ctx.com : EvalMacro.hostCom;
+
 	static function mkStringBytesMap(ctx:EvalContext, values:haxe.ds.StringMap<haxe.io.Bytes>):EvalValue {
 		var proto = ctx.instancePrototypes.get(EvalNames.hHaxeDsStringMap());
 		var m:Map<String, MapEntry> = new Map();
-		for (k in values.keys()) {
+		// In name order.
+		var names = [for (k in values.keys()) k];
+		hxc.core.StringSort.sort(names);
+		for (k in names) {
 			var bytes = values.get(k);
 			m.set(k, {key: mkStr(k), value: mkBytes(ctx, bytes.sub(0, bytes.length))});
 		}
@@ -3395,11 +3403,16 @@ class EvalStdLib {
 						var name = stringOf(arg(args, 0));
 						if (name == "") EvalExceptions.excString(ctx, "Empty resource name");
 						var bytes = decodeBytes(arg(args, 1));
-						ctx.resources.set(name, bytes.sub(0, bytes.length));
+						bytes = bytes.sub(0, bytes.length);
+						resourceCom(ctx).addResource(name, bytes);
+						// Bound to the module as well, which replays it when a server takes the module from
+						// its cache. (A `$` name is the macro module's there.)
+						var m = EvalMacro.currentModule();
+						if (m != null) m.extra.bindedRes.set(name, bytes);
 						return VNull;
 					}, true);
 				case "get_resources":
-					VFunction(function(args) return mkStringBytesMap(ctx, ctx.resources), true);
+					VFunction(function(args) return mkStringBytesMap(ctx, resourceCom(ctx).resources), true);
 				case "make_expr":
 					VFunction(function(args) return EvalMacro.makeExprValueArgs(ctx, arg(args, 0), arg(args, 1)), true);
 				case "add_global_metadata_impl":
@@ -5051,17 +5064,19 @@ class EvalStdLib {
 				mkBytes(ctx, out);
 			}));
 		reg(s, "haxe.Resource", "listNames", vfn(a -> {
-			var names = [for (name in ctx.resources.keys()) mkStr(name)];
+			var order = resourceCom(ctx).resourceFoldOrder();
+			order.reverse();
+			var names = [for (name in order) EvalString.createUnknown(ByteString.ofText(name))];
 			VArray(new VArray(names, names.length));
 		}));
 		reg(s, "haxe.Resource", "getString", vfn(a -> {
-			var bytes = ctx.resources.get(decodeText(ctx, arg(a, 0)));
+			var bytes = resourceCom(ctx).resources.get(decodeText(ctx, arg(a, 0)));
 			// The resource's bytes, as a string (createUnknown).
 			bytes == null ? VNull : EvalString.createUnknown(ByteString.ofBytes(bytes, 0, bytes.length));
 		}));
 		reg(s, "haxe.Resource", "getBytes", vfn(a -> {
-			var bytes = ctx.resources.get(decodeText(ctx, arg(a, 0)));
-			bytes == null ? VNull : mkBytes(ctx, bytes);
+			var bytes = resourceCom(ctx).resources.get(decodeText(ctx, arg(a, 0)));
+			bytes == null ? VNull : mkBytes(ctx, bytes.sub(0, bytes.length));
 		}));
 		// FPHelper: a float is num, a word decodeI32.
 		reg(s, "haxe.io.FPHelper", "doubleToI64", vfn(a -> doubleBits(ctx, num(ctx, arg(a, 0)))));

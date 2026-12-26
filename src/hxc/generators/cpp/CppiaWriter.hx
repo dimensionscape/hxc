@@ -364,7 +364,7 @@ class CppiaWriter {
 
 	public function staticText(value:Bool):String return value ? "1" : "0";
 
-	public function writeData(str:String):Void buffer.addString(str);
+	public function writeData(data:haxe.io.Bytes):Void buffer.addBytes(data, 0, data.length);
 
 	public function wint(ival:Int):Void write(ival + " ");
 

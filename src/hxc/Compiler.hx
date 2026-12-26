@@ -1710,7 +1710,7 @@ class Compiler {
 				// utest, ...) is the only thing on stdout, matching what haxe --interp prints.
 				var tInterp = hxc.core.Timer.timer(["interp"]);
 				if (path != null) {
-					var ectx = hxc.eval.EvalMain.create(false, ctx.resources, ctx.defines, ctx.classPath, ctx);
+					var ectx = hxc.eval.EvalMain.create(false, ctx.defines, ctx.classPath, ctx);
 					// ctx.types is in sorted type order, so a static initializer reading another class's
 					// static finds it already evaluated; ctx.modules is sorted by path and would run
 					// initializers alphabetically.

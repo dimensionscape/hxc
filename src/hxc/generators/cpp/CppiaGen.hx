@@ -568,12 +568,13 @@ class CppiaGen {
 			script.writeOpLine(IaMain);
 			script.genExpression(com.main);
 		}
-		var resourceNames = [for (k in com.resources.keys()) k];
+		var resourceNames = com.resourceFoldOrder();
 		// One more resource, after the others, giving each CALL's result type (none with
 		// -D no-cppia-call-types).
 		// A runtime that reads it types the calls; any other carries it as data. The project's own
 		// resource of that name, if it has one, gives way to it.
-		var callTypes = script.callTypesResource();
+		var callTypesText = script.callTypesResource();
+		var callTypes = callTypesText == null ? null : haxe.io.Bytes.ofString(callTypesText);
 		if (callTypes != null) resourceNames.remove(CALL_TYPES_RESOURCE);
 		script.write(script.op(IaResources) + (resourceNames.length + (callTypes != null ? 1 : 0)) + "\n");
 		for (name in resourceNames) {
@@ -581,8 +582,8 @@ class CppiaGen {
 			script.write(script.op(IaReso) + script.stringText(name) + data.length + "\n");
 		}
 		if (callTypes != null)
-			script.write(script.op(IaReso) + script.stringText(CALL_TYPES_RESOURCE) + haxe.io.Bytes.ofString(callTypes).length + "\n");
-		for (name in resourceNames) script.writeData(com.resources.get(name).toString());
+			script.write(script.op(IaReso) + script.stringText(CALL_TYPES_RESOURCE) + callTypes.length + "\n");
+		for (name in resourceNames) script.writeData(com.resources.get(name));
 		if (callTypes != null) script.writeData(callTypes);
 		script.close();
 	}

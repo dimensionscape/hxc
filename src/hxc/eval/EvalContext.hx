@@ -152,7 +152,6 @@ class EvalContext {
 	public var creatorThread:Int;
 	public var maxStackDepth:Int;
 	public var maxPrintDepth:Int;
-	public var resources:StringMap<haxe.io.Bytes>;
 	public var defines:Define;
 	public var classPath:Array<String>;
 	public var com:Null<Context>;
@@ -188,7 +187,6 @@ class EvalContext {
 		// eval.print.depth).
 		var printDepth = Std.parseInt(this.defines.rawDefinedValueSafe("eval_print_depth", "5"));
 		this.maxPrintDepth = printDepth == null ? 5 : printDepth;
-		this.resources = new StringMap();
 		this.classPath = classPath == null ? [] : classPath.copy();
 		this.com = com;
 	}

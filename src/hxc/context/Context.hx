@@ -211,6 +211,11 @@ class Context {
 		resources.set(name, data);
 	}
 
+	public function shareResources(com:Context):Void {
+		resources = com.resources;
+		resourceOrder = com.resourceOrder;
+	}
+
 	public function resourceFoldOrder():Array<String> {
 		var h = new hxc.core.NameHash.HashTableOrder();
 		for (n in resourceOrder) h.add(n, hxc.core.NameHash.stringHash(n));
@@ -577,7 +582,8 @@ class Context {
 		// Copy debug settings while starting a fresh feature table.
 		c.debug = this.debug;
 		c.verbose = this.verbose;
-		for (name in this.resourceOrder) c.addResource(name, this.resources.get(name));
+		// The table is shared, so what a macro adds reaches the generator.
+		c.shareResources(this);
 		c.initMacros = this.initMacros.copy();
 		c.args = this.args;
 		c.sysArgs = this.sysArgs;

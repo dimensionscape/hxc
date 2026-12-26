@@ -275,8 +275,7 @@ class ServerCache {
 			switch [m0.extra.kind, m.extra.kind] {
 				case [MCode, MMacro] | [MMacro, MCode]:
 					// A cross-context dependency was only checked; do not add it, just its resources.
-					for (name in m.extra.bindedRes.keys())
-						com.resources.set(name, haxe.io.Bytes.ofString(m.extra.bindedRes.get(name)));
+					addBindedResources(com, m);
 				case _:
 					m.extra.added = compilationStep;
 					hxc.compiler.ServerMessage.reusing(com, tabs, m);
@@ -284,13 +283,20 @@ class ServerCache {
 					// Adding the module: the duplicate-type check ran when the module first compiled;
 					// re-adding only registers it with the current context.
 					hxc.context.ModuleLoader.registerReusedModule(com, m);
-					for (name in m.extra.bindedRes.keys())
-						com.resources.set(name, haxe.io.Bytes.ofString(m.extra.bindedRes.get(name)));
+					addBindedResources(com, m);
 					// Deps is an ordered map keyed by id: the walk visits the ids in ascending order.
 					for (id in sortedDepIds(m)) add(tabs + "  ", m0, m.extra.deps.get(id));
 			}
 		}
 		add("", mRoot, mRoot);
+	}
+
+	// Put back the resources a macro bound to a module, for a compilation that takes the module from the
+	// cache.
+	static function addBindedResources(com:Context, m:ModuleDef):Void {
+		var names = [for (name in m.extra.bindedRes.keys()) name];
+		hxc.core.StringSort.sort(names);
+		for (name in names) com.addResource(name, m.extra.bindedRes.get(name));
 	}
 
 	static function sortedDepIds(m:ModuleDef):Array<Int> {

@@ -2535,6 +2535,7 @@ class EvalMacro {
 		macroCom.ignoreErrors = com.ignoreErrors;
 		// And the memo of missing module paths: the macro com shares this compilation's.
 		macroCom.moduleNonexistentLut = com.moduleNonexistentLut;
+		macroCom.shareResources(com);
 	}
 
 	static function evictDisplayModule():Void {
