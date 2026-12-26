@@ -438,8 +438,8 @@ class Compiler {
 					// answering a display request, a macro calling send_json) is the request's answer and
 					// is written as given.
 					requestOutput.add(mj.output);
-				} catch (_:RequestAbort) {
-					failed = !jsonErrorSent;
+				} catch (ra:RequestAbort) {
+					failed = ra.code != 0 && !jsonErrorSent;
 				} catch (e:Dynamic) {
 					requestOutput.add("Error: " + Std.string(e) + "\n");
 					failed = true;
@@ -544,7 +544,7 @@ class Compiler {
 			var stderr = proc.stderr.readAll();
 			var code = proc.exitCode();
 			proc.close();
-			if (stdout.length > 0) Sys.stdout().writeString(stdout.toString());
+			if (stdout.length > 0) commWriteOut(stdout, stdout.length);
 			if (stderr.length > 0) answerOut(stderr.toString());
 			if (code != 0) {
 				exitRequest(code);
@@ -841,8 +841,7 @@ class Compiler {
 					didSomething = true;
 				// `--help` answers with the usage screen and nothing else.
 				case "--help" | "-help" | "-h":
-					Sys.stdout().writeString(hxc.compiler.Usage.help());
-					Sys.stdout().flush();
+					answerHelp(ctx, hxc.compiler.Usage.help());
 					exitRequest(0);
 				case "--help-metas":
 					// MetaRegistry embeds meta.json verbatim, so the doc text is already here; only the
@@ -944,11 +943,8 @@ class Compiler {
 			// The gate is "the compile roots are only Std and typing is not forced", and it does not look at
 			// the target - a bare target flag prints the usage screen and never loads the std it just added.
 			// An argument that already did its job exits quietly instead.
-			if (!didSomething) {
-				Sys.stdout().writeString(hxc.compiler.Usage.text());
-				Sys.stdout().flush();
-			}
-			flushPendingMessages(ctx);
+			if (!didSomething) answerHelp(ctx, hxc.compiler.Usage.text());
+			else flushPendingMessages(ctx);
 			return;
 		}
 
@@ -1835,6 +1831,18 @@ class Compiler {
 		}
 	}
 
+	// The help text is an info message behind those already queued.
+	static function answerHelp(ctx:Context, usage:String):Void {
+		ctx.addDiagnostic(usage.substr(0, usage.length - 1), Position.nullPos, 0, MessageSeverity.Information);
+		flushPendingMessages(ctx);
+	}
+
+	// Printed through the compilation's own output, which is the client's in a server request.
+	static function comPrint(s:String):Void {
+		var b = haxe.io.Bytes.ofString(s);
+		commWriteOut(b, b.length);
+	}
+
 	// One line per entry: " name: params doc (platform only) (from source)", wrapped at 80 columns.
 	static function printUserDocs(entries:Array<{name:String, entry:hxc.context.Context.UserDocEntry, isMeta:Bool}>):Void {
 		entries.sort(function(a, b) return a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -1843,7 +1851,7 @@ class Compiler {
 		for (en in entries) {
 			var d = en.entry;
 			var doc = docString(d.params, d.doc, d.platforms, en.isMeta, d.source);
-			Sys.println(" " + StringTools.rpad(en.name, " ", maxLen) + ": " + limitString(doc, maxLen + 3));
+			comPrint(" " + StringTools.rpad(en.name, " ", maxLen) + ": " + limitString(doc, maxLen + 3) + "\n");
 		}
 	}
 
@@ -1866,7 +1874,7 @@ class Compiler {
 		rows.sort(function(a, b) return a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 		var maxLen = 0;
 		for (r in rows) if (r.name.length > maxLen) maxLen = r.name.length;
-		for (r in rows) Sys.println(" " + StringTools.rpad(r.name, " ", maxLen) + ": " + limitString(r.doc, maxLen + 3));
+		for (r in rows) comPrint(" " + StringTools.rpad(r.name, " ", maxLen) + ": " + limitString(r.doc, maxLen + 3) + "\n");
 	}
 
 	static function registryDoc(e:Array<hxc.core.Json.JsonField>, isMeta:Bool):String {
