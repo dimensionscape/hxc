@@ -127,30 +127,28 @@ class WarningList {
 	// A sequence of `+Warning` / `-Warning` tokens.
 	public static function parseOptions(s:String, ps:Position):Array<WarningOption> {
 		var acc:Array<WarningOption> = [];
-		var i = 0;
-		inline function isIdent(c:Int):Bool
-			return (c >= "A".code && c <= "Z".code) || (c >= "a".code && c <= "z".code) || (c >= "0".code && c <= "9".code) || c == "_".code;
-		inline function skipWs():Void
-			while (i < s.length && (s.charCodeAt(i) == " ".code || s.charCodeAt(i) == "\t".code)) i++;
-		function readWarning():Warning {
-			skipWs();
-			var start = i;
-			while (i < s.length && isIdent(s.charCodeAt(i))) i++;
-			if (i == start) throw new TypingError("Expected identifier", ps);
-			var name = s.substr(start, i - start);
-			var w = fromString(name);
-			if (w == null) throw new TypingError("Unknown warning: " + name, ps);
-			return w;
+		var lexer = new hxc.parser.Lexer(s, ps.file);
+		function fail(msg:String, p:Position):TypingError
+			return new TypingError(msg, new Position(p.file, ps.min + p.min, ps.min + p.max));
+		function parseWarning():Warning {
+			var t = lexer.token();
+			return switch (t.tok) {
+				case Const(CIdent(name)):
+					var w = fromString(name);
+					if (w == null) throw fail("Unknown warning: " + name, t.pos);
+					w;
+				case _: throw fail("Expected identifier", t.pos);
+			}
 		}
 		while (true) {
-			skipWs();
-			if (i >= s.length) break;
-			var c = s.charCodeAt(i);
-			if (c == "+".code) { i++; acc.push({warning: readWarning(), mode: WMEnable}); }
-			else if (c == "-".code) { i++; acc.push({warning: readWarning(), mode: WMDisable}); }
-			else throw new TypingError("Expected + or -", ps);
+			var t = lexer.token();
+			switch (t.tok) {
+				case TBinop(OpAdd): acc.push({warning: parseWarning(), mode: WMEnable});
+				case TBinop(OpSub): acc.push({warning: parseWarning(), mode: WMDisable});
+				case Eof: return acc;
+				case _: throw fail("Expected + or -", t.pos);
+			}
 		}
-		return acc;
 	}
 
 	// Collect the -w option lists from every @:haxe.warning on the metadata.
@@ -158,7 +156,8 @@ class WarningList {
 		var acc:Array<Array<WarningOption>> = [];
 		for (m in ml) if (m.name == Meta.HaxeWarning) {
 			for (arg in m.params) switch (arg.expr) {
-				case EConst(CString(str, _)): acc.push(parseOptions(str, arg.pos));
+				// The argument's position includes its quotes.
+				case EConst(CString(str, _)): acc.push(parseOptions(str, new Position(arg.pos.file, arg.pos.min + 1, arg.pos.max - 1)));
 				case _: throw new TypingError("String expected", arg.pos);
 			}
 		}

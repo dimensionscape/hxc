@@ -180,7 +180,7 @@ class Compiler {
 
 	static var argFailureCtx:Null<Context> = null;
 
-	static function fatalArgError(msg:String, failure:Bool = true):Void {
+	static function fatalArgError(msg:String, failure:Bool = true, ?pos:Position):Void {
 		// A bad argument goes into the message list, which appends and leaves the flush to the end, so
 		// anything an earlier argument queued (the --version line, a --help-defines dump) still prints,
 		// and prints first. Writing straight to stderr would lose all of that. Any exception but a
@@ -188,7 +188,7 @@ class Compiler {
 		var text = (failure ? "Error: " : "") + msg;
 		var ctx = argFailureCtx;
 		if (ctx != null) {
-			ctx.addDiagnostic(text, Position.nullPos);
+			ctx.addDiagnostic(text, pos == null ? Position.nullPos : pos);
 			flushPendingMessages(ctx);
 		} else {
 			answerOut(text + "\n");
@@ -520,6 +520,9 @@ class Compiler {
 		}
 		catch (af:ArgFailure) fatalArgError(af.message)
 		catch (e:hxc.core.JsonRpc.InvalidArgument) fatalArgError(e.message, false)
+		// A -w list that does not parse is reported where it goes wrong.
+		catch (e:hxc.core.TypingError) fatalArgError(e.message, false, e.pos)
+		catch (e:hxc.parser.LexerError) fatalArgError(hxc.parser.LexerError.errorMsg(e.msg), false, e.pos)
 		catch (e:Dynamic) fatalArgError(Std.string(e));
 	}
 
