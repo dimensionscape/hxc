@@ -86,6 +86,7 @@ bigInts	1410065408;-1410065408;-2147483648;0
 missingNull	0 null true true true null 1
 plainText	CounterDeep[Counter]
 fieldsOf	b,f,late,n,s
+fieldOrder	b,10,a,2,c,01,1 b,a,2,c,01,1,10 b,a,2,c,01,1,10 z,3,y,1
 dynText	true;true;true;false;true;false;false
 bigText	100000000000000;1e+15;1e+16;1e+17;1.2345678901234568e+17;999999999999999;9999999999999998;9.999999999999998e+16;123456789012345.67;0.0001;1e-5;0.000123;1.23e-5;1.5e-7;-1e+17;1e+100
 dynOrder	false;false;false;false;false;false

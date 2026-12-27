@@ -920,7 +920,11 @@ class JsDirect {
 			case "ARRAYI":
 				return item(kid(0) + "[" + kid(1) + "]", n.kind);
 			case "OBJDEF":
-				return "{" + [for (i in 0...n.ints[0]) quote(strings[n.ints[1 + i]]) + ": " + expr(n.kids[i])].join(", ") + "}";
+				var names = [for (i in 0...n.ints[0]) strings[n.ints[1 + i]]];
+				// js would move a number to the front
+				if (names.length > 1 && Lambda.exists(names, name -> ~/^[0-9]+$/.match(name)))
+					return "$R.object([" + names.map(quote).join(", ") + "], [" + args(n.kids, 0) + "])";
+				return "{" + [for (i in 0...names.length) quote(names[i]) + ": " + expr(n.kids[i])].join(", ") + "}";
 			case "POSINFO":
 				return "{fileName:" + quote(strings[n.ints[0]]) + ", lineNumber:" + n.ints[1] + ", className:" + quote(strings[n.ints[2]])
 					+ ", methodName:" + quote(strings[n.ints[3]]) + "}";

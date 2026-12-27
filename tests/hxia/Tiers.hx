@@ -17,6 +17,8 @@ class Tiers
 	static final SANDBOXED:Map<String, String> = [
 		"castOwn" => "threw Invalid Cast;null;counter;threw Invalid Cast;counter",
 		"castUsed" => "null;threw Invalid Cast;b"
+		// The objects of these tiers are js's own, which lists whole numbers first
+		#if js , "fieldOrder" => "1,2,10,b,a,c,01 1,2,10,b,a,c,01 1,2,10,b,a,c,01 1,3,z,y" #end
 	];
 
 	// The sandboxed tiers refuse a class that extends one of the host's, since it would reach that

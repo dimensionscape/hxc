@@ -84,8 +84,49 @@ class CppReflect {
 			Syntax.code("{0}[{1}]({2})", o, "set_" + field, value);
 		else if (field == "__proto__")
 			Syntax.code("Object.defineProperty({0}, {1}, {value: {2}, writable: true, enumerable: true, configurable: true})", o, field, value);
-		else
+		else {
+			if (Syntax.typeof(o) == "object" && (Syntax.code("{0}[{1}] !== undefined", o, order) || (isNumber(field) && o.__class__ == null)))
+				note(o, field);
 			Syntax.code("{0}[{1}] = {2}", o, Syntax.typeof(o) == "function" ? staticName(field) : field, value);
+		}
+	}
+
+	// ---- the order of an object's fields. C++ gives them as they were added, js puts every whole number before
+	// the other names and sorts them. So an object that gets such a name keeps its names in a Set beside them,
+	// from the first one on. A name that is written in the code itself (o.name = 1) is not put there, and comes last
+	static final order:Dynamic = Syntax.code("Symbol(\"order\")");
+
+	static function isNumber(name:String):Bool {
+		var c = StringTools.fastCodeAt(name, 0);
+		return c >= "0".code && c <= "9".code && (name.length == 1 || (c != "0".code && Syntax.code("/^\\d+$/.test({0})", name)));
+	}
+
+	static function note(o:Dynamic, name:String):Void {
+		if (Syntax.code("{0}.call({1}, {2})", own, o, name))
+			return;
+		if (Syntax.code("{0}[{1}] === undefined", o, order))
+			Syntax.code("{0}[{1}] = new Set({2})", o, order, Reflect.fields(o));
+		Syntax.code("{0}[{1}].add({2})", o, order, name);
+	}
+
+	static function inOrder(o:Dynamic, names:Array<String>):Array<String> {
+		if (o == null || Syntax.code("{0}[{1}] === undefined", o, order))
+			return names;
+		return Syntax.code("[...new Set([...{0}[{1}]].filter(n => {2}.call({0}, n)).concat({3}))]", o, order, own, names);
+	}
+
+	// An object as a script writes it out, with a number among its names
+	public static function object(names:Array<String>, values:Array<Dynamic>):Dynamic {
+		var made:Dynamic = {};
+		for (i in 0...names.length)
+			setField(made, names[i], values[i]);
+		return made;
+	}
+
+	// The page's own code asks for the names as well, such as what writes an object as JSON
+	public static function keepOrder():Void {
+		var page:Dynamic = Reflect, was:Dynamic->Array<String> = page.fields;
+		page.fields = function(o:Dynamic) return inOrder(o, was(o));
 	}
 
 	public static function getProperty(o:Dynamic, field:String):Dynamic {
@@ -156,6 +197,8 @@ class CppReflect {
 		if (!hasField(o, field))
 			return false;
 		Syntax.delete(o, field);
+		if (Syntax.code("{0}[{1}] !== undefined", o, order))
+			Syntax.code("{0}[{1}].delete({2})", o, order, field);
 		return true;
 	}
 

@@ -83,6 +83,7 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 		if (listsTaken)
 			return;
 		listsTaken = true;
+		CppReflect.keepOrder();
 		hxia.interp.Values.functionText = hxia.lower.CppReflect.textOf;
 		var text:Dynamic = js.Syntax.field(js.Boot, "__string_rec");
 		js.Syntax.code("{0}.__string_rec = function(v, s) { return typeof v === \"function\" && !v.__name__ && !v.__ename__ ? {1}(v) : {2}(v, s); }", js.Boot,
