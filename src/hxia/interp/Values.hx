@@ -115,6 +115,10 @@ class Values {
 	}
 
 	#if js
+	// What a function is as text. A world whose scripts reach the page's own functions tells those by name
+	public static dynamic function functionText(f:Dynamic):String
+		return "function";
+
 	static function write(v:Dynamic, depth:Int):String {
 		if (v == null)
 			return "null";
@@ -122,7 +126,7 @@ class Values {
 			case "string": return v;
 			case "number": return number(v);
 			case "object":
-			case "function": return v.__name__ != null ? v.__name__ : v.__cname != null ? v.__cname : "function";
+			case "function": return v.__name__ != null ? v.__name__ : v.__cname != null ? v.__cname : functionText(v);
 			case _: return js.Syntax.code("String({0})", v);
 		}
 		// A value that holds itself would never end

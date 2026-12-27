@@ -44,6 +44,15 @@ class Decoder {
 		var m = new ModuleTree();
 		for (_ in 0...classCount)
 			m.decls.push(decl());
+		return rest(m);
+	}
+
+	// A decoder for LoadSteps, which calls decl() for each class and then rest()
+	static function of(ir:ModuleIR):Decoder
+		return ir.isBinary() ? new Decoder(new BinReader(ir.body), null) : new Decoder(null, new TextReader(ir.body));
+
+	// What follows the classes
+	function rest(m:ModuleTree):ModuleTree {
 		var top = readOp();
 		switch (top) {
 			case "MAIN": m.hasMain = true; m.main = expr();

@@ -18,6 +18,9 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 	static inline function get_enums():haxe.DynamicAccess<Dynamic>
 		return js.Syntax.code("$hxEnums");
 
+	// The classes of every module, which a script finds by their names before the page's own
+	static final scripts:Map<String, Dynamic> = new Map();
+
 	final own:Map<String, Dynamic> = new Map();
 	final ownEnums:Map<String, Dynamic> = new Map();
 	var code:{boot:Void->Void, main:Void->Void};
@@ -34,6 +37,10 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 		var global:Dynamic = js.Lib.global;
 		// The page's own counter behind $bind, so a method bound by either side is one closure
 		js.Syntax.code("{0}.$haxeUID |= 0", global);
+		takeLists();
+		// C++ has a class with a name for each of these, js a nameless object
+		for (t in (["Int" => Int, "Float" => Float, "Bool" => Bool, "Dynamic" => Dynamic, "Class" => Class, "Enum" => Enum] : Map<String, Dynamic>).keyValueIterator())
+			t.value.__name__ = t.key;
 		for (r in tree.resources)
 			resource(strings[r.nameId], r.data);
 		// Called by another name, eval runs the source on its own: its names are found faster so
@@ -61,8 +68,78 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 	public function result(type:String, name:String):Kind
 		return signatures.result(type, name);
 
-	public function hostClass(name:String):Dynamic {
+	public function has(type:String, name:String):Bool {
+		if (signatures.has(type, name))
+			return true;
+		var c = hostClass(type);
+		return c != null && c.prototype != null && js.Syntax.code("({0} in {1})", name, c.prototype);
+	}
+
+	static var listsTaken = false;
+
+	// A function of the page that takes any number of arguments is given them one by one in js, and by a script as
+	// one list, as in C++. The page has no call of its own that gives one of them a single list
+	static function takeLists():Void {
+		if (listsTaken)
+			return;
+		listsTaken = true;
+		hxia.interp.Values.functionText = hxia.lower.CppReflect.textOf;
+		var text:Dynamic = js.Syntax.field(js.Boot, "__string_rec");
+		js.Syntax.code("{0}.__string_rec = function(v, s) { return typeof v === \"function\" && !v.__name__ && !v.__ename__ ? {1}(v) : {2}(v, s); }", js.Boot,
+			hxia.lower.CppReflect.textOf, text);
+		for (line in haxe.Resource.getString("hxia.rest").split("\n")) {
+			var parts = line.split(";"), c:Dynamic = parts.length < 4 ? null : pageClass(parts[0]);
+			if (c == null)
+				continue;
+			var on:Dynamic = parts[1] == "!" ? c : c.prototype;
+			if (js.Syntax.field(on, parts[2]) != null)
+				takeList(on, parts[2], Std.parseInt(parts[3]));
+		}
+	}
+
+	static function takeList(on:Dynamic, name:String, before:Int):Void {
+		var f:Dynamic = js.Syntax.field(on, name);
+		js.Syntax.code("{0}[{1}] = function(...given) { return {2}.apply(this, given.length === {3} + 1 && Array.isArray(given[{3}]) ? given.slice(0, {3}).concat(given[{3}]) : given); }",
+			on, name, f, before);
+		js.Syntax.code("{0}[{1}].__count__ = {2} + 1", on, name, before);
+	}
+
+	// A class by its name, as Type.resolveClass finds it for a script
+	public static function named(name:String):Dynamic {
+		if (name == null)
+			return null;
+		var c = scripts.get(name);
+		return c != null ? c : name.charAt(0) == "$" ? null : pageClass(name);
+	}
+
+	public function hasVar(type:String, name:String):Bool
+		return signatures.hasVar(type, name);
+
+	public static function isScript(c:Dynamic):Bool
+		return c != null && scripts.get(c.__name__) == c;
+
+	public static function eachPageClass(work:Dynamic->Void):Void {
+		for (c in classes)
+			if (c != null && !isScript(c))
+				work(c);
+		// Haxe's js has these under its own names
+		work(Math);
+		work(Std);
+		work(StringTools);
+	}
+
+	// The vars of an object of a page's class, which js does not list
+	public static function varsOf(name:String):Array<String>
+		return signatures.vars(name);
+
+	public function hostClass(name:String):Dynamic
+		return pageClass(name);
+
+	static function pageClass(name:String):Dynamic {
 		return switch (name) {
+			case "Type": hxia.lower.CppReflect.CppType;
+			case "Reflect": hxia.lower.CppReflect;
+			case "hxcpp.FunctionArgs": hxia.lower.CppReflect.CppFunctionArgs;
 			case "Int": (Int : Dynamic);
 			case "Float": (Float : Dynamic);
 			case "Bool": (Bool : Dynamic);
@@ -77,9 +154,19 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 			case "$bytes": hxia.lower.CppStd.CppBytes;
 			case _:
 				var c = classes.get(name);
-				c == null && StringTools.endsWith(name, "_Impl_") ? abstractClass(name) : c;
+				if (c == null && StringTools.endsWith(name, "_Impl_"))
+					c = abstractClass(name);
+				if (c == null)
+					for (one in PER_TYPE)
+						if (StringTools.startsWith(name, one + "_"))
+							c = classes.get(one);
+				c;
 		};
 	}
+
+	// Classes the desktop's engine has once for each type they are used with, as Promise_String, and a page
+	// has once for all
+	static final PER_TYPE = ["lime.app.Promise", "openfl.display.ShaderInput", "openfl.display.ShaderParameter"];
 
 	// The statics of an abstract are in an object Haxe registers nowhere. It is a variable of the
 	// page's program, which eval, called by its own name, still sees.
@@ -114,6 +201,7 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 			c.__isInterface__ = true;
 		c.prototype.__class__ = c;
 		own.set(name, c);
+		scripts.set(name, c);
 		// The page's own class of that name stays the one its code finds
 		if (!classes.exists(name))
 			classes.set(name, c);
@@ -134,8 +222,8 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 		return js.Syntax.code("{0}[{1}.__params__[{2}]]", v, ctor, i);
 	}
 
-	public function read(v:Dynamic, name:String):Dynamic
-		return Reflect.field(v, name);
+	public function dateOf(text:String):Date
+		return Date.fromString(text);
 
 	public function isOf(v:Dynamic, t:Dynamic):Bool
 		return Std.isOfType(v, t);

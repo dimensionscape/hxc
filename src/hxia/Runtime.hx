@@ -38,7 +38,23 @@ class Runtime {
 		var tree = Decoder.decode(ir);
 		var strings = [for (b in ir.strings) b.getString(0, b.length)];
 		var manifest = readManifest(tree, strings);
+		var name = admit(manifest, id);
 
+		#if js
+		if (host.isDirect)
+			return add(name, loadDirect(name, manifest, ir, tree));
+		#end
+
+		var reg = host.makeRegistry();
+		installResources(reg, tree, strings);
+
+		var trusted = host.isTrusted(haxe.crypto.Sha256.make(bytes).toHex());
+		var mod = #if js trusted ? loadT1(name, manifest, ir, tree, reg) : #end loadT3(name, manifest, ir, reg);
+		return add(name, mod);
+	}
+
+	// Refuses a module this host may not run, and gives the others their name
+	function admit(manifest:Manifest, ?id:String):String {
 		// Permission before linkage: a script that may not run at all should not report what
 		// it could not link to.
 		var missing = Caps.missing(manifest.requires, [for (g in host.grants) g]);
@@ -55,18 +71,7 @@ class Runtime {
 		var name = id != null ? id : "mod" + (counter++);
 		if (byId.exists(name))
 			throw new LoadError("module id already loaded: " + name);
-
-		#if js
-		if (host.isDirect)
-			return add(name, loadDirect(name, manifest, ir, tree));
-		#end
-
-		var reg = host.makeRegistry();
-		installResources(reg, tree, strings);
-
-		var trusted = host.isTrusted(haxe.crypto.Sha256.make(bytes).toHex());
-		var mod = #if js trusted ? loadT1(name, manifest, ir, tree, reg) : #end loadT3(name, manifest, ir, reg);
-		return add(name, mod);
+		return name;
 	}
 
 	function add(name:String, mod:Module):Module {
@@ -108,14 +113,15 @@ class Runtime {
 	// The application's own script (HostBuilder.direct), as classes of this page
 	function loadDirect(name:String, manifest:Manifest, ir:hxia.cppia.ModuleIR, tree:hxia.cppia.OpTree.ModuleTree):Module {
 		var world = new hxia.lower.DirectWorld();
-		var js = hxia.lower.JsDirect.translate(ir, tree, world);
-		// A class the page does not have cannot be linked. A missing member is only reported: it may
-		// sit on a path this page never takes.
-		var gone = js.missing.filter(m -> !world.knowsOwner(m));
-		if (gone.length > 0)
-			throw new LinkError(gone);
-		for (m in js.missing)
-			host.emit(Warn, "the page has no " + m, {file: name, line: 0});
+		return linkDirect(name, manifest, ir, tree, world, hxia.lower.JsDirect.translate(ir, tree, world));
+	}
+
+	function linkDirect(name:String, manifest:Manifest, ir:hxia.cppia.ModuleIR, tree:hxia.cppia.OpTree.ModuleTree, world:hxia.lower.DirectWorld,
+			js:{source:String, missing:Array<String>}):Module {
+		// Everything the script names has to be there before any of it runs. What is missing may sit on a
+		// path the script never takes, but nobody can tell that, and an app that stops halfway is worse
+		if (js.missing.length > 0)
+			throw new LinkError(js.missing);
 		world.link(js.source, tree, [for (b in ir.strings) b.getString(0, b.length)]);
 		return new Module(name, manifest, "direct", world, world.boot, world.main);
 	}

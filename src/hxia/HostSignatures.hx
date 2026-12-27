@@ -8,7 +8,7 @@ import hxia.cppia.Typer.HostKinds;
 // are converted where the script stores them.
 class HostSignatures implements HostKinds {
 	final lines:Map<String, String> = new Map();
-	final read:Map<String, {sup:String, fields:Map<String, Kind>, results:Map<String, Kind>}> = new Map();
+	final read:Map<String, {sup:String, fields:Map<String, Kind>, results:Map<String, Kind>, others:Map<String, Bool>, vars:Array<String>}> = new Map();
 
 	// Classes a module is given a stand-in for, whose fields are not those of the host's own class:
 	// each with the class to ask instead, or "" when nothing is known of it
@@ -35,6 +35,41 @@ class HostSignatures implements HostKinds {
 	public function result(type:String, name:String):Kind
 		return find(type, name, false);
 
+	// Whether a class of the host has a member of that name, itself or from what it extends. Yes for a type
+	// nothing is known of: only what is surely missing may keep a script from running
+	public function has(type:String, name:String):Bool {
+		if (standIns.exists(type))
+			type = standIns.get(type);
+		if (type == "" || !lines.exists(type))
+			return true;
+		var c = shape(type);
+		if (c.fields.exists(name) || c.results.exists(name) || c.others.exists(name))
+			return true;
+		for (up in c.sup.split(","))
+			if (up != "" && has(up, name))
+				return true;
+		return false;
+	}
+
+	// The vars an object of a class of the host holds by that class itself
+	public function vars(type:String):Array<String> {
+		var c = shape(type);
+		return c == null ? [] : c.vars;
+	}
+
+	// Whether an object of a class of the host holds a var of that name, by that class or by one it extends
+	public function hasVar(type:String, name:String):Bool {
+		var c = shape(type);
+		if (c == null)
+			return false;
+		if (c.vars.indexOf(name) >= 0)
+			return true;
+		for (up in c.sup.split(","))
+			if (up != "" && hasVar(up, name))
+				return true;
+		return false;
+	}
+
 	function find(type:String, name:String, isField:Bool):Kind {
 		if (standIns.exists(type))
 			type = standIns.get(type);
@@ -58,11 +93,22 @@ class HostSignatures implements HostKinds {
 		if (l == null)
 			return null;
 		var parts = l.split(";");
-		c = {sup: parts[1], fields: new Map(), results: new Map()};
+		c = {sup: parts[1], fields: new Map(), results: new Map(), others: new Map(), vars: []};
+		// A static comes marked with a "!", and a property that holds nothing by itself with a "~"
+		function plain(n:String):String {
+			if (n == "")
+				return n;
+			if (n.charAt(0) == "!" || n.charAt(0) == "~")
+				return n.substr(1);
+			c.vars.push(n);
+			return n;
+		}
+		for (n in parts[10].split(","))
+			c.others.set(plain(n), true);
 		var kinds:Array<Kind> = [KInt, KFloat, KBool, KStr];
 		for (i in 0...4) {
 			for (n in parts[2 + i].split(","))
-				c.fields.set(n, kinds[i]);
+				c.fields.set(plain(n), kinds[i]);
 			for (n in parts[6 + i].split(","))
 				c.results.set(n, kinds[i]);
 		}

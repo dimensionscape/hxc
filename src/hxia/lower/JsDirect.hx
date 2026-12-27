@@ -12,6 +12,10 @@ interface DirectHost extends HostKinds {
 	// The js constructor of a host class, or null
 	function hostClass(name:String):Dynamic;
 	function hostEnum(name:String):Dynamic;
+	// Whether a host class has a member of that name. Yes where that is not known
+	function has(type:String, name:String):Bool;
+	// Whether an object of a host class holds a var of that name
+	function hasVar(type:String, name:String):Bool;
 }
 
 private class Loop {
@@ -159,7 +163,17 @@ class JsDirect {
 
 	// ---- the module
 
+	// The classes in the order they are written, a class after the one it extends
+	final sorted:Array<DeclNode> = [];
+
 	function module():String {
+		begin();
+		for (d in sorted)
+			classDecl(d);
+		return finish();
+	}
+
+	function begin():Void {
 		for (d in tree.decls) {
 			var name = types[d.ints[0]];
 			if (d.kind == "enum") {
@@ -185,12 +199,15 @@ class JsDirect {
 			}
 		}
 		for (d in tree.decls)
-			if (d.kind == "class")
+			if (d.kind == "class") {
 				findEarly(d);
+				for (f in d.fields)
+					if (f.kind == "var" && f.ints[0] != 1 && (f.ints[1] == CALLS_ALWAYS || f.ints[2] == CALLS_ALWAYS) && isOverHostVar(types[d.ints[0]], strings[f.ints[4]]))
+						overridden.set(strings[f.ints[4]], true);
+			}
 		for (d in tree.decls)
 			if (d.kind == "enum")
 				enumDecl(d);
-		var order = [];
 		var done = new Map<String, Bool>();
 		function inOrder(d:DeclNode):Void {
 			var name = types[d.ints[0]];
@@ -201,14 +218,15 @@ class JsDirect {
 			var sup = c.superName == null ? null : typer.classes.get(c.superName);
 			if (sup != null)
 				inOrder(sup.decl);
-			order.push(d);
+			sorted.push(d);
 		}
 		for (d in tree.decls)
 			if (d.kind != "enum")
 				inOrder(d);
-		for (d in order)
-			classDecl(d);
-		for (d in order)
+	}
+
+	function finish():String {
+		for (d in sorted)
 			interfaces(d);
 		// The order hxcpp boots a cppia in: every class's vars, then every class's __init__
 		out.add("return {boot: function(){\n");
@@ -368,12 +386,20 @@ class JsDirect {
 				case "var":
 					var n = strings[f.ints[4]];
 					// The accessors are ops: C is a call
-					if (f.ints[1] == CALLS)
+					var reads = f.ints[1] == CALLS || f.ints[1] == CALLS_ALWAYS, writes = f.ints[2] == CALLS || f.ints[2] == CALLS_ALWAYS;
+					if (reads)
 						(f.ints[0] == 1 ? statics : props).push("get_" + n);
-					if (f.ints[2] == CALLS)
+					if (writes)
 						(f.ints[0] == 1 ? statics : props).push("set_" + n);
-					if (f.ints[3] == 1)
+					if (f.ints[3] == 1) {
+						// Such a property is one for code that knows nothing of the object too
+						if (f.ints[0] != 1 && overridden.exists(n) && isOverHostVar(name, n))
+							out.add("$R.overrides($p, " + quote(n) + ", " + ((reads ? 1 : 0) + (writes ? 2 : 0)) + ");\n");
+						else if (f.ints[1] == CALLS_ALWAYS || f.ints[2] == CALLS_ALWAYS)
+							out.add("Object.defineProperty(" + (f.ints[0] == 1 ? id : "$p") + ", " + quote(n) + ", {" + (reads ? "get(){ return this" + dot("get_" + n) + "(); }, " : "")
+								+ (writes ? "set(v){ this" + dot("set_" + n) + "(v); }, " : "") + "configurable: true});\n");
 						continue;
+					}
 					if (f.ints[0] == 1)
 						staticVar(id, n, staticVars.get(name + "." + n), zero(typer.typeKind(f.ints[5])));
 					else
@@ -408,6 +434,18 @@ class JsDirect {
 	}
 
 	static final CALLS = hxia.cppia.OpCodes.byName("C");
+	// @:nativeProperty: a read of it by its name alone calls the getter as well
+	static final CALLS_ALWAYS = hxia.cppia.OpCodes.byName("V");
+
+	// The names of vars of the page's classes that a script class has a property for (CppReflect.overrides)
+	final overridden:Map<String, Bool> = new Map();
+
+	function isOverHostVar(type:String, name:String):Bool {
+		var c = typer.classes.get(type);
+		while (c != null && c.superName != null && classIds.exists(c.superName))
+			c = typer.classes.get(c.superName);
+		return c != null && c.superName != null && host.hasVar(c.superName, name);
+	}
 
 	var topLevel:Array<String> = [];
 
@@ -440,8 +478,15 @@ class JsDirect {
 		for (_ in 0...n.ints[1]) {
 			var a = "L" + n.ints[at + 1];
 			args.push(a);
+			var k = typer.typeKind(n.ints[at + 3]);
 			if (n.ints[at + 4] == 1)
-				defaults.add("if (" + a + " == null) " + a + " = " + as(n.kids[kid++], typer.typeKind(n.ints[at + 3])) + ";\n");
+				defaults.add("if (" + a + " == null) " + a + " = " + as(n.kids[kid++], k) + ";\n");
+			else // Code that knows nothing of the function may leave a number out, or give null for it: C++ makes that 0
+				switch (k) {
+					case KInt: defaults.add(a + " |= 0;\n");
+					case KFloat | KBool: defaults.add("if (" + a + " == null) " + a + " = " + zero(k) + ";\n");
+					case _:
+				}
 			at += 5;
 		}
 		var body = block(n.kids[n.kids.length - 1]);
@@ -738,6 +783,10 @@ class JsDirect {
 				case "POSITIVE_INFINITY": return "Infinity";
 				case "NEGATIVE_INFINITY": return "(-Infinity)";
 				case "PI": return "Math.PI";
+				// Haxe writes these in place on js, so Math has none to hand out as a value
+				case "ffloor": return "Math.floor";
+				case "fceil": return "Math.ceil";
+				case "fround": return "Math.round";
 				case _:
 			}
 		if (classIds.exists(type)) {
@@ -817,6 +866,8 @@ class JsDirect {
 				var to = n.kids[0];
 				if (to.op == "VAR")
 					return "(L" + to.ints[0] + " = " + as(n.kids[1], to.kind) + ")";
+				if (to.op == "FNAME" && overridden.exists(strings[to.ints[1]]) && isUnknown(typer.typeName(to.ints[0])))
+					return "$set(" + expr(to.kids[0]) + ", " + quote(strings[to.ints[1]]) + ", " + as(n.kids[1], to.kind) + ")";
 				var ref = switch (to.op) {
 					case "FLINK", "FNAME": expr(to.kids[0]) + dot(strings[to.ints[1]]);
 					case "ARRAYI": expr(to.kids[0]) + "[" + as(to.kids[1], KInt) + "]";
@@ -825,6 +876,9 @@ class JsDirect {
 				var v = as(n.kids[1], to.kind);
 				if (to.op == "ARRAYI" && types[to.ints[0]] == "Array.unsigned char")
 					v = "(" + v + " & 255)";
+				// C++ fills the items that a write skips, which js leaves out
+				if (to.op == "ARRAYI" && to.kind != KObj && to.kind != KStr)
+					return "$put(" + expr(to.kids[0]) + ", " + as(to.kids[1], KInt) + ", " + v + ", " + zero(to.kind) + ")";
 				return "(" + ref + " = " + v + ")";
 			case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>":
 				return binary(n.op, kid(0), n.kids[0].kind, n.kids[0], kid(1), n.kids[1].kind, n.kids[1]);
@@ -965,6 +1019,10 @@ class JsDirect {
 	}
 
 	function member(on:String, type:String, name:String, n:OpNode):String {
+		if (overridden.exists(name) && isUnknown(type))
+			return conv("$field($some(" + on + "), " + quote(name) + ")", KObj, n.kind);
+		if (n.kind == KObj && (name == "name" || OF_JS.indexOf(name) >= 0) && isUnknown(type))
+			return name == "name" ? "$name(" + on + ")" : "$field($some(" + on + "), " + quote(name) + ")";
 		var m = isMethod(type, name);
 		if (m == false || n.kind != KObj)
 			return read(n, on + dot(name));
@@ -999,10 +1057,41 @@ class JsDirect {
 		return id + dot(name);
 	}
 
+	// Notes the fields of host classes a class of the module names and the page does not have. js answers
+	// undefined for one, so the app would go on with a wrong value and stop somewhere else
+	public function fields(d:DeclNode):Void {
+		for (f in d.fields)
+			fieldsIn(f.body);
+	}
+
+	public function fieldsIn(n:Null<OpNode>):Void {
+		if (n == null)
+			return;
+		switch (n.op) {
+			case "FLINK", "FNAME", "FTHISINST", "FTHISNAME":
+				var type = typer.typeName(n.ints[0]), name = strings[n.ints[1]];
+				var c = typer.classes.get(type);
+				while (c != null && !c.fields.exists(name) && !c.results.exists(name)) {
+					type = c.superName;
+					c = type == null ? null : typer.classes.get(type);
+					if (type == null)
+						break;
+				}
+				if (c == null && type != null && type != "String" && !isArray(type) && !host.has(type, name))
+					lost(type + "." + name);
+			case _:
+		}
+		for (k in n.kids)
+			fieldsIn(k);
+	}
+
 	// Notes a method the module calls on a host class that does not have it
 	function onHost(type:String, name:String):Void {
 		var h = host.hostClass(type);
-		if (h != null && h.prototype != null && h.__isInterface__ != true && !hasMember(name, h.prototype))
+		if (h == null || h.prototype == null)
+			return;
+		// js keeps nothing of an interface's methods
+		if (h.__isInterface__ == true ? !host.has(type, name) : !hasMember(name, h.prototype))
 			lost(type + "." + name);
 	}
 
@@ -1019,7 +1108,7 @@ class JsDirect {
 			case _: return expr(f) + "(" + args(n.kids, 1) + ")";
 		};
 		var type = typer.typeName(f.ints[0]), name = strings[f.ints[1]];
-		if (NATIVE.indexOf(name) >= 0 && !classIds.exists(type) && (type == "Dynamic" || host.hostClass(type) == null))
+		if ((NATIVE.indexOf(name) >= 0 || OF_JS.indexOf(name) >= 0) && isUnknown(type))
 			return "$dyn(" + on + ", " + quote(name) + ", [" + args(n.kids, 1) + "])";
 		return on + dot(name) + "(" + args(n.kids, 1) + ")";
 	}
@@ -1037,6 +1126,7 @@ class JsDirect {
 				switch (name) {
 					case "int": return "(" + expr(n.kids[0]) + " | 0)";
 					case "string": return "$str(" + expr(n.kids[0]) + ")";
+					case "parseInt": return "$parseInt(" + expr(n.kids[0]) + ")";
 					case "isOfType", "is":
 						if (n.kids[1].op == "CLASSOF") {
 							var t = typer.typeName(n.kids[1].ints[0]);
@@ -1066,10 +1156,14 @@ class JsDirect {
 				return "String.fromCodePoint(" + expr(n.kids[0]) + ")";
 			case "Reflect" if (name == "field"):
 				return "$field(" + args(n.kids, 0) + ")";
+			case "Type" if (name == "getClass"):
+				return "$class(" + args(n.kids, 0) + ")";
 			case "haxe.io.Bytes" if (name == "ofData"):
 				return hostId("$bytes") + ".ofData(" + args(n.kids, 0) + ")";
 			case "Date" if (name == "now"):
 				return "new Date()";
+			case "Date" if (name == "fromString"):
+				return "$host.dateOf(" + expr(n.kids[0]) + ")";
 			case "Date" if (name == "fromTime"):
 				return "new Date(" + as(n.kids[0], KFloat) + ")";
 			case INT64:
@@ -1119,7 +1213,7 @@ class JsDirect {
 			return "$str(" + on + ")";
 		if (host.hostClass(type) == null || type == "Dynamic") {
 			// Nothing says what it is: a string or an array answers to Haxe's names, not to js's own
-			if (NATIVE.indexOf(name) >= 0)
+			if (NATIVE.indexOf(name) >= 0 || OF_JS.indexOf(name) >= 0)
 				return "$dyn(" + on + ", " + quote(name) + ", [" + args(kids, 0) + "])";
 		} else
 			onHost(type, name);
@@ -1131,6 +1225,15 @@ class JsDirect {
 		"substr", "substring", "charCodeAt", "cca", "lastIndexOf", "indexOf", "slice", "insert", "remove", "copy", "iterator", "keyValueIterator",
 		"contains", "resize", "join", "map", "filter", "toString", "sort", "concat"
 	];
+
+	// Names that js has on every object or function and C++ does not. Read from a value nobody knows the type of,
+	// they are asked for with care
+	static final OF_JS = [
+		"constructor", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "__proto__", "call", "apply", "bind", "prototype"
+	];
+
+	function isUnknown(type:String):Bool
+		return !classIds.exists(type) && (type == "Dynamic" || host.hostClass(type) == null);
 
 	static function isNull(kids:Array<OpNode>, i:Int):Bool
 		return i >= kids.length || kids[i].op == "NULL";
@@ -1187,31 +1290,25 @@ function $def(c, n, v){ Object.defineProperty(c, n, {value: v, writable: true, e
 function $props(o, p){ o.__properties__ = Object.assign({}, o.__properties__, p); }
 function $isInt(v){ return typeof v === \"number\" && (v | 0) === v; }
 function $isEnum(v, t){ return v != null && v.__enum__ === t; }
-function $bind(o, m){
-	if (m == null) return null;
-	if (m.__id__ == null) m.__id__ = $global.$haxeUID++;
-	let c = o.hx__closures__;
-	if (c == null) c = o.hx__closures__ = {};
-	let f = c[m.__id__];
-	if (f == null) { f = m.bind(o); f.scope = o; f.method = m; c[m.__id__] = f; }
-	return f;
-}
+const $R = $host.hostClass(\"Reflect\"), $bind = $R.bind, $native = $R.native, $field = $R.field, $class = $host.hostClass(\"Type\").getClass;
 function $bound(o, v, n){ return typeof o === \"string\" || Array.isArray(o) ? $native(o, n) : $own.call(o, n) ? v : $bind(o, v); }
 function $member(o, v, n){ return typeof v !== \"function\" ? v : $bound(o, v, n); }
-function $field(o, n){ if (o == null) return null; const v = $host.read(o, n); return typeof v !== \"function\" ? v : $bound(o, v, n); }
-function $native(o, n){ return function(){ return $dyn(o, n, Array.prototype.slice.call(arguments)); }; }
+function $name(o){ return typeof o === \"function\" ? $field(o, \"name\") : $member(o, o.name, \"name\"); }
+function $set(o, n, v){ $R.setField($some(o), n, v); return v; }
+function $some(o){ if (o == null) throw \"Null Object Reference\"; return o; }
 function $param(e, i){ return $host.enumParam(e, i); }
 function $cast(v, c){ return typeof c === \"function\" && v instanceof c ? v : $host.checkCast(v, c); }
 function $raw(e){ return $host.raw(e); }
 function $cca(s, i){ const c = s.charCodeAt(i); return c === c ? c : null; }
 function $substr(s, p, l){
 	if (l == null) return s.substr(p);
-	if (l < 0) { if (p !== 0) return \"\"; l = s.length + l; }
-	return s.substr(p, l);
+	if (p < 0) p = Math.max(0, p + s.length);
+	return s.substr(p, l < 0 ? s.length + l - p : l);
 }
 function $substring(s, a, b){ return b == null ? s.substring(a) : s.substring(a, b); }
 function $remove(a, v){ const i = a.indexOf(v); if (i < 0) return false; a.splice(i, 1); return true; }
 function $resize(a, n, z){ let i = a.length; if (n < i) a.length = n; else for (; i < n; i++) a.push(z); }
+function $put(a, i, v, z){ if (i > a.length) $resize(a, i, z); return a[i] = v; }
 function $join(a, s){
 	for (let i = 0; i < a.length; i++) {
 		const t = typeof a[i];
@@ -1228,6 +1325,7 @@ function $dyn(o, n, p){
 		case \"lastIndexOf\": return p[1] == null ? o.lastIndexOf(p[0]) : o.lastIndexOf(p[0], p[1]);
 		case \"iterator\": return $host.stringIterator(o);
 		case \"keyValueIterator\": return $host.stringPairs(o);
+		case \"charAt\": case \"indexOf\": case \"split\": case \"toLowerCase\": case \"toUpperCase\": case \"toString\": return o[n](...p);
 	}
 	else if (Array.isArray(o)) switch (n) {
 		case \"lastIndexOf\": return p[1] == null ? o.lastIndexOf(p[0]) : o.lastIndexOf(p[0], p[1]);
@@ -1243,9 +1341,15 @@ function $dyn(o, n, p){
 		case \"filter\": { const r = []; for (let i = 0; i < o.length; i++) if (p[0](o[i])) r.push(o[i]); return r; }
 		case \"iterator\": return $host.arrayIterator(o);
 		case \"keyValueIterator\": return $host.arrayPairs(o);
+		case \"concat\": case \"indexOf\": case \"pop\": case \"push\": case \"reverse\": case \"shift\": case \"sort\": case \"splice\": case \"unshift\": return o[n](...p);
 	}
 	else if (n === \"toString\") return $str(o);
-	return o[n].apply(o, p);
+	if (o == null) throw \"Null Object Reference\";
+	const f = $field(o, n);
+	if (f == null) throw \"Null Function\";
+	return f.apply(o, p);
 }
+$R.call = $dyn;
+function $parseInt(s){ const v = parseInt(s); return v !== v ? null : v > 2147483647 && !/^\\s*[-+]?0x/i.test(s) ? 2147483647 : v < -2147483648 ? -2147483648 : v | 0; }
 ";
 }
