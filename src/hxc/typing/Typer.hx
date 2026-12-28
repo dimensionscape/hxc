@@ -7054,15 +7054,20 @@ class Typer {
 			ctx.com.delay(hxc.context.Context.PForce, function() TypeloadCheck.checkFinalVars(ctx.com, cls, body));
 		}
 		// A constructor whose class inherits a constructor has to call super(). When the inherited one is
-		// @:compilerGenerated the call is SYNTHESIZED instead of complaining (Filters.insertMissingSuper
-		// does that), so only a user-written inherited constructor makes the omission an error - and it
-		// is recorded, leaving the constructor otherwise typed.
+		// @:compilerGenerated the call is put in front of the body here, before the filters put the field
+		// initializers in front of that. Only a user-written inherited constructor makes the omission an
+		// error - and it is RECORDED, leaving the constructor otherwise typed.
 		if (fmode.match(FunConstructor) && ctx.curclass != null && ctx.curclass.superClass != null) {
 			var sup = try TypeFunctions.getConstructorClass(ctx.curclass.superClass.c, ctx.curclass.superClass.params)
 				catch (_:hxc.core.NotFound) null;
-			if (sup != null && !TypeFunctions.hasMeta(":compilerGenerated", sup.cf.meta)
-				&& !hxc.filters.Filters.bodyCallsSuper(te))
-				ctx.com.addDiagnostic("Missing super constructor call", p);
+			if (sup != null && !bodyCallsSuper(te)) {
+				if (TypeFunctions.hasMeta(":compilerGenerated", sup.cf.meta)) {
+					var superType = TInst(ctx.curclass.superClass.c, ctx.curclass.superClass.params);
+					var superCall = TCall(TypeFunctions.mk(TConst(TSuper), superType, te.pos), []);
+					te = TypeFunctions.concat(TypeFunctions.mk(superCall, ctx.com.basic.tvoid, te.pos), te);
+				} else
+					ctx.com.addDiagnostic("Missing super constructor call", p);
+			}
 		}
 		// A member whose local functions captured `this` declares the `this local, inserted before its
 		// first use so a constructor's super() call stays first when possible.
@@ -7161,6 +7166,19 @@ class Typer {
 		var cf = mkForwardingCtorField(c, found.cf);
 		cf.type = buildForwardingCtor(ctx, c, cf, found);
 		c.constructor = cf;
+	}
+
+	// The walk does NOT descend into a nested TFunction, so a super call made from a closure does not
+	// satisfy the constructor.
+	static function bodyCallsSuper(e:TExpr):Bool {
+		return switch (e.expr) {
+			case TCall({expr: TConst(TSuper)}, _): true;
+			case TFunction(_): false;
+			case _:
+				var found = false;
+				TexprTools.iter(function(x) if (!found && bodyCallsSuper(x)) found = true, e);
+				found;
+		}
 	}
 
 	static function mkForcedCtor(ctx:TyperContext, c:TClass):TClassField {
