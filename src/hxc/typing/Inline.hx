@@ -1266,6 +1266,12 @@ class Inline {
 					return TypeFunctions.hasMeta(":this", v.meta)
 						? TypeFunctions.mk(TCast(read, null), v.type, keepPositions ? e.pos : inlinePos) : read;
 				}
+				// A local from outside the inlined body reads as itself, and an abstract `this` a closure
+				// captured takes the same cast.
+				if (TypeFunctions.hasMeta(":this", v.meta)) {
+					var at = keepPositions ? e.pos : inlinePos;
+					return TypeFunctions.mk(TCast(TypeFunctions.mk(e.expr, e.type, at), null), v.type, at);
+				}
 				e.expr;
 			case TArray(e1, e2): TArray(m(e1), m(e2));
 			case TBinop(op = OpAssign | OpAssignOp(_), e1, e2):
