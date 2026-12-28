@@ -1984,6 +1984,8 @@ class GenJS {
 					processExpose(com, f.meta, function() return getExposePath(f), function(s) exposed.push(s));
 			case _:
 		}
+		// Newest first.
+		exposed.reverse();
 		var anyExposed = exposed.length > 0;
 		// Nested-object index for shallow exposure
 		var exposedObject = {name: "", fields: new Array<Dynamic>()};
