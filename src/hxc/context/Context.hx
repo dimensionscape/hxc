@@ -747,7 +747,9 @@ class Context {
 
 	// Drop disabled warnings; prefix enabled non-generic warnings with (WName).
 	public function warning(w:hxc.core.WarningList.Warning, options:Array<Array<hxc.core.WarningList.WarningOption>>, message:String, pos:Position, depth:Int = 0):Void {
-		switch (hxc.core.WarningList.getMode(w, options.concat(warningOptions))) {
+		// A warning of the macro world follows the options of its host compilation.
+		var comOptions = forwardWarningsTo != null ? forwardWarningsTo.warningOptions : warningOptions;
+		switch (hxc.core.WarningList.getMode(w, options.concat(comOptions))) {
 			case WMEnable:
 				var obj = hxc.core.WarningList.warningObj(w);
 				var msg = obj.generic ? message : "(" + obj.name + ") " + message;
