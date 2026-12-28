@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 env:
-  CONFORMANCE_COMMIT: 3ae38c265506769affb7818199355d406a604f72
+  CONFORMANCE_COMMIT: 1422800d057fa7edc86034be5464aa3c51717fee
   # libhxcpp 6.1.0, whose cppia gives the answers that hxia is held to. hxc itself is built with another
   # commit, which the build-hxc action names.
   HXIA_HXCPP_COMMIT: 2953cdf5309c67153736b23c34f41c48aa80fbc6
