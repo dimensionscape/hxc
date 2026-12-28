@@ -11,6 +11,7 @@ import hxc.core.TypingError;
 import hxc.core.NotFound;
 import hxc.core.WithType;
 import hxc.debug.DebugDump;
+import hxc.typing.AccessKind;
 import hxc.typing.FieldAccess;
 
 enum TypeClass {
@@ -1195,17 +1196,36 @@ class Operators {
 			case TAbstract(a, tl) if (a.impl != null):
 				for (au in a.unops) {
 					if (au.op != op || au.flag != flag) continue;
-					var sig = switch (TypeFunctions.follow(TypeFunctions.applyParams(a.params, tl, au.cf.type))) { case TFun(s): s; case _: null; };
-					var ret = sig != null ? sig.ret : e.type;
+					// An implementation method takes the abstract's own parameters from the receiver, a
+					// static one does not. The method's parameters are then opened and the receiver unified
+					// with the first argument; a candidate it does not fit is passed over.
+					var isImpl = TypeFunctions.hasClassFieldFlag(au.cf, CfImpl);
+					var host = isImpl ? FHAbstract(a, tl, a.impl) : FHStatic(a.impl);
+					var fa = FieldAccessTools.create(TexprTools.makeStaticThis(a.impl, p), au.cf, host, false, p);
+					var field:TExpr = null;
+					var args:Array<TExpr> = null;
+					var ret:T = null;
+					try {
+						Calls.forceFieldType(au.cf);
+						field = Calls.monomorphizeParamsWith(ctx, au.cf, FieldAccessTools.getFieldExpr(fa, FCall), fa).expr;
+						var sig = switch (TypeFunctions.follow(field.type)) {
+							case TFun(s): s;
+							case t: throw new TypingError(hxc.core.TPrinting.sTypeStr(t) + " cannot be called", p);
+						};
+						var tmap:Null<T->T> = isImpl ? function(_) return TypeFunctions.applyParams(a.params, tl, a.thisType) : null;
+						var rest = Calls.unifyTypedArgs(ctx, tmap, sig.args, [e], p).rest;
+						args = [e].concat(Calls.unifyCallArgs(ctx, [], rest, sig.ret, p).el);
+						ret = sig.ret;
+					} catch (_:TypingError) {
+						continue;
+					}
 					if (au.cf.expr == null) hxc.typing.TypeFields.forceFieldBody(ctx.com, a.impl, au.cf);
 					// Only an @:op with no body is the plain unop. One whose body a display request leaves untyped
 					// still has an expression there - an @:op field is given a stand-in body because its presence
 					// matters - so it is called like any other.
 					if (au.cf.expr == null && !hxc.typing.TypeFields.fieldHasSyntaxBody(ctx.com, a.impl, au.cf))
 						return TypeFunctions.mk(TUnop(op, flag, e), ret, p);
-					var implExpr = hxc.core.TexprTools.makeStaticThis(a.impl, p);
-					var fieldExpr = FieldAccessTools.getFieldExpr(FieldAccessTools.create(implExpr, au.cf, FHStatic(a.impl), false, p), FCall);
-					return Calls.makeCall(ctx, fieldExpr, [e], ret, p);
+					return Calls.makeCall(ctx, field, args, ret, p);
 				}
 			case _:
 		}

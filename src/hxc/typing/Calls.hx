@@ -1530,7 +1530,7 @@ class Calls {
 	// The field's own parameters are replaced in its declared type first and the host's map applies to the
 	// result, once. A receiver whose arguments mention the host's parameters (P<Array<T>> inside P<T>)
 	// would otherwise have them substituted again.
-	static function monomorphizeParamsWith(ctx:TyperContext, cf:TClassField, ce:TExpr, fa:FieldAccess):{expr:TExpr, monos:TParams} {
+	public static function monomorphizeParamsWith(ctx:TyperContext, cf:TClassField, ce:TExpr, fa:FieldAccess):{expr:TExpr, monos:TParams} {
 		if (cf.params.length == 0) return {expr: ce, monos: []};
 		var map = FieldAccessTools.getMapFunction(fa);
 		var monos:TParams = TypeUnification.spawnConstrainedMonos(map, cf.params);
