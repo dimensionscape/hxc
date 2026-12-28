@@ -1449,10 +1449,11 @@ class ModuleLoader {
 						fieldError("Variable requires type-hint or initialization", cff.cffName.pos);
 					case FProp(_, _, th, e) if (th == null && e == null):
 						throw new ContextError("Property requires type-hint or initialization", cff.cffPos);
-					// Variable initializers infer their types; only functions and properties require explicit
-					// hints here.
-					case FVar(_, _):
-					case FProp(_, _, th, _): requireHint(th, cff.cffPos);
+					// A variable never reaches the hint requirement: the variable check above handles it,
+					// and with an initializer the type is simply inferred (the std's own @:coreApi EReg
+					// declares `static var escapeRe = new js.lib.RegExp(...)`). The same goes for a
+					// property. Only functions require an explicit hint.
+					case FVar(_, _) | FProp(_, _, _, _):
 				}
 			}
 			// Handle __init__ separately from ordinary extern-expression warnings.
