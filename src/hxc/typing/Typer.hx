@@ -357,7 +357,7 @@ class Typer {
 		abstractCastStack.push(castField.cf);
 		var result:TExpr;
 		try {
-			result = callImplCast(ctx, a.impl, castField.cf, e, t, p);
+			result = callImplCast(ctx, a, tl, castField.cf, e, t, p);
 		} catch (err:Dynamic) {
 			abstractCastStack.pop();
 			throw err;
@@ -375,7 +375,8 @@ class Typer {
 		};
 	}
 
-	static function callImplCast(ctx:TyperContext, implC:TClass, cf:TClassField, e:TExpr, t:T, p:Position):TExpr {
+	static function callImplCast(ctx:TyperContext, a:TAbstract, tl:Array<T>, cf:TClassField, e:TExpr, t:T, p:Position):TExpr {
+		var implC = a.impl;
 		if (hxc.eval.EvalMacro.isMacroField(cf)) return callMacroCast(ctx, implC, cf, e, t, p);
 		// The from/to entry may be the synthetic selection field; the call goes to the impl class's real
 		// static, whose body must be forced before makeCall consumes expr, or an inline cast survives to
@@ -383,9 +384,8 @@ class Typer {
 		var realCf = implC.statics.get(cf.name);
 		if (realCf != null) cf = realCf;
 		TypeFields.forceFieldBody(ctx.com, implC, cf);
-		var implExpr = TexprTools.makeTypeExpr(TClassDecl(implC), p);
-		var staticExpr = FieldAccessTools.getFieldExpr(FieldAccessTools.create(implExpr, cf, FHStatic(implC), false, p), FCall);
-		return Calls.makeCall(ctx, staticExpr, castArgs(ctx, cf, e, p), t, p);
+		// The function called has the abstract's arguments in place of its parameters.
+		return Operators.makeStaticCall(ctx, implC, cf, function(ct) return TypeFunctions.applyParams(a.params, tl, ct), [e], t, p);
 	}
 
 	static function callImplCastDirect(ctx:TyperContext, implC:TClass, cf:TClassField, e:TExpr, t:T, p:Position):TExpr {

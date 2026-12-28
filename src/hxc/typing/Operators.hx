@@ -409,9 +409,10 @@ class Operators {
 		};
 	}
 
-	// Emit the static impl-method call for a @:op field, preserving evaluation order when the operands were
-	// swapped for a @:commutative overload (bind both to temps so the original left is evaluated first).
-	static function makeStaticOpCall(ctx:TyperContext, implC:TClass, cf:TClassField, map:T->T, args:Array<TExpr>, tret:T, p:Position):TExpr {
+	// Emit the static call of an abstract's implementation method.
+	// For a @:op field, evaluation order is preserved when the operands were swapped for a @:commutative
+	// overload (bind both to temps so the original left is evaluated first).
+	public static function makeStaticCall(ctx:TyperContext, implC:TClass, cf:TClassField, map:T->T, args:Array<TExpr>, tret:T, p:Position):TExpr {
 		var implExpr = hxc.core.TexprTools.makeStaticThis(implC, p);
 		var fieldExpr = FieldAccessTools.getFieldExpr(FieldAccessTools.create(implExpr, cf, FHStatic(implC), false, p), FCall);
 		// The static call spawns fresh monomorphs for the field's own params and types the field
@@ -510,10 +511,10 @@ class Operators {
 				var vrVars:Array<TExpr> = [];
 				var elhs = vrAsVar(ctx, vrVars, "lhs", me2);
 				var erhs = vrAsVar(ctx, vrVars, "rhs", me1);
-				var call = makeStaticOpCall(ctx, implC, cf, map, [erhs, elhs], tret, p);
+				var call = makeStaticCall(ctx, implC, cf, map, [erhs, elhs], tret, p);
 				return BinopSpecial(vrToTexpr(vrVars, call), needsAssign);
 			} else {
-				return BinopSpecial(makeStaticOpCall(ctx, implC, cf, map, [me1, me2], tret, p), needsAssign);
+				return BinopSpecial(makeStaticCall(ctx, implC, cf, map, [me1, me2], tret, p), needsAssign);
 			}
 		}
 
