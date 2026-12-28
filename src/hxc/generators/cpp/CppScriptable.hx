@@ -8,13 +8,11 @@ import hxc.core.TypeFunctions;
 // cppia scripts that override its methods. These pure helpers classify a haxe type into the CppiaCtx
 // push/get/run/return method suffix, the one-letter signature, and the stack-slot size type.
 class CppScriptable {
-	// The CppiaCtx accessor suffix for a value of this type (an optional
-	// argument is boxed, so only String stays typed, everything else becomes Object).
+	// The CppiaCtx accessor suffix for a value of this type (an optional argument is boxed, so only String
+	// stays typed, everything else becomes Object). It goes by the type's name, where Single, cpp.Float64
+	// and a cpp.Reference read differently from the C++ type they are written as.
 	public static function scriptType(t:T, optional:Bool):String {
-		// Keys off the "::"-prefixed C++ type text, which for the classify cases equals
-		// tcppToString(cppTypeOf) - not CppiaGen.typeString, whose cppia bytecode naming drops the "::"
-		// (String -> "String" not "::String").
-		var s = CppTypeText.tcppToString(CppTypeOf.cppTypeOf(t));
+		var s = CppiaGen.typeString(t);
 		if (optional) return s == "::String" ? "String" : "Object";
 		return switch (s) {
 			case "bool": "Int";
@@ -22,8 +20,7 @@ class CppScriptable {
 			case "Float": "Float";
 			case "::String": "String";
 			case "Null": "Void";
-			// The type-string form yields "Void"; the tcpp form is the lowercase "void" - same slot.
-			case "Void" | "void": "Void";
+			case "Void": "Void";
 			case "float" | "::cpp::Float32" | "::cpp::Float64": "Float";
 			case "::cpp::Int64" | "::cpp::UInt64": "Object";
 			case _: "Object";

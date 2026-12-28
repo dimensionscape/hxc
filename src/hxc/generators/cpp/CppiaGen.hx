@@ -19,7 +19,7 @@ class CppiaGen {
 	public static inline var CALL_TYPES_RESOURCE = "__cppia_call_types";
 
 	public static function cppEnumPathOf(en:TEnum):String {
-		var globalNamespace = Ast.getMetaString(en.meta, ":native") != "" ? "" : "::";
+		var globalNamespace = CppTypeOf.getMetaString(en.meta, ":native") != "" ? "" : "::";
 		return globalNamespace + CppTypeText.joinClassPathRemap(en.path, "::");
 	}
 
@@ -241,7 +241,7 @@ class CppiaGen {
 				var classParams = params.length == 0 ? "" : "< " + [for (p in params) typeString(p)].join(",") + " >";
 				joinPath(klass.path) + classParams;
 			case _:
-				var globalNamespace = Ast.getMetaString(klass.meta, ":native") != "" ? "" : "::";
+				var globalNamespace = CppTypeOf.getMetaString(klass.meta, ":native") != "" ? "" : "::";
 				globalNamespace + joinPath(klass.path) + suffix;
 		}
 	}

@@ -36,7 +36,7 @@ class CppTypeOf {
 	}
 
 	// Ast.getMetaString already extracts the first string param.
-	static inline function getMetaString(meta:Metadata, key:String):String {
+	public static inline function getMetaString(meta:Metadata, key:String):String {
 		var s = Ast.getMetaString(meta, key);
 		return s == null ? "" : s;
 	}
