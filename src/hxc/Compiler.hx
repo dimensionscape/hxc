@@ -546,6 +546,14 @@ class Compiler {
 		var each = {v: ([] : Array<String>)};
 		var section = processParams(args, each);
 		while (section.rest.length > 0 && !hasDisplay) {
+			// Each --cwd of the section changes the directory, and it is still that one when the next
+			// section starts.
+			var curdir = Sys.getCwd();
+			for (i in 0...section.params.length - 1)
+				if (section.params[i] == "--cwd" && !hxc.core.Cwd.set(section.params[i + 1]))
+					throw new ArgFailure(": Invalid directory: " + section.params[i + 1] + ".");
+			var nextDir = Sys.getCwd();
+			hxc.core.Cwd.set(curdir);
 			var proc = new Process(Sys.programPath(), section.params);
 			var stdout = proc.stdout.readAll();
 			var stderr = proc.stderr.readAll();
@@ -557,6 +565,7 @@ class Compiler {
 				exitRequest(code);
 				return;
 			}
+			hxc.core.Cwd.set(nextDir);
 			section = processParams(section.rest, each);
 		}
 		args = section.params;
@@ -833,10 +842,8 @@ class Compiler {
 				case "--cwd" | "-C":
 					// A nonexistent directory aborts with the argument error "Invalid directory".
 					var dir = argValue(args, i++, a);
-					if (!sys.FileSystem.exists(dir) || !sys.FileSystem.isDirectory(dir)) {
-						answerOut("Error: Invalid directory: " + dir + "\n");
-						exitRequest(1);
-					}
+					if (!sys.FileSystem.exists(dir) || !sys.FileSystem.isDirectory(dir))
+						throw new ArgFailure(": Invalid directory: " + dir + ".");
 					hxc.core.Cwd.set(dir);
 					didSomething = true;
 				case "--cmd" | "-cmd":
