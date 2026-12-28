@@ -702,25 +702,24 @@ class Typeload {
 			var sib = hxc.context.ModuleLoader.resolveSamePackageSibling(ctx, ctx.currentModule, path.name, p);
 			if (sib != null) return sib;
 		}
+		// `Module.Sub` looks for the module through the wildcard imports, then from the current package up
+		// to the root.
+		if (sub != null && path.pack.length == 0 && ctx.currentModule != null) {
+			var imp = hxc.context.ModuleLoader.resolveWildcardImportType(ctx, ctx.currentModule, path.name, p, sub);
+			if (imp != null) return imp;
+		}
 		if (sub != null && path.pack.length == 0 && ctx.currentModule != null
 				&& ctx.currentModule.path.pack.length > 0) {
 			var pack = ctx.currentModule.path.pack;
 			var i = pack.length;
 			while (i >= 1) {
 				var tryPack = pack.slice(0, i);
-				var m = try hxc.context.ModuleLoader.loadModule(ctx, {pack: tryPack, name: path.name}, p) catch (_:Dynamic) null;
+				var m = hxc.context.ModuleLoader.loadModuleOpt(ctx, {pack: tryPack, name: path.name}, p);
 				if (m != null) {
 					var mt = hxc.context.ModuleLoader.findTypeInModuleOpt(m, sub);
 					if (mt != null) return mt;
 				}
 				i--;
-			}
-		}
-		if (sub != null && path.pack.length == 0) {
-			for (m in ctx.modules) {
-				if (m.path.name != path.name) continue;
-				var mt = hxc.context.ModuleLoader.findTypeInModuleOpt(m, sub);
-				if (mt != null) return mt;
 			}
 		}
 		try {
