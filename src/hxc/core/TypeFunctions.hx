@@ -133,6 +133,11 @@ class TypeFunctions {
 		if (traceVars) traceVar(v.name);
 	}
 
+	// For the --next sections of one command line, which share the count but not a process (Compiler.runInner).
+	public static function lastVarId():Int return _uid;
+
+	public static function resumeVarIds(last:Int):Void _uid = last;
+
 	static var _mid:Int = 0;
 	public static function allocMid():Int {
 		_mid++;

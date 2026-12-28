@@ -120,7 +120,7 @@ class Compiler {
 		applyGcSettings();
 		hxc.eval.EvalStdLib.gilEnter();
 		run(Sys.args());
-		hxc.compiler.HostRuntime.exit(0);
+		endProcess(0);
 	}
 	// HXC_DBG_GC: measure how much of the wall clock is collection. "off" disables the collector for
 	// the whole run (RSS grows unbounded, so one-shot compiles only); a number sets the target free
@@ -174,7 +174,7 @@ class Compiler {
 		#if emscripten
 		hxc.core.ProcessState.clearDeadStack();
 		#else
-		hxc.compiler.HostRuntime.exit(0);
+		endProcess(0);
 		#end
 	}
 
@@ -526,8 +526,20 @@ class Compiler {
 		catch (e:Dynamic) fatalArgError(Std.string(e));
 	}
 
+	// A section before the last compiles in a process of its own. Its first two arguments are varIdsArg and
+	// the last local variable id given out before it, and it ends its stderr with varIdsMark and the last
+	// one it gave out itself, from which the next section goes on.
+	static inline var varIdsArg = "--hxc-var-ids-from";
+	static inline var varIdsMark = "\x01hxc-var-ids:";
+	static var isSection = false;
+
 	static function runInner(args:Array<String>):Void {
 		argFailureCtx = null;
+		if (args.length >= 2 && args[0] == varIdsArg) {
+			isSection = true;
+			TypeFunctions.resumeVarIds(Std.parseInt(args[1]));
+			args = args.slice(2);
+		}
 		hxc.core.BinaryStdio.set();
 		// The mono seams (create, bind, classify) route through TypeUnification; without this
 		// the printer's constraint rendering sees the CUnknown stub and drops " : Constraint".
@@ -543,6 +555,8 @@ class Compiler {
 		// One section per --next, each expanded only once the one before it has compiled (an earlier
 		// section can write the hxml a later one reads), stopping at the first failure. A section before
 		// the last compiles in a child process over its expanded arguments; the last compiles here.
+		// Haxe counts local variable ids on through the sections, which shows in cppia and in -D dump. Not in
+		// a server's request, whose last section takes cached modules with the ids they were typed with.
 		var each = {v: ([] : Array<String>)};
 		var section = processParams(args, each);
 		while (section.rest.length > 0 && !hasDisplay) {
@@ -554,13 +568,19 @@ class Compiler {
 					throw new ArgFailure(": Invalid directory: " + section.params[i + 1] + ".");
 			var nextDir = Sys.getCwd();
 			hxc.core.Cwd.set(curdir);
-			var proc = new Process(Sys.programPath(), section.params);
+			var ids = requestOutput == null ? [varIdsArg, Std.string(TypeFunctions.lastVarId())] : [];
+			var proc = new Process(Sys.programPath(), ids.concat(section.params));
 			var stdout = proc.stdout.readAll();
-			var stderr = proc.stderr.readAll();
+			var stderr = proc.stderr.readAll().toString();
 			var code = proc.exitCode();
 			proc.close();
+			var mark = stderr.lastIndexOf(varIdsMark);
+			if (mark >= 0) {
+				TypeFunctions.resumeVarIds(Std.parseInt(stderr.substr(mark + varIdsMark.length)));
+				stderr = stderr.substr(0, mark);
+			}
 			if (stdout.length > 0) commWriteOut(stdout, stdout.length);
-			if (stderr.length > 0) answerOut(stderr.toString());
+			if (stderr.length > 0) answerOut(stderr);
 			if (code != 0) {
 				exitRequest(code);
 				return;
@@ -3405,7 +3425,13 @@ class Compiler {
 	// A failing one-shot compile exits the process; an in-process wait-server request
 	// aborts only the request.
 	static function exitRequest(code:Int):Void {
-		if (requestOutput != null) throw new RequestAbort(code) else hxc.compiler.HostRuntime.exit(code);
+		if (requestOutput != null) throw new RequestAbort(code) else endProcess(code);
+	}
+
+	static function endProcess(code:Int):Void {
+		// Through the interpreter's own stderr, so it comes after what a macro left there without a flush.
+		if (isSection && code == 0) hxc.compiler.HostRuntime.stderrWriteString(varIdsMark + TypeFunctions.lastVarId());
+		hxc.compiler.HostRuntime.exit(code);
 	}
 
 	// A macro can push a raw json value out as the request result, through the same envelope every other
