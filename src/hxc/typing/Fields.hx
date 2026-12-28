@@ -336,7 +336,6 @@ class Fields {
 		// an alias keeps its own name (`Iterator<Int>`, not the anon it stands for).
 		var msg = hxc.core.TPrinting.sTypeStr(t) + " has no field " + i;
 		if (i != "") {
-
 			msg = hxc.core.StringError.stringError(i, hxc.core.TPrinting.stringSource(t), msg);
 		}
 		return new FieldNotFoundError(msg, p);
@@ -657,21 +656,13 @@ class Fields {
 								var nf = mkUnknownField();
 								TypeUnification.addDownConstraint(r, MField(nf));
 								fieldAccess(ctx, mode, nf, FHAnon, e, pfield);
-							} else {
-								// A CLOSED structural monomorph (e.g. bound by an intersection constraint
-								// A & B) still consults the module's using extensions before failing.
-								var u = tryUsing(ctx, e, i, p);
-								if (u != null) u else notFound(ctx, e, i, p, pfield, mode, withType, resume);
-							}
+							} else throw new NotFound();
 						case CTypes(tl):
+							// The receiver is cast to the constraint.
 							var res:AccessKind = null;
-							var err:Dynamic = null;
-							for (tc in tl) {
-								try { res = typeField(ctx, TypeFunctions.mk(e.expr, tc.t, e.pos), i, p, mode, withType, true, true); break; }
-								catch (ex:NotFound) err = ex
-								catch (ex:TypingError) err = ex;
-							}
-							if (res != null) res else throw (err != null ? err : new NotFound());
+							for (tc in tl)
+								try { res = typeFieldByType(ctx, TypeFunctions.mk(TCast(e, null), tc.t, e.pos), i, p, pfield, mode); break; } catch (_:NotFound) {}
+							if (res != null) res else throw new NotFound();
 						case CUnknown:
 							// Only the current function's monomorph list is asked: a monomorph an enclosing function
 							// registered is registered again here, and closes when this function ends.
@@ -684,16 +675,17 @@ class Fields {
 							fieldAccess(ctx, mode, nf, FHAnon, e, pfield);
 						case CMixed(kinds):
 							var res:AccessKind = null;
-							var err:Dynamic = null;
-							for (k in kinds) {
-								try { res = checkConstr(k); break; }
-								catch (ex:NotFound) err = ex
-								catch (ex:TypingError) err = ex;
-							}
-							if (res != null) res else throw (err != null ? err : new NotFound());
+							for (k in kinds) try { res = checkConstr(k); break; } catch (_:NotFound) {}
+							if (res != null) res else throw new NotFound();
 					};
 				}
-				checkConstr(TypeUnification.classifyDownConstraints(r));
+				var constraints = TypeUnification.classifyDownConstraints(r);
+				try checkConstr(constraints) catch (_:NotFound) {
+					// The extensions are looked up for a closed structure only (one bound by an
+					// intersection constraint A & B, say).
+					var u = switch (constraints) { case CStructural(_, false): tryUsing(ctx, e, i, p); case _: null; }
+					if (u != null) u else notFound(ctx, e, i, p, pfield, mode, withType, resume);
+				}
 			case TAbstract(a, params) if (a.impl != null):
 				var staticCf = a.impl.statics.get(i);
 				var cf = staticCf;
