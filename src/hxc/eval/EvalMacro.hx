@@ -5180,13 +5180,13 @@ class EvalMacro {
 
 	static function encodeTFieldAccess(ec:EvalContext, fa:TFieldAccess):EvalValue {
 		return switch (fa) {
-			case FInstance(c, params, cf): mkEnumValue(ec, "FieldAccess", "FInstance", [encodeClassRef(ec, c), encodeArray([for (p in params) encodeType(ec, p)]), encodeClassFieldRef(ec, cf)]);
-			case FStatic(c, cf): mkEnumValue(ec, "FieldAccess", "FStatic", [encodeClassRef(ec, c), encodeClassFieldRef(ec, cf)]);
+			case FInstance(c, params, cf): mkEnumValue(ec, "FieldAccess", "FInstance", [encodeClassRef(ec, c), encodeArray([for (p in params) encodeType(ec, p)]), encodeClassFieldRef(ec, cf, c)]);
+			case FStatic(c, cf): mkEnumValue(ec, "FieldAccess", "FStatic", [encodeClassRef(ec, c), encodeClassFieldRef(ec, cf, c)]);
 			case FAnon(cf): mkEnumValue(ec, "FieldAccess", "FAnon", [encodeClassFieldRef(ec, cf)]);
 			case FDynamic(s): mkEnumValue(ec, "FieldAccess", "FDynamic", [mkString(s)]);
 			case FClosure(c, cf):
 				var cv = c == null ? VNull : classWithParamsValue(ec, c);
-				mkEnumValue(ec, "FieldAccess", "FClosure", [cv, encodeClassFieldRef(ec, cf)]);
+				mkEnumValue(ec, "FieldAccess", "FClosure", [cv, encodeClassFieldRef(ec, cf, c == null ? null : c.c)]);
 			case FEnum(e, ef): mkEnumValue(ec, "FieldAccess", "FEnum", [encodeEnumRef(ec, e), encodeEnumField(ec, ef)]);
 		};
 	}
@@ -5660,18 +5660,21 @@ class EvalMacro {
 		f.set(EvalNames.hIsPublic(), TypeFunctions.hasClassFieldFlag(cf, CfPublic) ? VTrue : VFalse);
 		f.set(EvalNames.hParams(), encodeArray([for (tp in cf.params) encodeTypeParameterValue(ec, tp)]));
 		f.set(EvalNames.hMeta(), encodeMetaAccess(ec, function() return cf.meta, function(m) cf.meta = m));
-		// ClassField.expr(): the field's typed expression, typing the body on demand when the owner is
-		// known.
+		// expr() follows the field's type with the context flushed first (the waiting class builds run),
+		// which types the body.
 		f.set(EvalNames.hExpr(), VFunction(function(_) {
-			if (cf.expr == null && owner != null && currentCompiler() != null)
-				hxc.typing.TypeFields.forceFieldBody(currentCompiler(), owner, cf);
+			var com = currentCompiler();
+			if (com != null) typingTimer(com, function() {
+				if (cf.expr == null && owner != null) hxc.typing.TypeFields.forceFieldBody(com, owner, cf);
+				return TypeFunctions.follow(cf.type);
+			}, true);
 			return cf.expr == null ? VNull : encodeTypedExpr(ec, cf.expr);
 		}, true));
 		f.set(EvalNames.hKind(), encodeTFieldKind(ec, cf.kind));
 		f.set(EvalNames.hPos(), encPos(cf.pos));
 		f.set(EvalNames.hNamePos(), encPos(cf.namePos));
 		f.set(EvalNames.hDoc(), encodeDoc(Ast.getOwnDocOpt(cf.doc)));
-		f.set(EvalNames.hOverloads(), encodeLazyRef(ec, function() return encodeArray([for (ocf in cf.overloads) encodeClassField(ec, ocf)])));
+		f.set(EvalNames.hOverloads(), encodeLazyRef(ec, function() return encodeArray([for (ocf in cf.overloads) encodeClassField(ec, ocf, owner)])));
 		f.set(EvalNames.hIsExtern(), TypeFunctions.hasClassFieldFlag(cf, CfExtern) ? VTrue : VFalse);
 		f.set(EvalNames.hIsFinal(), TypeFunctions.hasClassFieldFlag(cf, CfFinal) ? VTrue : VFalse);
 		f.set(EvalNames.hIsAbstract(), TypeFunctions.hasClassFieldFlag(cf, CfAbstract) ? VTrue : VFalse);
@@ -5685,25 +5688,25 @@ class EvalMacro {
 		return VObject(new VObject([], ODictionary(f)));
 	}
 
-	static function encodeAbstractBinop(ec:EvalContext, op:TAbstractOp):EvalValue {
+	static function encodeAbstractBinop(ec:EvalContext, op:TAbstractOp, impl:Null<TClass>):EvalValue {
 		var f:Map<Int, EvalValue> = new Map();
 		f.set(EvalNames.hOp(), encodeBinop(ec, op.op));
-		f.set(EvalNames.hField(), encodeClassField(ec, op.cf));
+		f.set(EvalNames.hField(), encodeClassField(ec, op.cf, impl));
 		return VObject(new VObject([], ODictionary(f)));
 	}
 
-	static function encodeAbstractUnop(ec:EvalContext, op:TAbstractUnop):EvalValue {
+	static function encodeAbstractUnop(ec:EvalContext, op:TAbstractUnop, impl:Null<TClass>):EvalValue {
 		var f:Map<Int, EvalValue> = new Map();
 		f.set(EvalNames.hOp(), encodeUnop(ec, op.op));
 		f.set(EvalNames.hPostFix(), op.flag == Postfix ? VTrue : VFalse);
-		f.set(EvalNames.hField(), encodeClassField(ec, op.cf));
+		f.set(EvalNames.hField(), encodeClassField(ec, op.cf, impl));
 		return VObject(new VObject([], ODictionary(f)));
 	}
 
-	static function encodeAbstractCast(ec:EvalContext, t:T, cf:Null<TClassField>):EvalValue {
+	static function encodeAbstractCast(ec:EvalContext, t:T, cf:Null<TClassField>, impl:Null<TClass>):EvalValue {
 		var f:Map<Int, EvalValue> = new Map();
 		f.set(EvalNames.hT(), encodeType(ec, t));
-		f.set(EvalNames.hField(), cf == null ? VNull : encodeClassField(ec, cf));
+		f.set(EvalNames.hField(), cf == null ? VNull : encodeClassField(ec, cf, impl));
 		return VObject(new VObject([], ODictionary(f)));
 	}
 
@@ -5798,10 +5801,10 @@ class EvalMacro {
 		return makeRef(ec, function(_) return encodeClassType(ec, c), function(_) return mkString(Context.pathKey(c.path)), refId);
 	}
 
-	static function encodeClassFieldRef(ec:EvalContext, cf:TClassField):EvalValue {
+	static function encodeClassFieldRef(ec:EvalContext, cf:TClassField, ?owner:TClass):EvalValue {
 		var refId = nextCfieldRefId++;
 		cfieldRefs.set(refId, cf);
-		return makeRef(ec, function(_) return encodeClassField(ec, cf), function(_) return mkString(cf.name), refId);
+		return makeRef(ec, function(_) return encodeClassField(ec, cf, owner), function(_) return mkString(cf.name), refId);
 	}
 
 	static function encodeEnumRef(ec:EvalContext, e:TEnum):EvalValue {
@@ -5872,9 +5875,9 @@ class EvalMacro {
 		var fields = c.orderedFields, statics = c.orderedStatics, ctor = c.constructor;
 		f.set(EvalNames.hFields(), encodeLazyRef(ec, function() return encodeArray([for (cf in fields) encodeClassField(ec, cf, c)])));
 		f.set(EvalNames.hStatics(), encodeLazyRef(ec, function() return encodeArray([for (cf in statics) encodeClassField(ec, cf, c)])));
-		f.set(EvalNames.hConstructor(), ctor == null ? VNull : encodeLazyRef(ec, function() return encodeClassField(ec, ctor)));
+		f.set(EvalNames.hConstructor(), ctor == null ? VNull : encodeLazyRef(ec, function() return encodeClassField(ec, ctor, c)));
 		f.set(EvalNames.hInit(), c.init == null ? VNull : encodeTypedExpr(ec, c.init));
-		f.set(EvalNames.hOverrides(), encodeArray([for (cf in c.orderedFields) if (TypeFunctions.hasClassFieldFlag(cf, CfOverride)) encodeClassFieldRef(ec, cf)]));
+		f.set(EvalNames.hOverrides(), encodeArray([for (cf in c.orderedFields) if (TypeFunctions.hasClassFieldFlag(cf, CfOverride)) encodeClassFieldRef(ec, cf, c)]));
 		// Exclude() makes the class extern and drops its init.
 		f.set(EvalNames.hExclude(), VFunction(function(_) {
 			TypeFunctions.addClassFlag(c, CExtern);
@@ -5947,14 +5950,14 @@ class EvalMacro {
 		f.set(EvalNames.hDoc(), encodeDoc(Ast.getOwnDocOpt(a.doc)));
 		f.set(EvalNames.hParams(), encodeArray([for (tp in a.params) encodeTypeParameterValue(ec, tp)]));
 		f.set(EvalNames.hType(), encodeType(ec, a.thisType));
-		f.set(EvalNames.hBinops(), encodeArray([for (op in a.ops) encodeAbstractBinop(ec, op)]));
-		f.set(EvalNames.hUnops(), encodeArray([for (op in a.unops) encodeAbstractUnop(ec, op)]));
-		f.set(EvalNames.hArray(), encodeArray([for (cf in a.array) encodeClassField(ec, cf)]));
-		f.set(EvalNames.hFrom(), encodeArray([for (t in a.from) encodeAbstractCast(ec, t, null)].concat([for (c in a.fromField) encodeAbstractCast(ec, c.t, c.cf)])));
-		f.set(EvalNames.hTo(), encodeArray([for (t in a.to) encodeAbstractCast(ec, t, null)].concat([for (c in a.toField) encodeAbstractCast(ec, c.t, c.cf)])));
+		f.set(EvalNames.hBinops(), encodeArray([for (op in a.ops) encodeAbstractBinop(ec, op, a.impl)]));
+		f.set(EvalNames.hUnops(), encodeArray([for (op in a.unops) encodeAbstractUnop(ec, op, a.impl)]));
+		f.set(EvalNames.hArray(), encodeArray([for (cf in a.array) encodeClassField(ec, cf, a.impl)]));
+		f.set(EvalNames.hFrom(), encodeArray([for (t in a.from) encodeAbstractCast(ec, t, null, a.impl)].concat([for (c in a.fromField) encodeAbstractCast(ec, c.t, c.cf, a.impl)])));
+		f.set(EvalNames.hTo(), encodeArray([for (t in a.to) encodeAbstractCast(ec, t, null, a.impl)].concat([for (c in a.toField) encodeAbstractCast(ec, c.t, c.cf, a.impl)])));
 		f.set(EvalNames.hImpl(), a.impl == null ? VNull : encodeClassRef(ec, a.impl));
-		f.set(EvalNames.hResolve(), a.read == null ? VNull : encodeClassFieldRef(ec, a.read));
-		f.set(EvalNames.hResolveWrite(), a.write == null ? VNull : encodeClassFieldRef(ec, a.write));
+		f.set(EvalNames.hResolve(), a.read == null ? VNull : encodeClassFieldRef(ec, a.read, a.impl));
+		f.set(EvalNames.hResolveWrite(), a.write == null ? VNull : encodeClassFieldRef(ec, a.write, a.impl));
 		return VObject(new VObject([], ODictionary(f)));
 	}
 
