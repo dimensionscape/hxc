@@ -336,20 +336,8 @@ class Fields {
 		// an alias keeps its own name (`Iterator<Int>`, not the anon it stands for).
 		var msg = hxc.core.TPrinting.sTypeStr(t) + " has no field " + i;
 		if (i != "") {
-			var names:Array<String> = switch (TypeFunctions.follow(t)) {
-				case TInst(c, _):
-					var acc = [];
-					var cur = c;
-					while (cur != null) {
-						for (cf in cur.orderedFields) acc.push(cf.name);
-						cur = cur.superClass == null ? null : cur.superClass.c;
-					}
-					acc;
-				case TAnon(an): [for (cf in an.fields) cf.name];
-				case TAbstract(a, _) if (a.impl != null): [for (cf in a.impl.orderedStatics) cf.name];
-				case _: [];
-			};
-			msg = hxc.core.StringError.stringError(i, names, msg);
+
+			msg = hxc.core.StringError.stringError(i, hxc.core.TPrinting.stringSource(t), msg);
 		}
 		return new FieldNotFoundError(msg, p);
 	}

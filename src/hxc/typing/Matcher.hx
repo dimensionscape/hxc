@@ -454,17 +454,23 @@ class PatternMaker {
 	}
 
 	static function reportPatternTypo(t:T, field:String, pctx:PatternContext, p:Position):Void {
-		var path = "", names:Array<String> = [];
-		switch (TypeFunctions.follow(t)) {
-			case TEnum(en, _): path = hxc.core.Globals.sTypePath(en.path); names = en.names;
-			case TAbstract(a, _) if (a.isEnum && a.impl != null):
-				path = hxc.core.Globals.sTypePath(a.path);
-				names = [for (cf in a.impl.orderedStatics) if (TypeFunctions.hasClassFieldFlag(cf, CfImpl) && TypeFunctions.hasClassFieldFlag(cf, CfEnum)) cf.name];
-			case _:
+		var path = switch (TypeFunctions.follow(t)) {
+			case TEnum(en, _): hxc.core.Globals.sTypePath(en.path) + ".";
+			case TAbstract(a, _): hxc.core.Globals.sTypePath(a.path) + ".";
+			case _: "";
 		}
-		var similar = hxc.core.StringError.getSimilar(field, names);
+		var similar = hxc.core.StringError.getSimilar(field, enumerableIdents(t));
 		if (similar.length > 0)
-			pctx.ctx.com.warning(hxc.core.WarningList.Warning.WTyper, [], "Potential typo detected (expected similar values are " + [for (s in similar) path + "." + s].join(", ") + ")", p);
+			pctx.ctx.com.warning(hxc.core.WarningList.Warning.WTyper, [], "Potential typo detected (expected similar values are " + [for (s in similar) path + s].join(", ") + ")", p);
+	}
+
+	static function enumerableIdents(t:T):Array<String> {
+		return switch (TypeFunctions.follow(t)) {
+			case TEnum(en, _): en.names;
+			case TAbstract(a, _) if (a.isEnum && a.impl != null):
+				[for (cf in a.impl.orderedStatics) if (TypeFunctions.hasClassFieldFlag(cf, CfImpl) && TypeFunctions.hasClassFieldFlag(cf, CfEnum)) cf.name];
+			case _: [];
+		};
 	}
 
 	static function getGeneralModuleType(ctx:TyperContext, mt:ModuleType, p:Position):T {
@@ -615,9 +621,11 @@ class PatternMaker {
 		// generated-local and `_` prefixes are excluded.
 		if (i.length > 0 && !hxc.ast.Ast.isLowerIdent(i) && i.charCodeAt(0) != "`".code && i.charCodeAt(0) != "_".code) {
 			pctx.ctx.com.addDiagnostic("Unknown identifier : " + i + ", pattern variables must be lower-case or with `var ` prefix", p);
-			if (pctx.orLocals != null) return PatVariable(addLocal(pctx, false, i, t, p));
-			return PatAny;
 		}
+		var similar = hxc.core.StringError.getSimilar(i, enumerableIdents(t));
+		if (similar.length > 0)
+			pctx.ctx.com.warning(hxc.core.WarningList.Warning.WTyper, [], "Potential typo detected (expected similar values are " + similar.join(", ")
+				+ "). Consider using `var " + i + "` instead", p);
 		var v = addLocal(pctx, false, i, t, p);
 		return PatVariable(v);
 	}
