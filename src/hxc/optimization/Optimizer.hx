@@ -354,7 +354,7 @@ class Optimizer {
 					// The arm is taken only when needsInline holds, so under -D no-inline a static call falls
 					// through to apiInline below (Std.int(1.5) still folds).
 					case TField(_, FStatic(cl, cf) | FInstance(cl, _, cf)) if (hxc.typing.Inline.needsInline(ctx, cl, cf) && !stackHas(cf)):
-						var inl = hxc.typing.Inline.tryInline(ctx, TexprTools.skip(e1), el, e.type, e.pos, false, false);
+						var inl = try hxc.typing.Inline.tryInline(ctx, TexprTools.skip(e1), el, e.type, e.pos, false, false) catch (_:hxc.core.TypingError) null;
 						if (inl == null) reduceExpr(ctx, e)
 						else recStackDefault(cf, function() return reduceLoop(ctx, inl), inl);
 					case TField({expr: TTypeExpr(TClassDecl(c))}, field):
