@@ -1,0 +1,19 @@
+{
+	"name": "scriptable-native-types",
+	"oracle": "expected",
+	"kind": "compile-diff",
+	"cost": "quick",
+	"module": "P",
+	"args": [
+		"-cp",
+		".",
+		"-main",
+		"$module",
+		"-D",
+		"scriptable",
+		"-D",
+		"no-compilation",
+		"-cpp",
+		"out"
+	]
+}

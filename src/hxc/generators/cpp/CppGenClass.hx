@@ -1884,6 +1884,11 @@ class CppGenClass {
 				var isTemplated = !isStatic && !isInterface;
 				if (isTemplated) w.write("\ntemplate<bool _HX_SUPER=false>");
 				w.write("\nstatic void CPPIA_CALL " + scriptName + "(::hx::CppiaCtx *ctx) {\n");
+				if (!CppScriptable.glueCompiles(classDef, field, isStatic)) {
+					// Only a constructor gets here: with no wrapper, a script's super call would do nothing.
+					w.write("\t" + throwNoGlue(field.name, "call") + "}\n");
+					return "v" + [for (a in args) CppScriptable.scriptSignature(a.t, a.opt)].join("");
+				}
 				var ret = switch (CppTypeOf.cppTypeOf(returnType)) { case TCppScalar("bool"): "b"; case _: CppScriptable.scriptSignature(returnType, false); };
 				if (ret != "v") w.write("ctx->return" + CppScriptable.scriptType(returnType, false) + "(");
 				function dumpCall(castPrefix:String):String {
@@ -1919,6 +1924,12 @@ class CppGenClass {
 		}
 	}
 
+	// Throws for a method that a script can not reach (CppScriptable.glueCompiles).
+	function throwNoGlue(name:String, what:String):String {
+		var message = joinPath(classDef.path, ".") + "." + name + " has a native type in its signature, so a script can not " + what + " it";
+		return "::hx::Throw(" + CppTypeText.strq(smartStrings, message) + ");\n";
+	}
+
 	// The __scriptable subclass's override of one virtual method, which dispatches to a bound script (via
 	// __scriptVTable) or falls back to the real class method.
 	function dumpScriptField(w:CppWriter, idx:Int, field:TClassField):Void {
@@ -1933,7 +1944,11 @@ class CppGenClass {
 		var name = CppTypeText.keywordRemap(field.name);
 		var vtable = "__scriptVTable[" + (idx + 1) + "] ";
 		w.write("\t" + returnType + " " + name + "( " + argsDecl + " ) {\n");
-		if (isInterface) {
+		if (isInterface && !CppScriptable.hasGlue(classDef, field)) {
+			// The interface's table of methods below has a place for each. The outer throw is for the C++
+			// compiler, which wants no return after one.
+			w.write("\t\tthrow " + throwNoGlue(field.name, "implement") + "\t}\n");
+		} else if (isInterface) {
 			w.write("\t\t::hx::CppiaCtx *__ctx = ::hx::CppiaCtx::getCurrent();\n");
 			w.write("\t\t::hx::AutoStack __as(__ctx);\n");
 			w.write("\t\t__ctx->pushObject(this);\n");
@@ -1965,7 +1980,8 @@ class CppGenClass {
 		// interfaces).
 		var functions = [for (f in CppScriptable.allVirtualFunctions(classDef)) if (f.name != "toString" || isInterface) f];
 		// The table + trampolines use only this class's own virtual functions.
-		var newScriptFunctions = isInterface ? CppScriptable.allVirtualFunctions(classDef) : CppScriptable.ownVirtualFunctions(classDef);
+		var newVirtualFunctions = isInterface ? CppScriptable.allVirtualFunctions(classDef) : CppScriptable.ownVirtualFunctions(classDef);
+		var newScriptFunctions = [for (f in newVirtualFunctions) if (CppScriptable.hasGlue(classDef, f)) f];
 		var scriptName = className + "__scriptable";
 		if (isInterface) {
 			w.write("class " + scriptName + " : public ::hx::Object {\n");
@@ -1981,15 +1997,19 @@ class CppGenClass {
 			w.write("   HX_DEFINE_SCRIPTABLE(HX_ARR_LIST" + constructorArgNames().length + ")\n");
 			w.write("\tHX_DEFINE_SCRIPTABLE_DYNAMIC;\n");
 		}
-		for (i in 0...functions.length) dumpScriptField(w, i, functions[i]);
+		var slot = 0;
+		for (f in functions) {
+			if (isInterface || CppScriptable.hasGlue(classDef, f)) dumpScriptField(w, slot, f);
+			if (CppScriptable.hasSlot(classDef, f)) slot++;
+		}
 		w.write("};\n\n");
 
 		var sigs = new Map<String, String>();
-		var staticFunctions = [for (f in staticsExceptMeta()) if (reflective(f) && !isDataMember(f)) f];
+		var staticFunctions = [for (f in staticsExceptMeta()) if (reflective(f) && !isDataMember(f) && CppScriptable.glueCompiles(classDef, f, true)) f];
 		var allScriptFunctions = [for (f in newScriptFunctions) f].concat(staticFunctions);
 		if (allScriptFunctions.length > 0) {
 			for (f in newScriptFunctions) sigs.set(f.name, generateScriptFunction(w, false, f, "__s_" + f.name, CppTypeText.keywordRemap(f.name)));
-			for (f in classDef.orderedStatics) sigs.set(f.name, generateScriptFunction(w, true, f, "__s_" + f.name, CppTypeText.keywordRemap(f.name)));
+			for (f in classDef.orderedStatics) if (CppScriptable.glueCompiles(classDef, f, true)) sigs.set(f.name, generateScriptFunction(w, true, f, "__s_" + f.name, CppTypeText.keywordRemap(f.name)));
 			w.write("#ifndef HXCPP_CPPIA_SUPER_ARG\n#define HXCPP_CPPIA_SUPER_ARG(x)\n#endif\n");
 			w.write("static ::hx::ScriptNamedFunction __scriptableFunctions[] = {\n");
 			function dumpFunc(f:TClassField, isStaticFlag:String):Void {
@@ -2009,7 +2029,7 @@ class CppGenClass {
 		// dispatcher, one per virtual function.
 		if (isInterface) {
 			w.write("\n\n" + className + " " + className + "_scriptable = {\n");
-			for (f in newScriptFunctions) switch (TypeFunctions.follow(f.type)) {
+			for (f in newVirtualFunctions) switch (TypeFunctions.follow(f.type)) {
 				case TFun(s):
 					w.write("\t( " + ctxTypeString(s.ret) + " (::hx::Object::*)(" + ctxTfunArgList(s.args, true) + "))&" + scriptName + "::" + CppTypeText.keywordRemap(f.name) + ",\n");
 				case _:

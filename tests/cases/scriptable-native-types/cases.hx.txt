@@ -1,0 +1,171 @@
+# What a -D scriptable build writes for functions whose signatures have native types. Haxe 4.3.7 writes a
+# wrapper for every one, and those that convert a Dynamic to a pointer or a struct do not compile. hxc
+# leaves out what can not compile, and writes the rest as Haxe does. fixture/Glue.hx prints what is there.
+
+# The case of issue 10: write had a wrapper, though nothing lists it.
+--- static-with-a-raw-pointer + --macro Glue.print('P')
+class P {
+	static function main() {
+		untyped __cpp__("int values[1]");
+		var values:cpp.RawPointer<Int> = untyped __cpp__("values");
+		write(values);
+	}
+
+	static function write(values:cpp.RawPointer<Int>):Void {
+		values[0] = 1;
+	}
+}
+===
+P: main v
+
+--- static-arguments-that-no-dynamic-converts-to + --macro Glue.print('P')
+@:unreflective @:structAccess @:native("Vec") extern class Vec {}
+@:structAccess @:native("Vec") extern class Reflected {}
+@:nativeGen class Plain {}
+class P {
+	static function main() {}
+	static function constPointer(p:cpp.RawConstPointer<Int>):Void {}
+	static function chars(p:cpp.ConstCharStar):Void {}
+	static function star(p:cpp.Star<Int>):Void {}
+	static function constStar(p:cpp.ConstStar<Vec>):Void {}
+	static function reference(p:cpp.Reference<Int>):Void {}
+	static function struct(v:Vec):Void {}
+	static function reflected(v:Reflected):Void {}
+	static function optional(?v:Vec):Void {}
+	static function nativeGen(p:Plain):Void {}
+	static function second(i:Int, p:cpp.RawPointer<Int>):Void {}
+}
+===
+P: main v
+
+--- static-results-that-convert-to-no-dynamic + --macro Glue.print('P')
+@:unreflective @:structAccess @:native("Vec") extern class Vec {}
+class P {
+	static function main() {}
+	static function struct():Vec return untyped __cpp__("Vec()");
+	static function reference():cpp.Reference<Vec> return untyped __cpp__("vec");
+}
+===
+P: main v
+
+# These compile, so they stay, though nothing calls the ones the table does not list. A raw pointer's
+# result reaches a Dynamic as a Bool. Handle and Number are only names here: they compile when C++ has
+# them as a void * and an int, so hxc can not leave them out.
+--- wrappers-that-compile-stay + --macro Glue.print('P')
+@:unreflective @:structAccess @:native("Vec") extern class Vec {}
+@:native("::hx::ObjectPtr<Item_obj>") extern class Item {}
+@:unreflective class Hidden {}
+@:unreflective @:native("Handle") extern class Handle {}
+@:unreflective @:native("Number") extern enum Number { One; }
+class P {
+	static function main() {}
+	@:unreflective static function unreflective(i:Int):Int return i;
+	static function rawResult():cpp.RawPointer<Int> return null;
+	static function voidPointer(p:cpp.RawPointer<cpp.Void>, q:cpp.Star<cpp.Void>):Void {}
+	static function pointer(p:cpp.Pointer<Vec>):cpp.Pointer<Int> return null;
+	static function starResult():cpp.Star<Int> return null;
+	static function func(f:cpp.Callable<Int->Int>):cpp.Function<Int->Int, cpp.abi.Abi> return null;
+	static function struct(v:cpp.Struct<Vec>):cpp.Struct<Vec> return v;
+	static function string(s:cpp.StdString):cpp.StdString return s;
+	static function number(i:cpp.Int64, b:cpp.UInt8, f:cpp.Float32):cpp.SizeT return 0;
+	static function externObject(i:Item):Item return i;
+	static function hidden(h:Hidden):Hidden return h;
+	static function handle(h:Handle):Handle return h;
+	static function externEnum(n:Number):Number return n;
+}
+===
+P: main v, pointer oo, starResult o, func oo, number ooof, externObject oo, externEnum oo
+  not listed: __s_unreflective, __s_rawResult, __s_voidPointer, __s_struct, __s_string, __s_hidden, __s_handle
+
+# A class of another library that Compiler.exclude leaves out of this build is still a Haxe object.
+--- excluded-class-stays + --macro exclude('Hidden') --macro Glue.print('P')
+@:unreflective @:include("Hidden.h") class Hidden { public function new() {} }
+class P {
+	static function main() {}
+	static function hidden(h:Hidden):Hidden return h;
+	static function shown(i:Int):Int return i;
+}
+===
+P: main v, shown ii
+  not listed: __s_hidden
+
+# The slots are the ones cppia counts from the tables: a method that is left out takes none.
+--- methods-and-their-slots + --macro Glue.print('Base,Derived,P')
+@:unreflective @:structAccess @:native("Vec") extern class Vec {}
+class Base {
+	public function new() {}
+	public function first(i:Int):Int return i;
+	public function fill(p:cpp.RawPointer<Int>):Void {}
+	public function second(s:String):String return s;
+	public function copy():Vec return untyped __cpp__("Vec()");
+	public function data():cpp.RawPointer<Int> return null;
+	public function text():cpp.StdString return cpp.StdString.ofString("");
+	public function third():Void {}
+}
+class Derived extends Base {
+	public function fourth():Void {}
+	override public function fill(p:cpp.RawPointer<Int>):Void {}
+	override public function second(s:String):String return s + s;
+	public function star(p:cpp.Star<Vec>):Void {}
+	public function fifth():Void {}
+}
+class P {
+	static function main() new Derived();
+}
+===
+Base: first ii, second ss, third v
+  overrides: first 1, second 2, third 3
+Derived: fourth v, second ss, fifth v
+  overrides: first 1, second 2, third 3, fourth 4, fifth 5
+P: main v
+
+# An override can have other types than the method it overrides, and the slot goes by the first one.
+--- override-with-other-types + --macro Glue.print('Base,Derived')
+class Base<T> {
+	public function new() {}
+	public function wider(p:cpp.RawPointer<Int>):Void {}
+	public function narrower(t:T):Void {}
+	public function last():Void {}
+}
+class Derived extends Base<cpp.RawPointer<Int>> {
+	override public function wider(d:Dynamic):Void {}
+	override public function narrower(p:cpp.RawPointer<Int>):Void {}
+	public function own():Void {}
+}
+class P {
+	static function main() new Derived();
+}
+===
+Base: narrower vo, last v
+  overrides: narrower 1, last 2
+Derived: narrower vo, own v
+  overrides: narrower 1, last 2, own 3
+
+# An interface has a place for each of its methods, so the one a script can not have throws.
+--- interface-method + --macro Glue.print('Reader')
+interface Reader {
+	function open(name:String):Bool;
+	function read(into:cpp.RawPointer<cpp.UInt8>, length:Int):Int;
+	function close():Void;
+}
+class P {
+	static function main() {}
+}
+===
+Reader: open bs, close v
+  overrides: open, close
+  throws: Reader.read has a native type in its signature, so a script can not implement it
+
+# Without a wrapper the runtime would take the class to have no constructor, and skip a super call.
+--- constructor-of-an-abstract-class + --macro Glue.print('Base')
+abstract class Base {
+	public function new(size:Int, p:cpp.RawPointer<Int>) {}
+	public function size():Int return 0;
+}
+class P {
+	static function main() {}
+}
+===
+Base: size i
+  overrides: size 1
+  throws: Base.new has a native type in its signature, so a script can not call it
