@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 env:
-  CONFORMANCE_COMMIT: e8b1a642e79f27a5525f6ee2b7b4eb6387b7318f
+  CONFORMANCE_COMMIT: 3ae38c265506769affb7818199355d406a604f72
   # libhxcpp 6.1.0, whose cppia gives the answers that hxia is held to. hxc itself is built with another
   # commit, which the build-hxc action names.
   HXIA_HXCPP_COMMIT: 2953cdf5309c67153736b23c34f41c48aa80fbc6
@@ -95,6 +95,11 @@ jobs:
         with:
           artifact: hxc-${{ matrix.name }}
           conformance-commit: ${{ env.CONFORMANCE_COMMIT }}
+
+      # The C++ cases compare the generated files only.
+      - name: Install hxcpp
+        shell: bash
+        run: haxelib install hxcpp 4.3.2 --always --quiet
 
       - name: Parity with Haxe 4.3.7
         shell: bash
