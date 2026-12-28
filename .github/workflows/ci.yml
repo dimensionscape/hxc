@@ -24,9 +24,10 @@ permissions:
 
 env:
   CONFORMANCE_COMMIT: e8b1a642e79f27a5525f6ee2b7b4eb6387b7318f
-  # libhxcpp 6.1.0, whose cppia gives the answers that hxia is held to. hxc itself is built with another
-  # commit, which the build-hxc action names.
-  HXIA_HXCPP_COMMIT: 2953cdf5309c67153736b23c34f41c48aa80fbc6
+  # libhxcpp 6.2.1, whose cppia gives the answers that hxia is held to. Before 6.2.0 Reflect.fields listed an
+  # object's fields in the order of a hash table. hxc itself is built with another commit, which the
+  # build-hxc action names.
+  HXIA_HXCPP_COMMIT: d896473c838ff6469ec1c79477b0ad991348d7f3
 
 jobs:
   build:
