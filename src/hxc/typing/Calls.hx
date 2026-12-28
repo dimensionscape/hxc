@@ -327,12 +327,14 @@ class Calls {
 		return {typed: acc, rest: args.slice(elTyped.length)};
 	}
 
-	public static function unifyCallArgs(ctx:TyperContext, el:Array<Expr>, args:Array<TSignatureArg>, r:T, callp:Position):{el:Array<TExpr>, tfunc:T} {
+	// [padInline]: the call inlines its field, and gets every optional argument.
+	public static function unifyCallArgs(ctx:TyperContext, el:Array<Expr>, args:Array<TSignatureArg>, r:T, callp:Position,
+			padInline = false):{el:Array<TExpr>, tfunc:T} {
 		// ctx.inCallArgs is set around the argument loop.
 		var savedInCallArgs = ctx.inCallArgs;
 		ctx.inCallArgs = true;
 		try {
-			var r2 = unifyCallArgsInner(ctx, el, args, r, callp);
+			var r2 = unifyCallArgsInner(ctx, el, args, r, callp, padInline);
 			ctx.inCallArgs = savedInCallArgs;
 			return r2;
 		} catch (e:haxe.Exception) {
@@ -341,7 +343,15 @@ class Calls {
 		}
 	}
 
-	static function unifyCallArgsInner(ctx:TyperContext, el:Array<Expr>, args:Array<TSignatureArg>, r:T, callp:Position):{el:Array<TExpr>, tfunc:T} {
+	static function padsInline(ctx:TyperContext, fa:FieldAccess, forceInline:Bool):Bool {
+		if (!fa.isInline && !forceInline) return false;
+		return ctx.com.doInline() || Inline.isForcedInline(switch (fa.host) {
+			case FHStatic(c) | FHInstance(c, _) | FHAbstract(_, _, c): c;
+			case FHAnon: null;
+		}, fa.field);
+	}
+
+	static function unifyCallArgsInner(ctx:TyperContext, el:Array<Expr>, args:Array<TSignatureArg>, r:T, callp:Position, padInline:Bool):{el:Array<TExpr>, tfunc:T} {
 		function typeAgainst(name:String, t:T, e:Expr):TExpr {
 			var te = Typer.typeExpr(ctx, e, WithTypeTools.withArgument(t, name));
 			DebugDump.unify("call-arg " + name, te.type, t, te.pos);
@@ -505,7 +515,7 @@ class Calls {
 					if (!ctx.allowTransform) { tailLoop(k + 1); return []; }
 					var rest = tailLoop(k + 1);
 					var pi = makePosInfosArg(ctx, a.t, callp);
-					if (rest.length == 0 && !ctx.com.platformConfig.padNulls)
+					if (rest.length == 0 && !padInline && !ctx.com.platformConfig.padNulls)
 						return pi != null ? [pi] : [];
 					// A PosInfos parameter's default value is filled in even when padding nulls
 					return [pi != null ? pi : TexprTools.makeNull(ctx.com.basic.tnull(a.t), callp)].concat(rest);
@@ -1106,7 +1116,7 @@ class Calls {
 										throw new TypingError(hxc.core.TPrinting.betterErrorMessage(ue.errors), recvThis.pos);
 									}
 							}
-							r = unifyCallArgs(ctx, el, sig.args.slice(1), sig.ret, p);
+							r = unifyCallArgs(ctx, el, sig.args.slice(1), sig.ret, p, padsInline(ctx, se.access, forceInline));
 						} catch (e:haxe.Exception) {
 							if (!(Std.isOfType(e, TypingError) || Std.isOfType(e, UnifyError))
 								|| se.access.field.overloads.length > 0 || !ctx.com.ignoreError()) throw e;
@@ -1340,7 +1350,7 @@ class Calls {
 							// the typed arguments claim the head of the signature first, and only what is
 							// left is unified against the syntactic ones.
 							var split = unifyTypedArgs(ctx, tmap, sig.args, elTyped, p);
-							var r = unifyCallArgs(ctx, el, split.rest, sig.ret, p);
+							var r = unifyCallArgs(ctx, el, split.rest, sig.ret, p, padsInline(ctx, fa, forceInline));
 							var tfunc = elTyped.length == 0 ? r.tfunc : switch (r.tfunc) {
 								case TFun(rs): TFun({args: split.typed.concat(rs.args), ret: rs.ret});
 								case t: t;

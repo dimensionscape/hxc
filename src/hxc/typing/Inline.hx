@@ -148,15 +148,12 @@ class Inline {
 		// Collapse the arguments matching a trailing haxe.Rest parameter into one value.
 		params = inlineRestParams(ctx, tf, params, config == null ? (function(t) return t) : config.map, p);
 		var supplied = params.length;
-		// An omitted trailing optional argument binds to null and falls back to its default; the call
-		// already type-checked, so a missing trailing argument is optional.
 		if (params.length < tf.args.length) {
-			var padded = params.copy();
+			params = params.copy();
 			for (i in params.length...tf.args.length) {
 				if (tf.args[i].c == null && !isOptionalArg(tf.args[i].v)) return null;
-				padded.push(TypeFunctions.mk(TConst(TNull), tf.args[i].v.type, p));
+				params.push(omittedArg(tf.args[i]));
 			}
-			params = padded;
 		}
 		if (tf.args.length != params.length) return null;
 		if (cfStack.indexOf(cf) >= 0) return null;
@@ -218,6 +215,10 @@ class Inline {
 		return constant;
 	}
 
+	// An argument the call did not supply is its default, or null at the argument itself.
+	static inline function omittedArg(a:TFuncArg):TExpr
+		return a.c != null ? a.c : TypeFunctions.mk(TConst(TNull), a.v.type, a.v.pos);
+
 	static function isOptionalArg(v:TVar):Bool {
 		return TypeFunctions.hasMeta(":optional", v.meta) || TypeFunctions.isNullable(v.type);
 	}
@@ -252,17 +253,8 @@ class Inline {
 		var config = inlineConfig(c, cf, ethis, params, tret, p);
 		params = inlineRestParams(ctx, tf, params, config == null ? (function(t) return t) : config.map, p);
 		var supplied = params.length;
-		// An argument the call did not supply binds to its default, or to null at the argument's own
-		// position when it has none. There is no arity guard: bailing here would leave an inline
-		// constructor with an optional argument uninlined, which would then keep the inline constructor
-		// pass from removing the object entirely.
-		if (params.length < tf.args.length) {
-			params = params.copy();
-			for (i in params.length...tf.args.length) {
-				var a = tf.args[i];
-				params.push(a.c != null ? a.c : TypeFunctions.mk(TConst(TNull), a.v.type, a.v.pos));
-			}
-		}
+		if (params.length < tf.args.length)
+			params = params.concat([for (i in params.length...tf.args.length) omittedArg(tf.args[i])]);
 		if (tf.args.length != params.length) return null;
 		if (cfStack.indexOf(cf) >= 0) return null;
 		cfStack.push(cf);
@@ -580,19 +572,21 @@ class Inline {
 		for (i in 0...tf.args.length) {
 			var av = tf.args[i].v;
 			var param = params[i];
+			// An argument the call left out is bound as it is, with none of the below.
+			var omitted = i >= supplied;
 			// A Null<T> value passed where a static platform expects a
 			// non-nullable T forces the local.
-			var nullMismatch = ctx.com.platformConfig.isStatic && !TypeFunctions.isNullable(av.type) && TypeFunctions.isNull(param.type);
+			var nullMismatch = !omitted && ctx.com.platformConfig.isStatic && !TypeFunctions.isNullable(av.type) && TypeFunctions.isNull(param.type);
 			// A Dynamic mismatch between argument and parameter casts once
 			// through the arg expression, so DCE and the read-count rules see a single cast.
 			var dynamicV = TypeFunctions.follow(av.type).match(TDynamic(null));
 			var dynamicE = TypeFunctions.follow(param.type).match(TDynamic(null));
-			if (dynamicV != dynamicE) param = TypeFunctions.mk(TCast(param, null), av.type, param.pos);
+			if (dynamicV != dynamicE && !omitted) param = TypeFunctions.mk(TCast(param, null), av.type, param.pos);
 			// A null argument (an omitted optional) takes the default CONSTANT directly, repositioned to the
 			// call site, with no runtime default check; only a possibly-null runtime value keeps the default
 			// temp.
-			var passedNull = false;
-			if (tf.args[i].c != null) switch (param.expr) {
+			var passedNull = omitted;
+			if (tf.args[i].c != null && !omitted) switch (param.expr) {
 				case TConst(TNull):
 					var c = tf.args[i].c;
 					param = TypeFunctions.mk(c.expr, c.type, param.pos);
@@ -782,7 +776,7 @@ class Inline {
 		// call arguments retain their types. Map the receiver with the body; applying parameters gives
 		// anonymous structures fresh identities, so unsafe-cast reduction preserves casts on an inlined
 		// method's receiver.
-		var skipExprs = params.copy();
+		var skipExprs = params.slice(0, supplied);
 		result = mapInlinedTypes(ctx, config != null ? config.map : function(t:T):T return t, skipExprs, result);
 		// A constant-initialized local this inline bound, with no remaining use, drops to an empty block
 		// (expression reduction's no-op filter strips it from block element lists). Covers the null
