@@ -3082,9 +3082,11 @@ class EvalStdLib {
 			var v = num(ctx, arg(a, 0));
 			VFloat(v < 0 ? hostNan : Math.sqrt(v));
 		}));
+		var windows = Sys.systemName() == "Windows";
 		reg(s, "Math", "pow", vfn(a -> {
 			var y = num(ctx, arg(a, 1));
-			VFloat(Math.pow(num(ctx, arg(a, 0)), y));
+			var x = num(ctx, arg(a, 0));
+			VFloat(windows ? WindowsMath.pow(x, y) : Math.pow(x, y));
 		}));
 		reg(s, "Math", "min", vfn(a -> {
 			var x = num(ctx, arg(a, 0));
@@ -3096,14 +3098,14 @@ class EvalStdLib {
 			var y = num(ctx, arg(a, 1));
 			VFloat(x < y ? y : Math.isNaN(y) ? y : x);
 		}));
-		reg(s, "Math", "log", vfn(a -> VFloat(Math.log(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "exp", vfn(a -> VFloat(Math.exp(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "sin", vfn(a -> VFloat(Math.sin(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "cos", vfn(a -> VFloat(Math.cos(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "tan", vfn(a -> VFloat(Math.tan(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "asin", vfn(a -> VFloat(Math.asin(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "acos", vfn(a -> VFloat(Math.acos(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "atan", vfn(a -> VFloat(Math.atan(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "log", vfn(a -> VFloat(windows ? WindowsMath.log(num(ctx, arg(a, 0))) : Math.log(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "exp", vfn(a -> VFloat(windows ? WindowsMath.exp(num(ctx, arg(a, 0))) : Math.exp(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "sin", vfn(a -> VFloat(windows ? WindowsMath.sin(num(ctx, arg(a, 0))) : Math.sin(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "cos", vfn(a -> VFloat(windows ? WindowsMath.cos(num(ctx, arg(a, 0))) : Math.cos(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "tan", vfn(a -> VFloat(windows ? WindowsMath.tan(num(ctx, arg(a, 0))) : Math.tan(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "asin", vfn(a -> VFloat(windows ? WindowsMath.asin(num(ctx, arg(a, 0))) : Math.asin(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "acos", vfn(a -> VFloat(windows ? WindowsMath.acos(num(ctx, arg(a, 0))) : Math.acos(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "atan", vfn(a -> VFloat(windows ? WindowsMath.atan(num(ctx, arg(a, 0))) : Math.atan(num(ctx, arg(a, 0))))));
 		reg(s, "Math", "ffloor", vfn(a -> VFloat(Math.ffloor(num(ctx, arg(a, 0))))));
 		reg(s, "Math", "fceil", vfn(a -> VFloat(Math.fceil(num(ctx, arg(a, 0))))));
 		reg(s, "Math", "fround", vfn(a -> VFloat(Math.ffloor(num(ctx, arg(a, 0)) + 0.5))));
