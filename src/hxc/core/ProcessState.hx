@@ -56,6 +56,7 @@ class ProcessState {
 		hxc.core.TypeFunctions._nullField = null;
 		hxc.core.TypeFunctions._nullAbstract = null;
 		hxc.core.TypeFunctions.multiTypeResolver = null;
+		hxc.core.TypeFunctions.typesUnify = null;
 		hxc.core.TypeUnification.forceOpenMethodHook = null;
 		hxc.core.TypeUnification.monoJournal = null;
 		hxc.core.TypeUnification.eqFailErrors = null;

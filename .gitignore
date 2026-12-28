@@ -5,3 +5,4 @@ out/
 .vscode/
 /.haxelib
 tests/hxia/build/
+tests/cppia-generator/build/

@@ -1,0 +1,6 @@
+-cp .
+-cp ../../src
+-main Alone
+-dce full
+--macro allowPackage("cpp")
+-neko build/alone.n

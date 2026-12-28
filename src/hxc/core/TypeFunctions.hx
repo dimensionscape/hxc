@@ -763,6 +763,11 @@ class TypeFunctions {
 		return multiTypeResolver(a, pl);
 	}
 
+	// Whether two types unify, leaving no bindings behind. The generators ask it to pick among a
+	// constructor's overloads. ModuleLoader.attach assigns it too, so that a program with the generators
+	// alone takes no unifier with it.
+	public static var typesUnify:Null<(T, T)->Bool> = null;
+
 	// The first underlying level, still running the full traversal so a mutually recursive chain reports.
 	public static function getUnderlyingTypeFirst(a:TAbstract, pl:TParams):T {
 		var mt = tryMultiType(a, pl);

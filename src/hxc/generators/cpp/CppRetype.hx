@@ -2,6 +2,7 @@ package hxc.generators.cpp;
 
 import hxc.core.Type;
 import hxc.core.TypeFunctions;
+import hxc.core.TypingError;
 import hxc.ast.Position;
 import hxc.context.Context;
 import hxc.generators.cpp.CppType;
@@ -941,10 +942,8 @@ private class RetypeSession {
 	// Answers "do these unify" while picking a constructor overload, so a failed probe must not leave
 	// bindings behind: the rollback is part of the contract.
 	static function ctorArgUnifies(a:T, b:T):Bool {
-		return try hxc.core.TypeUnification.withMonoRollback(function() {
-			hxc.core.TypeUnification.unifyDefault(a, b);
-			return true;
-		}) catch (_:hxc.core.TypeUnification.UnifyError) false;
+		if (TypeFunctions.typesUnify == null) throw new TypingError("An overloaded constructor needs the typer", Position.nullPos);
+		return TypeFunctions.typesUnify(a, b);
 	}
 
 	// The {fileName,lineNumber,className,methodName} pos-info object -> CppPosition

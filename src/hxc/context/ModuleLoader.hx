@@ -16,6 +16,11 @@ class ModuleLoader {
 		// Resolve a @:multiType abstract's concrete specialization through the typer first.
 		hxc.core.TypeFunctions.multiTypeResolver = function(a, pl)
 			return try hxc.typing.Typer.resolveMultiTypeConcrete(a, pl, Position.nullPos) catch (_:Dynamic) null;
+		hxc.core.TypeFunctions.typesUnify = function(a, b)
+			return try hxc.core.TypeUnification.withMonoRollback(function() {
+				hxc.core.TypeUnification.unifyDefault(a, b);
+				return true;
+			}) catch (_:hxc.core.TypeUnification.UnifyError) false;
 		ctx.getType = function(path:Path, p:Position, ?sub:String):ModuleType {
 			// An empty package and type name marks cursor type completion; answer before rejecting empty
 			// module names.

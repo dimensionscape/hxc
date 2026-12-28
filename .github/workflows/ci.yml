@@ -173,6 +173,9 @@ jobs:
           artifact: hxc-linux-x64
           conformance-commit: ${{ env.CONFORMANCE_COMMIT }}
 
+      - name: The cppia generator without the rest of the compiler
+        run: bash tests/cppia-generator/run.sh
+
       - name: Install libhxcpp
         shell: bash
         run: |
