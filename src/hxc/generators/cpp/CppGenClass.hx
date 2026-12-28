@@ -596,6 +596,9 @@ class CppGenClass {
 		if (hasSetMemberField()) w.write("\t\t::hx::Val __SetField(const ::String &inString,const ::hx::Val &inValue, ::hx::PropertyAccess inCallProp);\n");
 		if (hasSetStaticField()) w.write("\t\tstatic bool __SetStatic(const ::String &inString, Dynamic &ioValue, ::hx::PropertyAccess inCallProp);\n");
 		if (hasGetFields()) w.write("\t\tvoid __GetFields(Array< ::String> &outFields);\n");
+		if (Lambda.exists(classDef.orderedFields, function(f) return f.name == "__compare"))
+			w.write("\t\tint __Compare(const ::hx::Object *inRHS) const { return const_cast<" + className
+				+ " *>(this)->__compare(Dynamic((::hx::Object *)inRHS)); }\n");
 		w.write("\t\tstatic void __register();\n");
 		// A class with GC-managed member vars overrides __Mark/__Visit to trace them.
 		if (hasNewGcReferences(classDef)) {
@@ -1202,14 +1205,26 @@ class CppGenClass {
 		for (ns in classDef.path.pack) w.write("} // end namespace " + ns + "\n");
 	}
 
-	function addInclude(w:CppWriter, path:hxc.core.Globals.Path):Void {
-		if (path.pack.length == 1 && path.pack[0] == "@verbatim") {
-			w.writeHUnique(guardedInclude(path.name));
-			return;
-		}
-		var guard = joinPath(path, "_");
-		var incPath = joinPath(path, "/");
-		w.writeHUnique("#ifndef INCLUDED_" + guard + "\n#include <" + incPath + ".h>\n#endif\n");
+	inline function addInclude(w:CppWriter, path:hxc.core.Globals.Path):Void {
+		writeInclude(com, w, path);
+	}
+
+	// A @verbatim file is a hash-guarded include, a class its own guarded header include. A header written
+	// twice through the unique buffer is written once.
+	public static function writeInclude(com:Context, w:CppWriter, path:hxc.core.Globals.Path):Void {
+		w.writeHUnique(path.pack.length == 1 && path.pack[0] == "@verbatim" ? guardedInclude(path.name) : classInclude(com, path));
+	}
+
+	public static function classInclude(com:Context, path:hxc.core.Globals.Path):String {
+		var prefix = path.pack.length == 0 && path.name == "hxMath" ? "" : includePrefix(com);
+		return "#ifndef INCLUDED_" + joinPath(path, "_") + "\n#include <" + prefix + joinPath(path, "/") + ".h>\n#endif\n";
+	}
+
+	// -D include-prefix puts the headers in a directory of that name under include/. An empty value means
+	// no prefix.
+	public static function includePrefix(com:Context):String {
+		var prefix = com.defines.rawDefinedValueSafe("include_prefix", "");
+		return prefix == "" ? "" : prefix + "/";
 	}
 
 	// An @:include/@:depend file wrapped in a hash-named include guard.

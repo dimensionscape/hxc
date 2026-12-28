@@ -60,10 +60,8 @@ class CppGenEnum {
 		for (ns in classPath.pack) w.write("} // end namespace " + ns + "\n");
 	}
 
-	function addInclude(w:CppWriter, path:Path):Void {
-		var guard = CppGenClass.joinPath(path, "_");
-		var incPath = CppGenClass.joinPath(path, "/");
-		w.writeHUnique("#ifndef INCLUDED_" + guard + "\n#include <" + incPath + ".h>\n#endif\n");
+	inline function addInclude(w:CppWriter, path:Path):Void {
+		CppGenClass.writeInclude(com, w, path);
 	}
 
 	public function genCpp():String {
