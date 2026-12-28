@@ -1465,11 +1465,12 @@ class Typer {
 			}
 			// A `{...}` literal against a @:structInit class types as a call to that class's constructor,
 			// matching fields to constructor arguments by name.
-			var scHit = switch (withType) {
-				case WithType(wt, _): switch (TypeFunctions.follow(wt)) {
-					case TInst(c, tl) if (TypeFunctions.hasMeta(":structInit", c.meta)): {c: c, tl: tl, t: TypeFunctions.follow(wt)};
-					case _: null;
-				};
+			var kind = switch (withType) {
+				case WithType(wt, _): expectedAnonFromType(ctx, wt, []);
+				case _: ODKPlain;
+			};
+			var scHit = switch (kind) {
+				case ODKClass(c, tl): {c: c, tl: tl, t: TInst(c, tl)};
 				case _: null;
 			};
 			var scSig = scHit == null ? null : switch (try findConstructorType(ctx, scHit.c, scHit.tl) catch (_:Dynamic) null) {
@@ -1602,13 +1603,14 @@ class Typer {
 			} else {
 				var tfields:Array<TObjectField> = [];
 				var anonFields = new haxe.ds.StringMap<TClassField>();
-				var expected = expectedAnonFromWithType(ctx, withType);
+				// An empty structure imposes no field requirements.
+				var expected = switch (kind) {
+					case ODKStructure(a) if (a.fields.keys().hasNext()): a;
+					case _: null;
+				};
 				// A Dynamic<T> expectation types every field at T instead of a per-field lookup.
-				var dynParam:Null<T> = switch (withType) {
-					case WithType(wt, _): switch (expectedAnonFromType(ctx, wt, [])) {
-						case ODKDynamic(dt): dt;
-						case _: null;
-					};
+				var dynParam:Null<T> = switch (kind) {
+					case ODKDynamic(dt): dt;
 					case _: null;
 				};
 				for (f in fields) {
@@ -4876,6 +4878,8 @@ class Typer {
 			// Dynamic<T> types every field at T (an empty structure expectation with a dynamic parameter).
 			case TDynamic(dt) if (dt != null):
 				ODKDynamic(dt);
+			case TInst(c, tl) if (TypeFunctions.hasMeta(":structInit", c.meta)):
+				ODKClass(c, tl);
 			case TAbstract(a, params) if (!TypeFunctions.hasMeta(":coreType", a.meta)):
 				for (old in seen) if (TypeUnification.shallowEq(t, old)) return ODKPlain;
 				// Every non-plain candidate counts, INCLUDING a nested ambiguity: a from-type that is
@@ -8001,6 +8005,7 @@ class Typer {
 
 // Object-literal expected-type classification; the struct-init class case is handled separately.
 enum ObjectDeclKind {
+	ODKClass(c:TClass, tl:TParams);
 	ODKPlain;
 	ODKFailed;
 	ODKStructure(a:TAnon);
