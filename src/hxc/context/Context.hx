@@ -570,12 +570,16 @@ class Context {
 		coreApiCtx = null;
 	}
 
-	public function cloneForMacro():Context {
+	// The class path of the macro world, made from this compilation's own.
+	public function macroClassPath():Array<String> {
 		// Remove target overlays and prepend eval/_std before user and library paths. Otherwise libraries
 		// such as hxnodejs can supply incompatible macro-world sys modules.
 		var macroCp = [for (s in this.classPath) if (StringTools.replace(s, "\\", "/").indexOf("/_std/") < 0) s];
-		macroCp = [for (p in this.stdPath) p + "eval/_std/"].concat(macroCp);
-		var c = new Context(macroCp, Define.adaptToMacroContext(this.defines));
+		return [for (p in this.stdPath) p + "eval/_std/"].concat(macroCp);
+	}
+
+	public function cloneForMacro():Context {
+		var c = new Context(this.macroClassPath(), Define.adaptToMacroContext(this.defines));
 		c.stdPath = this.stdPath.copy();
 		for (source in this.packageRemaps.keys()) c.packageRemaps.set(source, this.packageRemaps.get(source));
 		// Initialize eval platform defines in the macro world so sys-dependent APIs remain available even

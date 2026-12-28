@@ -2541,6 +2541,10 @@ class EvalMacro {
 		macroCom.ignoreErrors = com.ignoreErrors;
 		// And the memo of missing module paths: the macro com shares this compilation's.
 		macroCom.moduleNonexistentLut = com.moduleNonexistentLut;
+		// And the class path: the one of the request that created the macro com hid the build macros of a
+		// later request with another.
+		macroCom.stdPath = com.stdPath.copy();
+		macroCom.classPath = com.macroClassPath();
 		macroCom.shareResources(com);
 	}
 
