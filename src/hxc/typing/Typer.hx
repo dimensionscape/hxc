@@ -1722,6 +1722,8 @@ class Typer {
 			var args:Array<TFuncArg> = [];
 			for (fa in f.fArgs) {
 				var at = Typeload.loadTypeHint(ctx.com, ctx.typeParams, fa.type, fa.opt);
+				// A literal `null` default makes the type nullable.
+				if (!fa.opt && fa.value != null && fa.value.expr.match(EConst(CIdent("null")))) at = ctx.com.basic.tnull(at);
 				// Every function argument, local functions included, is allocated as VUser(TVOArgument).
 				// Tail-recursion elimination keys all three of its checks off that kind (captured
 				// arguments, the tail-recursion assign arm, the argument-local test), so treating a local
@@ -6894,18 +6896,11 @@ class Typer {
 				// expression, with no return statement: `() -> {}` and `() -> voidCall()` produce an
 				// empty/plain body, not a trailing `return;`.
 				if (implicit && isVoid(TypeFunctions.follow(ctx.ret))) return teRaw;
-				// Returning a value from a Void function discards the value rather than unifying it.
-				// ctx.ret may only just have settled to Void while typing teRaw (an inner `return` in an
-				// unannotated arrow whose return mono that branch binds), so re-check here, not only up
-				// front. `return null` is exempt: it stays a type error ("Cannot return null from
-				// Void-function"), handled by the value path below.
-				if (isVoid(TypeFunctions.follow(ctx.ret)) && !isVoid(TypeFunctions.follow(teRaw.type)) && !teRaw.expr.match(TConst(TNull))) {
-					var vt = monoOrDynamic(ctx, withType, p);
-					return TypeFunctions.mk(TBlock([teRaw, TypeFunctions.mk(TReturn(null), vt, p)]), vt, teRaw.pos);
-				}
 				var te = castOrUnify(ctx, ctx.ret, teRaw, p);
+				// A value return in a Void function has unified with Void by now. A call or an untyped
+				// expression becomes a statement before a plain `return`.
 				if (isVoid(TypeFunctions.follow(te.type))) {
-					switch (te.expr) {
+					switch (TexprTools.skip(te).expr) {
 						case TConst(TNull): throw new TypingError("Cannot return `null` from Void-function", p);
 						case _:
 					}
