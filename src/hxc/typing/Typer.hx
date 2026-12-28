@@ -1124,10 +1124,10 @@ class Typer {
 				if (!ctx.inFunction) return typeReturnOutsideFunction(ctx, withType, p, re);
 				typeReturn(ctx, re, withType, p);
 			case EBreak:
-				if (!ctx.inLoop) throw new TypingError("Break outside loop", p);
+				if (!ctx.inLoop) ctx.com.addDiagnostic("Break outside loop", p);
 				TypeFunctions.mk(TBreak, monoOrDynamic(ctx, withType, p), p);
 			case EContinue:
-				if (!ctx.inLoop) throw new TypingError("Continue outside loop", p);
+				if (!ctx.inLoop) ctx.com.addDiagnostic("Continue outside loop", p);
 				TypeFunctions.mk(TContinue, monoOrDynamic(ctx, withType, p), p);
 			case EThrow(e1):
 				typeThrowExpr(ctx, withType, p, e1);

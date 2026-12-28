@@ -1275,6 +1275,12 @@ class TypeFields {
 		// shadowing a class parameter of the same name wins the first-match lookup (Vector.copy<T> on
 		// Vector<T>).
 		if (cf.params.length > 0) tctx.typeParams = cf.params.concat(tctx.typeParams);
+		// Each field has a typing context of its own, so nothing of the expression that asked for this body
+		// applies inside it.
+		var oldLoop = tctx.inLoop, oldUntyped = tctx.untypedMode, oldCallArgs = tctx.inCallArgs, oldDisplay = tctx.inDisplay;
+		var oldPrivate = tctx.privateAccess, oldBypass = tctx.bypassAccessor;
+		tctx.inLoop = tctx.untypedMode = tctx.inCallArgs = tctx.inDisplay = false;
+		tctx.privateAccess = tctx.bypassAccessor = 0;
 		function cleanup() {
 			tctx.curfield = oldField;
 			tctx.curfun = oldFun;
