@@ -1074,11 +1074,6 @@ class Filters {
 			{name: "captured_vars", f: function(e) return hxc.filters.CapturedVars.capturedVars(com, e)},
 		], t);
 		stageMark("pass1b:done"); memProbe("pass1b:done");
-		// UnusedPure (pure-statement elimination) runs after inline_constructors so the trailing
-		// result-local read of an inlined value block reaches finalMap first (InlineConstructors unwraps
-		// the
-		// block on that read).
-		hxc.typing.UnusedPure.run(com);
 		// The pre-analyzer type filters. Only Java has one, and the JVM generator depends on it: without
 		// DefaultArguments an argument with a non-null default keeps its unboxed type on the local while
 		// the

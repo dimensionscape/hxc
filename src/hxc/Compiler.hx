@@ -1601,9 +1601,8 @@ class Compiler {
 			hxc.filters.DeprecationCheck.run(ctx);
 			hxc.filters.Filters.registerDescendants(ctx);
 			hxc.filters.NullSafety.run(ctx, ctx.types);
-			// UnusedPure runs in Filters.run after inline_constructors: an inlined value block ends with a
-			// read of its result local, and inline constructors consume exactly that read to splice the
-			// block flat. Dropping the read earlier would leave a nested value-typed block for DCE to mark.
+			// Fix the main expression and the static-init type order before any target consumes them. This
+			// runs for every target, including none.
 			hxc.typing.Finalization.run(ctx);
 			// A fully-typed compile that populates the cache caches its modules into the process cache,
 			// activating server/module and server/type lookups for later requests in the same process. Both
