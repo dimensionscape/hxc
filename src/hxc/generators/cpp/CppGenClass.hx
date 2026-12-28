@@ -241,6 +241,29 @@ class CppGenClass {
 		return ~/^[a-zA-Z_0-9]+$/.match(remapName) ? "_hx_" + remapName : "_hx_f" + genHash(0, remapName);
 	}
 
+	// The C++ declaration a @:decl variable has instead of one with its own type.
+	static function declOf(field:TClassField):String {
+		var decl = hxc.ast.Ast.getMetaString(field.meta, ":decl");
+		return decl == null ? "" : decl;
+	}
+
+	// No class of the chain has an accessor of that name, as when @:native renamed the property. The
+	// accessor then is a Dynamic member of its own.
+	function dynamicAccessors(field:TClassField):Array<String> {
+		var names = switch (field.kind) {
+			case Var(k): (k.read == AccCall ? ["get_" + field.name] : []).concat(k.write == AccCall ? ["set_" + field.name] : []);
+			case _: [];
+		};
+		return names.filter(function(name) {
+			var c = classDef;
+			while (c != null) {
+				if (Lambda.exists(c.orderedFields, function(f) return f.name == name)) return false;
+				c = c.superClass == null ? null : c.superClass.c;
+			}
+			return true;
+		});
+	}
+
 	static function nativeImplOf(field:TClassField):String {
 		var native = hxc.ast.Ast.getMetaString(field.meta, ":native");
 		return native == null ? "" : native;
@@ -292,6 +315,8 @@ class CppGenClass {
 		var nonVirtual = TypeFunctions.hasMeta(":nonVirtual", field.meta);
 		var doDynamic = (nonVirtual || !isOverride(field)) && reflective(field);
 		var remapName = CppTypeText.keywordRemap(field.name);
+		var decl = declOf(field);
+		if (decl != "") w.write("      typedef " + decl + ";\n");
 		w.write(isStatic ? "\t\tstatic " : "\t\t");
 		switch (field.expr == null ? null : field.expr.expr) {
 			case TFunction(tf):
@@ -344,6 +369,8 @@ class CppGenClass {
 					w.write(isStatic ? "\t\tstatic " : "\t\t");
 					w.write("::Dynamic " + remapName + "_dyn();\n");
 				}
+			case _ if (decl != ""):
+				w.write(remapName + "_decl " + remapName + ";\n");
 			case _:
 				// Member variable declaration: the C++ type + name
 				var tcpp = CppTypeOf.cppTypeOf(field.type);
@@ -363,6 +390,8 @@ class CppGenClass {
 					case TFun(_):
 						w.write(isStatic ? "\t\tstatic " : "\t\t");
 						w.write("Dynamic " + remapName + "_dyn() { return " + remapName + ";}\n");
+					case _ if (!isStatic):
+						for (name in dynamicAccessors(field)) w.write("\t\tDynamic " + name + ";\n");
 					case _:
 				}
 		}
@@ -718,8 +747,9 @@ class CppGenClass {
 
 	// A data member (var or dynamic method) is marked/visited by name.
 	function dumpFieldIterator(w:CppWriter, iterMacro:String, field:TClassField):Void {
-		if (isMemberVar(field))
-			w.write("\t" + iterMacro + "(" + CppTypeText.keywordRemap(field.name) + ",\"" + field.name + "\");\n");
+		if (!isMemberVar(field)) return;
+		w.write("\t" + iterMacro + "(" + CppTypeText.keywordRemap(field.name) + ",\"" + field.name + "\");\n");
+		for (name in dynamicAccessors(field)) w.write("\t" + iterMacro + "(" + name + ",\"" + name + "\");\n");
 	}
 
 	// The instance __Mark/__Visit: trace every data member, then chain to the nearest GC super.
@@ -1022,6 +1052,11 @@ class CppGenClass {
 						w.write((isStatic ? "STATIC_" : "") + "HX_DEFINE_DYNAMIC_FUNC" + tf.args.length + "(" + className + "," + name + "," + ret + ")\n\n");
 					}
 				}
+			case _ if (declOf(field) != ""):
+				if (isStatic) {
+					var name = CppTypeText.keywordRemap(field.name);
+					w.write(className + "::" + name + "_decl  " + className + "::" + name + ";\n\n");
+				}
 			case _:
 				// Data field: a static physical var gets its storage definition in the cpp (member vars
 				// live only in the header); `<type> Class::name;`
@@ -1077,7 +1112,7 @@ class CppGenClass {
 		genClassInit(w);
 		// Members first, then statics (staticsExceptMeta).
 		for (f in classDef.orderedFields) if (TypeFunctions.isPhysicalField(f)) genFieldCpp(w, false, f);
-		for (f in staticsExceptMeta()) if (TypeFunctions.isPhysicalField(f)) genFieldCpp(w, true, f);
+		for (f in staticsExceptMeta()) genFieldCpp(w, true, f);
 		// A "\n" after the field loops (before the non-inline constructor bodies).
 		w.write("\n");
 		// __alloc_dynamic_functions: install a dynamic method's default closure if unset, then chain to the
@@ -1087,7 +1122,7 @@ class CppGenClass {
 		if (dynFns.length > 0) {
 			w.write("void " + className + "::__alloc_dynamic_functions(::hx::Ctx *_hx_ctx," + className + " *_hx_obj) {\n");
 			for (f in dynFns) {
-				var name = CppTypeText.cppMemberNameOf(f);
+				var name = CppTypeText.keywordRemap(f.name);
 				w.write("\tif (!_hx_obj->" + name + ".mPtr) _hx_obj->" + name + " = new __default_" + name + "(_hx_obj);\n");
 			}
 			if (classDef.superClass != null) {
@@ -1112,7 +1147,7 @@ class CppGenClass {
 		// The C++ default constructor installs each dynamic method's default closure.
 		w.write(className + "::" + className + "()\n{\n");
 		for (f in dynFns) {
-			var name = CppTypeText.cppMemberNameOf(f);
+			var name = CppTypeText.keywordRemap(f.name);
 			w.write("\t" + name + " = new __default_" + name + "(this);\n");
 		}
 		w.write("}\n\n");
@@ -1609,7 +1644,7 @@ class CppGenClass {
 		w.write("::hx::Val " + className + "::__Field(const ::String &inName,::hx::PropertyAccess inCallProp)\n{\n");
 		var entries = [];
 		for (f in classDef.orderedFields) if (reflective(f) && isReadable(f)) {
-			var access = CppTypeText.cppMemberNameOf(f) + (isMemberVar(f) ? "" : "_dyn()");
+			var access = CppTypeText.keywordRemap(f.name) + (isMemberVar(f) ? "" : "_dyn()");
 			// A read-AccCall property routes through its getter: a non-physical one always, a physical one
 			// via
 			// a ternary that falls back to the backing field.
@@ -1632,7 +1667,7 @@ class CppGenClass {
 		w.write("bool " + className + "::__GetStatic(const ::String &inName, Dynamic &outValue, ::hx::PropertyAccess inCallProp)\n{\n");
 		var entries = [];
 		for (f in staticsExceptMeta()) if (reflective(f) && isReadable(f)) {
-			var access = CppTypeText.cppMemberNameOf(f) + (isMemberVar(f) ? "" : "_dyn()");
+			var access = CppTypeText.keywordRemap(f.name) + (isMemberVar(f) ? "" : "_dyn()");
 			// A read-AccCall static property routes through its getter under an allowed call.
 			var result = switch (f.kind) {
 				case Var(k) if (k.read == AccCall && !TypeFunctions.isPhysicalField(f)):
@@ -1640,7 +1675,7 @@ class CppGenClass {
 				case Var(k) if (k.read == AccCall):
 					"outValue = " + toDynamic(f, checkPropCall(f) + " ? " + CppTypeText.keywordRemap("get_" + f.name) + "() : " + access) + "; return true;";
 				case _ if (isMemberVar(f)):
-					"outValue = " + toDynamic(f, CppTypeText.cppMemberNameOf(f)) + "; return true;";
+					"outValue = " + toDynamic(f, CppTypeText.keywordRemap(f.name)) + "; return true;";
 				case _:
 					"outValue = " + nativeFieldNameRemap(true, f) + "_dyn(); return true;";
 			};
@@ -1665,8 +1700,8 @@ class CppGenClass {
 	function setFieldAction(f:TClassField, valueVar:String, returnVar:String):String {
 		var castable = castOf(f);
 		var defaultAction = (isGcElement(CppTypeOf.cppTypeOf(f.type))
-			? "_hx_set_" + CppTypeText.cppMemberNameOf(f) + "(HX_CTX_GET," + valueVar + ".Cast< " + castable + " >());"
-			: CppTypeText.cppMemberNameOf(f) + "=" + valueVar + ".Cast< " + castable + " >();") + " return " + returnVar + ";";
+			? "_hx_set_" + CppTypeText.keywordRemap(f.name) + "(HX_CTX_GET," + valueVar + ".Cast< " + castable + " >());"
+			: CppTypeText.keywordRemap(f.name) + "=" + valueVar + ".Cast< " + castable + " >();") + " return " + returnVar + ";";
 		return switch (f.kind) {
 			case Var(k) if (k.write == AccCall):
 				var inVal = "(" + valueVar + ".Cast< " + castable + " >())";
@@ -1699,7 +1734,7 @@ class CppGenClass {
 		var entries = [];
 		for (f in staticsExceptMeta()) if (reflective(f) && isWritable(f) && variableField(f)) {
 			var castable = castOf(f);
-			var defaultAction = CppTypeText.cppMemberNameOf(f) + "=ioValue.Cast< " + castable + " >(); return true;";
+			var defaultAction = CppTypeText.keywordRemap(f.name) + "=ioValue.Cast< " + castable + " >(); return true;";
 			// A write-AccCall static property routes through its setter under an allowed call, then (for a
 			// physical field) falls back to the direct write.
 			var result = switch (f.kind) {
@@ -1792,13 +1827,13 @@ class CppGenClass {
 		var mv = memberVars();
 		if (mv.length > 0) {
 			w.write("static ::hx::StorageInfo " + className + "_sMemberStorageInfo[] = {\n");
-			for (f in mv) w.write("\t{" + storageFs(f) + ",(int)offsetof(" + className + "," + CppTypeText.cppMemberNameOf(f) + ")," + CppTypeText.strq(smartStrings, f.name) + "},\n");
+			for (f in mv) w.write("\t{" + storageFs(f) + ",(int)offsetof(" + className + "," + CppTypeText.keywordRemap(f.name) + ")," + CppTypeText.strq(smartStrings, f.name) + "},\n");
 			w.write("\t{ ::hx::fsUnknown, 0, null()}\n};\n");
 		} else w.write("static ::hx::StorageInfo *" + className + "_sMemberStorageInfo = 0;\n");
 		var sv = staticVars();
 		if (sv.length > 0) {
 			w.write("static ::hx::StaticInfo " + className + "_sStaticStorageInfo[] = {\n");
-			for (f in sv) w.write("\t{" + storageFs(f) + ",(void *) &" + className + "::" + CppTypeText.cppMemberNameOf(f) + "," + CppTypeText.strq(smartStrings, f.name) + "},\n");
+			for (f in sv) w.write("\t{" + storageFs(f) + ",(void *) &" + className + "::" + CppTypeText.keywordRemap(f.name) + "," + CppTypeText.strq(smartStrings, f.name) + "},\n");
 			w.write("\t{ ::hx::fsUnknown, 0, null()}\n};\n");
 		} else w.write("static ::hx::StaticInfo *" + className + "_sStaticStorageInfo = 0;\n");
 		w.write("#endif\n\n");
@@ -1815,11 +1850,11 @@ class CppGenClass {
 		}
 		if (hasMarkFunc()) {
 			w.write("static void " + className + "_sMarkStatics(HX_MARK_PARAMS) {\n");
-			for (f in staticVars()) w.write("\tHX_MARK_MEMBER_NAME(" + className + "::" + CppTypeText.cppMemberNameOf(f) + ",\"" + f.name + "\");\n");
+			for (f in staticVars()) w.write("\tHX_MARK_MEMBER_NAME(" + className + "::" + CppTypeText.keywordRemap(f.name) + ",\"" + f.name + "\");\n");
 			w.write("};\n\n");
 			w.write("#ifdef HXCPP_VISIT_ALLOCS\n");
 			w.write("static void " + className + "_sVisitStatics(HX_VISIT_PARAMS) {\n");
-			for (f in staticVars()) w.write("\tHX_VISIT_MEMBER_NAME(" + className + "::" + CppTypeText.cppMemberNameOf(f) + ",\"" + f.name + "\");\n");
+			for (f in staticVars()) w.write("\tHX_VISIT_MEMBER_NAME(" + className + "::" + CppTypeText.keywordRemap(f.name) + ",\"" + f.name + "\");\n");
 			w.write("};\n\n");
 			w.write("#endif\n\n");
 		}
@@ -1992,7 +2027,7 @@ class CppGenClass {
 				// A dynamic method installs its default closure at boot: `name = new __default_name;`. A
 				// plain static function is not a boot initializer.
 				if (isDynamicHaxeMethod(field)) {
-					var name = CppTypeText.cppMemberNameOf(field);
+					var name = CppTypeText.keywordRemap(field.name);
 					w.write("\t" + name + " = new __default_" + name + ";\n\n");
 				}
 			case _:
@@ -2003,7 +2038,7 @@ class CppGenClass {
 				var name = switch (field.name) {
 					case "__meta__": "__mClass->__meta__";
 					case "__rtti": "__mClass->__rtti__";
-					case _: CppTypeText.cppMemberNameOf(field);
+					case _: CppTypeText.keywordRemap(field.name);
 				};
 				var dotName = joinPath(classDef.path, ".");
 				// The boot frame position is the initializer expression's own position (expr.pos), so a
