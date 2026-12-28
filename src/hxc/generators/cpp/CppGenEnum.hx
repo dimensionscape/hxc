@@ -180,6 +180,7 @@ class CppGenEnum {
 		var refs = CppReferenced.findReferencedTypesFlags(com, TEnumDecl(enumDef), "*", CppGenClass.superDeps, CppGenClass.constructorDeps, false, false);
 		for (i in 0...refs.deps.length) CppReferenced.genForwardDecl(w, refs.deps[i], refs.flags[i]);
 
+		w.write(CppGenClass.getCode(enumDef.meta, ":headerCode"));
 		genOpenNamespace(w);
 		w.write("\n\n");
 		var superT = "::hx::EnumBase_obj";

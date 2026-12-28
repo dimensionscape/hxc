@@ -13,6 +13,8 @@ class CppGenClass {
 	// The per-file goto-label/const-array id counter, reset per .h/.cpp.
 	var cppFileId:{v:Int} = {v: -1};
 	final smartName:String; // The source class name, e.g. "Probe00Hello"
+	// A @:nativeGen class is a plain C++ class: no _obj name, no hx::Object base, no reflection.
+	final nativeGen:Bool;
 	final className:String; // "Probe00Hello_obj"
 	final defString:String; // "Probe00Hello" (the include guard token; underscored package)
 	final smartStrings:Bool;
@@ -24,7 +26,8 @@ class CppGenClass {
 		this.com = com;
 		this.classDef = classDef;
 		this.smartName = classDef.path.name;
-		this.className = smartName + "_obj";
+		this.nativeGen = TypeFunctions.hasMeta(":nativeGen", classDef.meta);
+		this.className = nativeGen ? smartName : smartName + "_obj";
 		this.defString = joinPath(classDef.path, "_");
 		this.smartStrings = com.defines.rawDefined("hxcpp_smart_strings");
 	}
@@ -45,17 +48,24 @@ class CppGenClass {
 	// BuildCommon.xml (the std lib pulls in ${HXCPP}/src/hx/libs/std/Build.xml here).
 	public static var buildExtra:String = "";
 
-	// The class meta's string arg, \r\n-normalized, plus a "\n".
-	public static function getClassCode(c:TClass, metaName:String):String {
-		for (entry in c.meta) if (entry.name == metaName && entry.params.length > 0) {
-			switch (entry.params[0].expr) {
-				case EConst(CString(s, _)):
-					var code = s.split("\r\n").join("\n");
-					return code == "" ? "" : code + "\n";
-				case _:
-			}
+	// The string of the first entry of that key with exactly one string argument, \r\n-normalized, plus a
+	// "\n". The first ${GENCPP_SOURCE_DIRECTORY} in it is the directory of the first entry of that key,
+	// whatever its arguments are.
+	public static function getCode(meta:hxc.ast.Ast.Metadata, key:String):String {
+		var code = hxc.ast.Ast.getMetaString(meta, key);
+		if (code == null || code == "") return "";
+		var magicVar = "${GENCPP_SOURCE_DIRECTORY}";
+		var at = code.indexOf(magicVar);
+		if (at >= 0) for (entry in meta) if (entry.name == key) {
+			code = code.substr(0, at) + CppReferenced.metaDirectory(entry.pos) + code.substr(at + magicVar.length);
+			break;
 		}
-		return "";
+		return code == "" ? "" : code.split("\r\n").join("\n") + "\n";
+	}
+
+	// The metas of an abstract's implementation class are the abstract's own.
+	public static function getClassCode(c:TClass, key:String):String {
+		return getCode(switch (c.kind) { case KAbstractImpl(a): a.meta; case _: c.meta; }, key);
 	}
 
 	static inline function getClassBuildXml(c:TClass):String {
@@ -224,9 +234,16 @@ class CppGenClass {
 		return isDynamicFieldIn(classDef, f);
 	}
 
-	// The keyword-remapped field name (no @:native handling).
-	function nativeFieldNameRemap(isStatic:Bool, field:TClassField):String {
-		return CppTypeText.keywordRemap(field.name);
+	// A @:native static method is a wrapper around the native function, so it needs a name of its own.
+	static function nativeFieldNameRemap(isStatic:Bool, field:TClassField):String {
+		var remapName = CppTypeText.keywordRemap(field.name);
+		if (!isStatic || nativeImplOf(field) == "") return remapName;
+		return ~/^[a-zA-Z_0-9]+$/.match(remapName) ? "_hx_" + remapName : "_hx_f" + genHash(0, remapName);
+	}
+
+	static function nativeImplOf(field:TClassField):String {
+		var native = hxc.ast.Ast.getMetaString(field.meta, ":native");
+		return native == null ? "" : native;
 	}
 
 	// The C++ arg list for a bare function signature, each optional scalar widened to ::hx::Null< T >.
@@ -243,7 +260,6 @@ class CppGenClass {
 		// non-native case) a member-function-pointer field plus a static dispatch stub that routes through
 		// _hx_getInterface. Not driven by expr (interface fields have no body).
 		if (TypeFunctions.hasClassFlag(classDef, CInterface)) {
-			var nativeGen = TypeFunctions.hasMeta(":nativeGen", classDef.meta);
 			switch [TypeFunctions.follow(field.type), field.kind] {
 				case [_, Method(MethDynamic)]:
 				case [TFun(sig), Method(_)]:
@@ -275,7 +291,7 @@ class CppGenClass {
 		}
 		var nonVirtual = TypeFunctions.hasMeta(":nonVirtual", field.meta);
 		var doDynamic = (nonVirtual || !isOverride(field)) && reflective(field);
-		var remapName = nativeFieldNameRemap(isStatic, field);
+		var remapName = CppTypeText.keywordRemap(field.name);
 		w.write(isStatic ? "\t\tstatic " : "\t\t");
 		switch (field.expr == null ? null : field.expr.expr) {
 			case TFunction(tf):
@@ -308,6 +324,7 @@ class CppGenClass {
 					}
 				}
 				w.write(returnType == "Void" ? "void" : returnType);
+				remapName = nativeFieldNameRemap(isStatic, field);
 				// The header declaration uses the empty prefix (plain arg names).
 				w.write(" " + remapName + "(" + ctxArgList(tf.args, "") + ");\n");
 				if (doDynamic) {
@@ -342,6 +359,7 @@ class CppGenClass {
 				// Unify variable/function access: a function-typed var gets a _dyn() accessor (judged
 				// through followWithAbstracts, so a cpp.Callable var counts).
 				switch (TypeFunctions.followWithAbstracts(field.type)) {
+					case _ if (nativeGen):
 					case TFun(_):
 						w.write(isStatic ? "\t\tstatic " : "\t\t");
 						w.write("Dynamic " + remapName + "_dyn() { return " + remapName + ";}\n");
@@ -382,6 +400,25 @@ class CppGenClass {
 			: null;
 	}
 
+	// The interfaces left once cppSuper has taken its entry.
+	function cppImplements():Array<TClassWithParams> {
+		return classDef.superClass == null && TypeFunctions.hasClassFlag(classDef, CInterface) && classDef.interfaces.length > 0
+			? classDef.interfaces.slice(0, classDef.interfaces.length - 1)
+			: classDef.interfaces;
+	}
+
+	// The methods of the native interfaces with no field of that name in this class, last one first.
+	function neededInterfaceFunctions(nativeInterfaces:Array<TClass>):Array<TClassField> {
+		var have = new Map<String, Bool>();
+		for (f in classDef.orderedFields) if (TypeFunctions.isPhysicalField(f)) have.set(f.name, true);
+		var want:Array<TClassField> = [];
+		for (intf in nativeInterfaces) for (f in intf.orderedFields) if (!have.exists(f.name)) {
+			have.set(f.name, true);
+			want.unshift(f);
+		}
+		return want;
+	}
+
 	static function isOverride(field:TClassField):Bool {
 		return TypeFunctions.hasClassFieldFlag(field, CfOverride);
 	}
@@ -394,16 +431,19 @@ class CppGenClass {
 	function ctxArgList(args:Array<TFuncArg>, prefix:String = "__o_"):String {
 		return args.map(function(a) {
 			var typeStr = ctxTypeString(a.v.type);
-			var remap = CppTypeText.cppVarNameOf(a.v);
 			// The argument is the type part, a space, then the name; the scalar type part keeps a trailing
 			// space, so the nullable form ends up with two spaces before the prefixed name.
-			var pair = switch (a.c) {
-				case null | {expr: TConst(TNull)}: {t: typeStr, n: remap};
-				case _ if (CppTypeOf.isCppScalar(CppTypeOf.cppTypeOf(a.v.type))): {t: "::hx::Null< " + typeStr + " > ", n: prefix + remap};
-				case _: {t: typeStr, n: prefix + remap};
-			};
-			return pair.t + " " + pair.n;
+			var t = hasDefault(a) && CppTypeOf.isCppScalar(CppTypeOf.cppTypeOf(a.v.type)) ? "::hx::Null< " + typeStr + " > " : typeStr;
+			return t + " " + ctxArgName(a, prefix);
 		}).join(",");
+	}
+
+	static function ctxArgName(a:TFuncArg, prefix:String = "__o_"):String {
+		return (hasDefault(a) ? prefix : "") + CppTypeText.cppVarNameOf(a.v);
+	}
+
+	static function hasDefault(a:TFuncArg):Bool {
+		return switch (a.c) { case null | {expr: TConst(TNull)}: false; case _: true; };
 	}
 
 	// The super class and each interface contribute their @:include files when they have any, and only
@@ -419,11 +459,13 @@ class CppGenClass {
 		var w = new CppWriter();
 		w.writeH("#ifndef INCLUDED_" + defString + "\n");
 		w.writeH("#define INCLUDED_" + defString + "\n\n");
-		w.writeH("#ifndef HXCPP_H\n#include <hxcpp.h>\n#endif\n\n");
+		w.writeH(nativeGen ? "#ifndef HXCPP_H\n#ifdef HXCPP_API_LEVEL\n#include <hxcpp.h>\n#else\n#include <hx/Native.h>\n#endif\n#endif\n\n"
+			: "#ifndef HXCPP_H\n#include <hxcpp.h>\n#endif\n\n");
 		// Include the super class's real header, then each implemented (non-rtti) interface's, so their
 		// full definitions are available to the class declaration.
-		if (classDef.superClass != null) includeClassHeader(w, classDef.superClass.c);
-		for (imp in classDef.interfaces)
+		var superDef = cppSuper();
+		if (superDef != null) includeClassHeader(w, superDef.c);
+		for (imp in cppImplements())
 			if (!(imp.c.path.pack.length == 2 && imp.c.path.pack[0] == "cpp" && imp.c.path.pack[1] == "rtti"))
 				includeClassHeader(w, imp.c);
 		// From HX_DECLARE_CLASS0 onward goes to the body buffer; the begin above + any inline-ctor stack
@@ -436,30 +478,40 @@ class CppGenClass {
 		// One blank line, the @:headerCode, then the namespace, two blanks, @:headerNamespaceCode.
 		w.write("\n");
 		w.write(getClassCode(classDef, ":headerCode"));
+		for (inc in CppReferenced.getAllMetaStringPath(classDef.meta, ":headerInclude")) w.write("#include \"" + inc + "\"\n");
 		genOpenNamespace(w);
 		w.write("\n\n");
 		w.write(getClassCode(classDef, ":headerNamespaceCode"));
-		// Parent/super: normal classes extend their super's _obj type, interfaces use their final extends
-		// entry, and roots use ::hx::Object.
+		// Parent/super: normal classes extend their super's _obj type, interfaces use their first extends
+		// entry, and roots use ::hx::Object. A @:nativeGen interface extends its parent (or
+		// ::hx::NativeInterface) virtually, and a @:nativeGen root class has no parent.
 		var isInterface = TypeFunctions.hasClassFlag(classDef, CInterface);
-		var superDef = cppSuper();
 		var superName = superDef != null
 			? CppTypeText.tcppToStringSuffix("_obj", CppTypeOf.cppInstanceTypeOf(superDef.c, superDef.params))
-			: "::hx::Object";
+			: nativeGen ? (isInterface ? "::hx::NativeInterface" : "") : "::hx::Object";
 		// A dll_export (cppia host) build tags classes with the EXTERN attribute macro.
 		var attribs = "HXCPP_" + (com.defines.rawDefined("dll_export") ? "EXTERN_" : "") + "CLASS_ATTRIBUTES";
-		if (isInterface) {
+		if (isInterface && !nativeGen) {
 			w.write("class " + attribs + " " + className + " {\n\tpublic:\n");
 			w.write("\t\ttypedef " + superName + " super;\n");
 		} else {
-			w.write("class " + attribs + " " + className + " : public " + superName + "\n{\n\tpublic:\n");
-			w.write("\t\ttypedef " + superName + " super;\n");
-			w.write("\t\ttypedef " + className + " OBJ_;\n");
+			w.write("class " + attribs + " " + className);
+			if (superName != "") w.write(" : public " + (isInterface ? "virtual " : "") + superName);
+			for (imp in cppImplements()) if (CppTypeOf.isNativeGenClass(imp.c))
+				w.write(" , public virtual " + joinPath(imp.c.path, "::"));
+			w.write("\n{\n\tpublic:\n");
+			if (!nativeGen) {
+				w.write("\t\ttypedef " + superName + " super;\n");
+				w.write("\t\ttypedef " + className + " OBJ_;\n");
+			}
 		}
 		// An interface header carries no instance scaffolding: just HX_DO_INTERFACE_RTTI (no private ctor /
 		// operator new / __new / __alloc / _hx_vtable / __CreateEmpty / __register / _hx_isInstanceOf /
 		// __ToString); its methods are pure-virtual member decls handled below.
-		if (isInterface) {
+		if (nativeGen) {
+			// The declaration of the plain C++ constructor.
+			if (ctorFuncDef() != null) w.write("\t\t" + className + "(" + constructorTypeArgs() + ");\n\n");
+		} else if (isInterface) {
 			w.write("\t\tHX_DO_INTERFACE_RTTI;\n\n");
 		} else {
 		w.write("\t\t" + className + "();\n\n\tpublic:\n");
@@ -550,6 +602,22 @@ class CppGenClass {
 			w.write("\t\tvoid __Mark(HX_MARK_PARAMS);\n");
 			w.write("\t\tvoid __Visit(HX_VISIT_PARAMS);\n");
 		}
+		// A class with @:nativeGen interfaces forwards each method it does not define itself.
+		var nativeInterfaces = nativeImplementedInterfaces();
+		if (nativeInterfaces.length > 0) {
+			w.write("\n\t\tHX_NATIVE_IMPLEMENTATION\n");
+			for (f in neededInterfaceFunctions(nativeInterfaces)) switch [TypeFunctions.follow(f.type), f.kind] {
+				case [_, Method(MethDynamic)]:
+				case [TFun(sig), _]:
+					var retVal = ctxTypeString(sig.ret);
+					var name = CppTypeText.keywordRemap(f.name);
+					w.write("\t\t" + retVal + " " + name + "( " + ctxTfunArgList(sig.args, true) + ") {\n");
+					w.write("\t\t\t" + (retVal == "void" ? "" : "return ") + "super::" + name + "( "
+						+ [for (a in sig.args) CppTypeText.keywordRemap(a.name)].join(",") + ");\n\t\t}\n");
+				case _:
+			}
+			w.write("\n");
+		}
 		w.write("\t\tbool _hx_isInstanceOf(int inClassId);\n");
 		// A class implementing interfaces declares the getInterface dispatch.
 		if (implementedInterfaces().length > 0) {
@@ -605,10 +673,7 @@ class CppGenClass {
 		// The __new/__alloc body forwards these to __construct, so the names must match the __new signature
 		// built by ctxArgList: an argument with a non-null default is the __o_-prefixed shadow (default
 		// resolution happens inside __construct), a required argument keeps its plain name.
-		return [for (a in tf.args) switch (a.c) {
-			case null | {expr: TConst(TNull)}: CppTypeText.cppVarNameOf(a.v);
-			case _: "__o_" + CppTypeText.cppVarNameOf(a.v);
-		}];
+		return [for (a in tf.args) ctxArgName(a)];
 	}
 
 	// The __new/__alloc method bodies in the cpp, for a class whose constructor is not inlined into the
@@ -846,13 +911,34 @@ class CppGenClass {
 		w.write("HXLINE(" + StringTools.lpad(Std.string(frameLine), " ", 4) + ")\n");
 	}
 
+	// The body of a method or of a @:nativeGen constructor: the default values, the stack frame, the
+	// @:functionCode, the statements, then the @:functionTailCode.
+	function genFunctionBody(w:CppWriter, tf:TFunc, field:TClassField, funcName:String, isStatic:Bool, ?emit:CppEmit):Void {
+		var headCode = getCode(field.meta, ":functionCode");
+		var tailCode = getCode(field.meta, ":functionTailCode");
+		var dotName = joinPath(classDef.path, ".");
+		// The stack-frame line is the error line of the body's position (expr.pos).
+		var frameLine = CppEmit.getErrorLine(tf.expr.pos);
+		var dbg = fieldDebugLevel(field);
+		if (emit == null) emit = new CppEmit(com, w, dbg, !isStatic, cppFileId);
+		var args = [for (a in tf.args) a.v];
+		var defaults = [for (a in tf.args) {v: a.v, dflt: a.c}];
+		emit.genExpressionTree(args, tf.type, tf.expr, function(gc) {
+			emit.cppGenDefaultValues(defaults, "__o_");
+			hxStackPush(com, w, dotName, funcName, tf.expr.pos.file, frameLine, gc, cppFileId, dbg);
+			hxStackDebugVars(w, dbg, isStatic, true, args, frameLine);
+			if (headCode != "")
+				w.write((TypeFunctions.hasMeta(":noDebug", field.meta) ? "\t" : "            \t") + headCode + "\n");
+		}, null, dotName, funcName, tailCode);
+	}
+
 	function genFieldCpp(w:CppWriter, isStatic:Bool, field:TClassField):Void {
 		switch (field.expr == null ? null : field.expr.expr) {
 			case TFunction(tf):
 				if (fieldIsDynamic(field)) {
 					// A dynamic method emits its default-value closure as __default_<name>, and a static
 					// one also emits its ::Dynamic storage (referenced by __GetStatic and boot).
-					var funcName = "__default_" + nativeFieldNameRemap(isStatic, field);
+					var funcName = "__default_" + CppTypeText.keywordRemap(field.name);
 					var isVoidD = CppTypeOf.cppTypeOf(tf.type).match(TCppVoid);
 					w.write("HX_BEGIN_DEFAULT_FUNC(" + funcName + "," + className + ")\n");
 					w.write((isVoidD ? "void" : ctxTypeString(tf.type)) + " _hx_run(" + ctxArgList(tf.args, "__o_") + ")");
@@ -866,25 +952,20 @@ class CppGenClass {
 						function(gc) { emitD.cppGenDefaultValues(defaultsD, "__o_"); hxStackPush(com, w, dotNameD, funcName, frameFileD, frameLineD, gc, cppFileId, dbgD); hxStackDebugVars(w, dbgD, isStatic, false, [for (a in tf.args) a.v], frameLineD); }, null, dotNameD, funcName);
 					w.write("HX_END_LOCAL_FUNC" + tf.args.length + "(" + (isVoidD ? "(void)" : "return ") + ")\n");
 					w.write("HX_END_DEFAULT_FUNC\n\n");
-					if (isStatic) w.write("::Dynamic " + className + "::" + nativeFieldNameRemap(isStatic, field) + ";\n\n");
+					if (isStatic) w.write("::Dynamic " + className + "::" + CppTypeText.keywordRemap(field.name) + ";\n\n");
 					return;
 				}
 				var returnCpp = CppTypeOf.cppTypeOf(tf.type);
 				var isVoid = returnCpp.match(TCppVoid);
 				var name = nativeFieldNameRemap(isStatic, field);
 				w.write((isVoid ? "void" : ctxTypeString(tf.type)) + " " + className + "::" + name + "(" + ctxArgList(tf.args) + ")");
-				// The body: emit via CppEmit with the stack-frame prologue
-				var dotName = joinPath(classDef.path, ".");
-				var file = field.pos.file;
-				// The stack-frame line is the error line of the body's position (expr.pos).
-				var frameLine = CppEmit.getErrorLine(tf.expr.pos);
-				var frameFile = tf.expr.pos.file;
-				// The body prologue unpacks optional-argument defaults, then pushes the frame.
-				var dbg = fieldDebugLevel(field);
-				var emit = new CppEmit(com, w, dbg, !isStatic, cppFileId);
-				var defaults = [for (a in tf.args) {v: a.v, dflt: a.c}];
-				emit.genExpressionTree([for (a in tf.args) a.v], tf.type, tf.expr,
-					function(gc) { emit.cppGenDefaultValues(defaults, "__o_"); hxStackPush(com, w, dotName, field.name, frameFile, frameLine, gc, cppFileId, dbg); hxStackDebugVars(w, dbg, isStatic, true, [for (a in tf.args) a.v], frameLine); }, null, dotName, field.name);
+				var nativeImpl = nativeImplOf(field);
+				if (nativeImpl != "" && isStatic) {
+					// A @:native static method calls the native function instead of its body.
+					w.write(" {\n\t" + (isVoid ? "(void)" : "return ") + "::" + nativeImpl + "("
+						+ [for (a in tf.args) ctxArgName(a)].join(",") + ");\n}\n\n");
+				} else
+					genFunctionBody(w, tf, field, field.name, isStatic);
 				w.write("\n\n");
 				// doDynamic = (nonVirtual || !isOverride) && reflective. A @:nonVirtual override still gets
 				// its dynamic wrapper (matching the header decl at genMemberDefHeader).
@@ -943,13 +1024,13 @@ class CppGenClass {
 				// live only in the header); `<type> Class::name;`
 				if (isStatic && TypeFunctions.isPhysicalField(field)) {
 					var tcpp = CppTypeOf.cppTypeOf(field.type);
-					w.write(CppTypeText.tcppToString(tcpp) + " " + className + "::" + nativeFieldNameRemap(isStatic, field) + ";\n\n");
+					w.write(CppTypeText.tcppToString(tcpp) + " " + className + "::" + CppTypeText.keywordRemap(field.name) + ";\n\n");
 				} else if (isAbstractMethod(field)) {
 					// An abstract method defines only its reflective _dyn() wrapper (its virtual default
 					// body lives inline in the header).
 					var sig = switch (TypeFunctions.follow(field.type)) { case TFun(s): s; case _: null; };
 					var ret = CppTypeOf.cppTypeOf(sig.ret).match(TCppVoid) ? "(void)" : "return ";
-					w.write("HX_DEFINE_DYNAMIC_FUNC" + sig.args.length + "(" + className + "," + nativeFieldNameRemap(isStatic, field) + "," + ret + ")\n\n");
+					w.write("HX_DEFINE_DYNAMIC_FUNC" + sig.args.length + "(" + className + "," + CppTypeText.keywordRemap(field.name) + "," + ret + ")\n\n");
 				}
 		}
 	}
@@ -988,34 +1069,7 @@ class CppGenClass {
 			genCloseNamespace(w);
 			return w.getHeader() + w.getBody();
 		}
-		// __construct: emit the ctor body (real this ptr), or an empty body when there is no constructor
-		var ctorTf = ctorFuncDef();
-		var ctorTypeArgs = constructorTypeArgs();
-		if (ctorTf == null) {
-			w.write("void " + className + "::__construct(" + ctorTypeArgs + ") { }\n\n");
-		} else {
-			w.write("void " + className + "::__construct(" + ctorTypeArgs + ")");
-			var dotName = joinPath(classDef.path, ".");
-			var frameLine = CppEmit.getErrorLine(ctorTf.expr.pos);
-			var ctorDbg = classDef.constructor != null ? fieldDebugLevel(classDef.constructor) : baseDebugLevel();
-			var emitCtor = new CppEmit(com, w, ctorDbg, true, cppFileId);
-			var ctorDefaults = [for (a in ctorTf.args) {v: a.v, dflt: a.c}];
-			emitCtor.genExpressionTree([for (a in ctorTf.args) a.v], ctorTf.type, ctorTf.expr,
-				function(gc) { emitCtor.cppGenDefaultValues(ctorDefaults, "__o_"); hxStackPush(com, w, dotName, "new", ctorTf.expr.pos.file, frameLine, gc, cppFileId, ctorDbg); hxStackDebugVars(w, ctorDbg, false, true, [for (a in ctorTf.args) a.v], frameLine); }, null, dotName, "new");
-			// A real ctor body is followed by a single newline (an empty ctor uses " { }\n\n").
-			w.write("\n");
-		}
-		// An abstract class emits no __CreateEmpty/_hx_vtable/__Create bodies.
-		if (!TypeFunctions.hasClassFlag(classDef, CAbstract)) {
-			w.write("Dynamic " + className + "::__CreateEmpty() { return new " + className + "; }\n\n");
-			w.write("void *" + className + "::_hx_vtable = 0;\n\n");
-			// __Create passes the constructor args out of the DynamicArray
-			var createArgs = [for (i in 0...constructorArgNames().length) "inArgs[" + i + "]"].join(",");
-			w.write("Dynamic " + className + "::__Create(::hx::DynamicArray inArgs)\n{\n\t::hx::ObjectPtr< " + className + " > _hx_result = new " + className + "();\n\t_hx_result->__construct(" + createArgs + ");\n\treturn _hx_result;\n}\n\n");
-		}
-		genIsInstanceOf(w);
-		// The interface-implementation vtable structs + _hx_getInterface dispatch.
-		genInterfaceGlue(w);
+		if (!nativeGen) genConstruction(w);
 		// The class-init block: `void C::__init__() { <init> }`.
 		genClassInit(w);
 		// Members first, then statics (staticsExceptMeta).
@@ -1045,6 +1099,12 @@ class CppGenClass {
 		// A non-inline constructor emits its __new/__alloc bodies in the cpp, after
 		// __alloc_dynamic_functions and before the default constructor. An abstract class emits no
 		// __new/__alloc bodies.
+		if (nativeGen) {
+			outputNativeConstructorCpp(w);
+			genClassBoot(w);
+			genCloseNamespace(w);
+			return w.getHeader() + w.getBody();
+		}
 		if (!canInlineConstructor() && !TypeFunctions.hasClassFlag(classDef, CAbstract)) outputConstructorCpp(w);
 		// The C++ default constructor installs each dynamic method's default closure.
 		w.write(className + "::" + className + "()\n{\n");
@@ -1070,98 +1130,53 @@ class CppGenClass {
 		return w.getHeader() + w.getBody();
 	}
 
-	// A @:nativeGen class is emitted as a plain C++ class (no _obj, no hx::Object base, no vtable /
-	// __register / __boot / reflection): just its members, and its constructor body.
-	public function genNativeGenHeader():String {
-		var w = new CppWriter();
-		w.writeH("#ifndef INCLUDED_" + defString + "\n#define INCLUDED_" + defString + "\n\n");
-		// The header-file prologue for a @:nativeGen class.
-		w.writeH("#ifndef HXCPP_H\n#ifdef HXCPP_API_LEVEL\n#include <hxcpp.h>\n#else\n#include <hx/Native.h>\n#endif\n#endif\n\n");
-		// A nativeGen class extending a base emits `: public <native-instance-type>` and includes the
-		// base's header (its @:include files, or the base's own header).
-		var superName = classDef.superClass != null
-			? CppTypeText.tcppToStringSuffix("_obj", CppTypeOf.cppInstanceTypeOf(classDef.superClass.c, classDef.superClass.params))
-			: "";
-		if (classDef.superClass != null) {
-			var superClass = classDef.superClass.c;
-			var includeFiles = CppReferenced.getAllMetaStringPath(superClass.meta, ":include");
-			if (includeFiles.length > 0) for (inc in includeFiles) w.writeHUnique(guardedInclude(inc));
-			else addInclude(w, superClass.path);
-		}
-		// The forward declarations, which for a nativeGen class are the @verbatim includes: the class's
-		// own header plus any the referenced types pull in. They go to the body, so an @:include already
-		// written to the header by the super above is emitted a second time here (the header and body
-		// writers keep separate dedup state).
-		var refs = CppReferenced.findReferencedTypesFlags(com, TClassDecl(classDef), "*", superDeps, constructorDeps, true, isScriptable());
-		for (i in 0...refs.deps.length) CppReferenced.genForwardDecl(w, refs.deps[i], refs.flags[i]);
-		w.write("\n");
-		genOpenNamespace(w);
-		w.write("\n\n");
-		w.write("class HXCPP_CLASS_ATTRIBUTES " + smartName + (superName == "" ? "" : " : public " + superName) + "\n{\n\tpublic:\n");
-		if (classDef.constructor != null) {
-			var ctorTf = ctorFuncDef();
-			w.write("\t\t" + smartName + "(" + (ctorTf != null ? ctxArgList(ctorTf.args, "") : "") + ");\n\n");
-		}
-		for (f in classDef.orderedFields) genNativeGenMemberDecl(w, false, f);
-		for (f in classDef.orderedStatics) genNativeGenMemberDecl(w, true, f);
-		w.write("};\n\n");
-		genCloseNamespace(w);
-		w.write("\n#endif /* INCLUDED_" + defString + " */ \n");
-		return w.getHeader() + w.getBody();
-	}
-
-	function genNativeGenMemberDecl(w:CppWriter, isStatic:Bool, f:TClassField):Void {
-		var prefix = isStatic ? "\t\tstatic " : "\t\t";
-		if (isMemberVar(f)) {
-			w.write(prefix + ctxTypeString(f.type) + " " + CppTypeText.cppMemberNameOf(f) + ";\n");
-		} else if (isMethodField(f)) switch (f.expr.expr) {
-			case TFunction(tf):
-				var ret = CppTypeOf.cppTypeOf(tf.type).match(TCppVoid) ? "void" : ctxTypeString(tf.type);
-				// A method declaration closes with a blank line.
-				w.write(prefix + ret + " " + CppTypeText.cppMemberNameOf(f) + "(" + ctxArgList(tf.args, "") + ");\n\n");
-			case _:
-		}
-	}
-
-	public function genNativeGenCpp():String {
-		cppFileId = {v: -1};
-		var w = new CppWriter();
-		w.writeH("#include <hxcpp.h>\n\n");
-		// The referenced-type walk runs for a nativeGen class too: the class's own header is a @verbatim
-		// include (path/Name.h), and an extern super's @:include files (BoolVector's @:include("vector"))
-		// come in through the super() call in the constructor body, so the cpp includes them.
-		var refs = CppReferenced.findReferencedTypesFlags(com, TClassDecl(classDef), "*", superDeps, constructorDeps, false, false).deps;
-		for (p in refs) addInclude(w, p);
-		w.writeH("\n");
-		genOpenNamespace(w);
-		// One newline after the namespace opens.
-		w.write("\n");
-		var dotName = joinPath(classDef.path, ".");
-		// The field bodies come first; outputNativeConstructor runs after the field loop, separated by the
-		// loop's trailing newline.
-		for (f in classDef.orderedFields) genNativeGenMethodCpp(w, false, f);
-		for (f in classDef.orderedStatics) genNativeGenMethodCpp(w, true, f);
-		w.write("\n");
+	// The parts only a class with an hx::Object base has: __construct, the reflective creation hooks, the
+	// class id test and the interface tables.
+	function genConstruction(w:CppWriter):Void {
+		// __construct: emit the ctor body (real this ptr), or an empty body when there is no constructor
 		var ctorTf = ctorFuncDef();
-		if (ctorTf != null) {
+		var ctorTypeArgs = constructorTypeArgs();
+		if (ctorTf == null) {
+			w.write("void " + className + "::__construct(" + ctorTypeArgs + ") { }\n\n");
+		} else {
+			w.write("void " + className + "::__construct(" + ctorTypeArgs + ")");
+			var dotName = joinPath(classDef.path, ".");
 			var frameLine = CppEmit.getErrorLine(ctorTf.expr.pos);
-			w.write(smartName + "::" + smartName + "(" + ctxArgList(ctorTf.args, "") + ")");
 			var ctorDbg = classDef.constructor != null ? fieldDebugLevel(classDef.constructor) : baseDebugLevel();
 			var emitCtor = new CppEmit(com, w, ctorDbg, true, cppFileId);
-			// A super() call in the ctor body is emitted as a C++ base initializer list.
-			if (classDef.superClass != null) {
-				var superArgs = findSuperArgs(ctorTf.expr);
-				if (superArgs != null) {
-					var superName = CppTypeText.tcppToStringSuffix("_obj", CppTypeOf.cppInstanceTypeOf(classDef.superClass.c, classDef.superClass.params));
-					emitCtor.genConstructorSuperInit(superName, superArgs, [for (a in ctorTf.args) a.v]);
-				}
-			}
 			var ctorDefaults = [for (a in ctorTf.args) {v: a.v, dflt: a.c}];
 			emitCtor.genExpressionTree([for (a in ctorTf.args) a.v], ctorTf.type, ctorTf.expr,
 				function(gc) { emitCtor.cppGenDefaultValues(ctorDefaults, "__o_"); hxStackPush(com, w, dotName, "new", ctorTf.expr.pos.file, frameLine, gc, cppFileId, ctorDbg); hxStackDebugVars(w, ctorDbg, false, true, [for (a in ctorTf.args) a.v], frameLine); }, null, dotName, "new");
+			// A real ctor body is followed by a single newline (an empty ctor uses " { }\n\n").
+			w.write("\n");
 		}
-		genCloseNamespace(w);
-		return w.getHeader() + w.getBody();
+		// An abstract class emits no __CreateEmpty/_hx_vtable/__Create bodies.
+		if (!TypeFunctions.hasClassFlag(classDef, CAbstract)) {
+			w.write("Dynamic " + className + "::__CreateEmpty() { return new " + className + "; }\n\n");
+			w.write("void *" + className + "::_hx_vtable = 0;\n\n");
+			// __Create passes the constructor args out of the DynamicArray
+			var createArgs = [for (i in 0...constructorArgNames().length) "inArgs[" + i + "]"].join(",");
+			w.write("Dynamic " + className + "::__Create(::hx::DynamicArray inArgs)\n{\n\t::hx::ObjectPtr< " + className + " > _hx_result = new " + className + "();\n\t_hx_result->__construct(" + createArgs + ");\n\treturn _hx_result;\n}\n\n");
+		}
+		genIsInstanceOf(w);
+		// The interface-implementation vtable structs + _hx_getInterface dispatch.
+		genInterfaceGlue(w);
+	}
+
+	// The plain C++ constructor of a @:nativeGen class. A super() call in its body is emitted as a base
+	// initializer list as well.
+	function outputNativeConstructorCpp(w:CppWriter):Void {
+		var ctorTf = ctorFuncDef();
+		if (ctorTf == null) return;
+		w.write(className + "::" + className + "(" + constructorTypeArgs() + ")");
+		var emit = new CppEmit(com, w, fieldDebugLevel(classDef.constructor), true, cppFileId);
+		if (classDef.superClass != null) {
+			var superArgs = findSuperArgs(ctorTf.expr);
+			if (superArgs != null)
+				emit.genConstructorSuperInit(CppTypeText.tcppToStringSuffix("_obj", CppTypeOf.cppInstanceTypeOf(classDef.superClass.c, classDef.superClass.params)),
+					superArgs, [for (a in ctorTf.args) a.v]);
+		}
+		genFunctionBody(w, ctorTf, classDef.constructor, "new", false, emit);
 	}
 
 	// The argument list of the first super() call reached at statement level in the constructor body
@@ -1175,32 +1190,6 @@ class CppGenClass {
 				null;
 			case _: null;
 		};
-	}
-
-	function genNativeGenMethodCpp(w:CppWriter, isStatic:Bool, f:TClassField):Void {
-		if (!isMethodField(f)) {
-			// A @:nativeGen static physical var still needs its storage definition in the cpp (`<type>
-			// Class::name;`), just like a normal class's static.
-			if (isStatic && TypeFunctions.isPhysicalField(f))
-				w.write(CppTypeText.tcppToString(CppTypeOf.cppTypeOf(f.type)) + " " + smartName + "::" + CppTypeText.cppMemberNameOf(f) + ";\n\n");
-			return;
-		}
-		switch (f.expr.expr) {
-			case TFunction(tf):
-				var ret = CppTypeOf.cppTypeOf(tf.type).match(TCppVoid) ? "void" : ctxTypeString(tf.type);
-				var name = CppTypeText.cppMemberNameOf(f);
-				var dotName = joinPath(classDef.path, ".");
-				var frameLine = CppEmit.getErrorLine(tf.expr.pos);
-				w.write(ret + " " + smartName + "::" + name + "(" + ctxArgList(tf.args, "") + ")");
-				var ngDbg = fieldDebugLevel(f);
-				var emit = new CppEmit(com, w, ngDbg, !isStatic, cppFileId);
-				var defaults = [for (a in tf.args) {v: a.v, dflt: a.c}];
-				emit.genExpressionTree([for (a in tf.args) a.v], tf.type, tf.expr,
-					function(gc) { emit.cppGenDefaultValues(defaults, "__o_"); hxStackPush(com, w, dotName, name, tf.expr.pos.file, frameLine, gc, cppFileId, ngDbg); hxStackDebugVars(w, ngDbg, isStatic, true, [for (a in tf.args) a.v], frameLine); }, null, dotName, name);
-				// Every field body is followed by a double newline.
-				w.write("\n\n");
-			case _:
-		}
 	}
 
 	// One `namespace <pack>{` per package part (keyword-remapped), closed in the same order with `} // end
@@ -1638,7 +1627,7 @@ class CppGenClass {
 				case _ if (isMemberVar(f)):
 					"outValue = " + toDynamic(f, CppTypeText.cppMemberNameOf(f)) + "; return true;";
 				case _:
-					"outValue = " + CppTypeText.cppMemberNameOf(f) + "_dyn(); return true;";
+					"outValue = " + nativeFieldNameRemap(true, f) + "_dyn(); return true;";
 			};
 			entries.push({name: f.name, result: result});
 		}

@@ -75,8 +75,8 @@ class CppGen {
 				// the cpp pass are available when the header is emitted. A @:nativeGen interface writes
 				// only a header, no cpp.
 				var isNativeGenInterface = nativeGen && TypeFunctions.hasClassFlag(c, CInterface);
-				var cppText = isNativeGenInterface ? null : (nativeGen ? gc.genNativeGenCpp() : gc.genCpp());
-				writeSourceFile(com, base + "/include/" + p + ".h", nativeGen ? gc.genNativeGenHeader() : gc.genHeader());
+				var cppText = isNativeGenInterface ? null : gc.genCpp();
+				writeSourceFile(com, base + "/include/" + p + ".h", gc.genHeader());
 				if (!isNativeGenInterface)
 					writeSourceFile(com, base + "/src/" + p + sourceExtension, cppText);
 				if (!(TypeFunctions.hasClassFlag(c, CInterface) && CppTypeOf.isNativeGenClass(c)))
