@@ -559,7 +559,7 @@ class EvalMacro {
 			// type's build macros run inside the call (an @:autoBuild subclass in the same module reports
 			// from here). A type the macro defined (defineType adds its module without that flush) is built
 			// at the next flush, after the macro returns.
-			if (com.modules.length > modulesBefore) switch (TypeFunctions.follow(t)) {
+			if (com.modules.length > modulesBefore && com.currentPass == Context.PTypeField) switch (TypeFunctions.follow(t)) {
 				case TInst(c, _) if (c.module != null):
 					for (mt in c.module.types) switch (mt) {
 						case TClassDecl(c2): ensureBuilt(com, c2);
@@ -1237,18 +1237,13 @@ class EvalMacro {
 		// world and its @:build would never run.
 		var key = (com.isMacro ? "macro:" : "") + c.path.pack.join(".") + "." + c.path.name;
 		if (builtClasses.exists(key)) return;
-		hxc.typing.TypeResolve.forceQueuedBuild(c);
-		// The super chain and interfaces build first so a child's build macro sees the parent's macro-added
-		// fields.
-		if (c.superClass != null) ensureBuilt(com, c.superClass.c);
-		for (i in c.interfaces) ensureBuilt(com, i.c);
 		// Marked before the entry check, not after: a class counts as built once it is built, whether or
 		// not any @:build ran, so a second call is a no-op. Recording only the classes that HAD entries
 		// would leave every ordinary class unmarked, so each construction of one would re-walk its entire
 		// super and interface chain.
 		builtClasses.set(key, true);
 		var entries = collectBuildEntries(c);
-		if (entries.length == 0) return;
+		if (entries.length == 0 && !c.hxcFieldsDeferred) return;
 		// A build's failure is RAISED out of the class build before any field is added, so the class is
 		// left with none. It goes to whoever FORCED the build: the PBuildClass pass runner (which has no
 		// handler, so the compile ends with it, after everything recorded so far) or an expression that
@@ -1476,7 +1471,12 @@ class EvalMacro {
 					}
 					var values = macroArgs(ec, args, sig == null ? null : sig.args);
 					if (sig != null) while (values.length < sig.args.length) values.push(VNull);
-					var result = callMacroFn(com, ec, callee, entry.pos, values, entry.pos);
+					if (cls != null) hxc.typing.TypeFields.hideFields(cls);
+					var result = try callMacroFn(com, ec, callee, entry.pos, values, entry.pos) catch (e:Dynamic) {
+						if (cls != null) hxc.typing.TypeFields.showFields(cls);
+						throw e;
+					};
+					if (cls != null) hxc.typing.TypeFields.showFields(cls);
 					result;
 				case _: throw new TypingError("@:build requires a macro call", callExpr.pos);
 			};
@@ -5846,6 +5846,10 @@ class EvalMacro {
 	// without infinite recursion.
 	static function encodeClassType(ec:EvalContext, c:TClass):EvalValue {
 		// Encoding a class forces its build first.
+		if (hxc.typing.TypeFields.buildWaiting(c)) {
+			var owner = c.module != null && c.module.extra.kind == MMacro ? macroCom : hostCom;
+			if (owner != null) ensureBuilt(owner, c);
+		}
 		hxc.typing.TypeResolve.forceQueuedBuild(c);
 		var f:Map<Int, EvalValue> = new Map();
 		// The hidden ref handle round-trips the decl through decode.
@@ -5865,9 +5869,10 @@ class EvalMacro {
 		f.set(EvalNames.hIsAbstract(), TypeFunctions.hasClassFlag(c, CAbstract) ? VTrue : VFalse);
 		f.set(EvalNames.hSuperClass(), c.superClass == null ? VNull : encodeClassRelation(ec, c.superClass));
 		f.set(EvalNames.hInterfaces(), encodeArray([for (i in c.interfaces) encodeClassRelation(ec, i)]));
-		f.set(EvalNames.hFields(), encodeLazyRef(ec, function() return encodeArray([for (cf in c.orderedFields) encodeClassField(ec, cf, c)])));
-		f.set(EvalNames.hStatics(), encodeLazyRef(ec, function() return encodeArray([for (cf in c.orderedStatics) encodeClassField(ec, cf, c)])));
-		f.set(EvalNames.hConstructor(), c.constructor == null ? VNull : encodeLazyRef(ec, function() return encodeClassField(ec, c.constructor)));
+		var fields = c.orderedFields, statics = c.orderedStatics, ctor = c.constructor;
+		f.set(EvalNames.hFields(), encodeLazyRef(ec, function() return encodeArray([for (cf in fields) encodeClassField(ec, cf, c)])));
+		f.set(EvalNames.hStatics(), encodeLazyRef(ec, function() return encodeArray([for (cf in statics) encodeClassField(ec, cf, c)])));
+		f.set(EvalNames.hConstructor(), ctor == null ? VNull : encodeLazyRef(ec, function() return encodeClassField(ec, ctor)));
 		f.set(EvalNames.hInit(), c.init == null ? VNull : encodeTypedExpr(ec, c.init));
 		f.set(EvalNames.hOverrides(), encodeArray([for (cf in c.orderedFields) if (TypeFunctions.hasClassFieldFlag(cf, CfOverride)) encodeClassFieldRef(ec, cf)]));
 		// Exclude() makes the class extern and drops its init.

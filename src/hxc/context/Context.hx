@@ -427,6 +427,15 @@ class Context {
 		else delayed.insert(idx, {pass: pass, fns: [f]});
 	}
 
+	/** Behind what the pass already holds. **/
+	public function delayLate(pass:Int, f:Void->Void):Void {
+		for (b in delayed) if (b.pass == pass) {
+			b.fns.push(f);
+			return;
+		}
+		delay(pass, f);
+	}
+
 	public function flushPass(pass:Int):Void {
 		while (delayed.length > 0 && delayed[0].pass <= pass) {
 			var bucket = delayed[0];

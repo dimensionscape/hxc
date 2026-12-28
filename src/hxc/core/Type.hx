@@ -457,6 +457,12 @@ class TClass {
 	// and an abstract implementation's operators and casts with them (TypeResolve.resolveAbstractImpl).
 	public var hxcFieldsDeferred:Bool = false;
 	public var hxcAbstractOpsDeferred:Bool = false;
+	// The fields set aside while the class is to have none (TypeFields.hideFields).
+	public var hxcHiddenFields:Null<hxc.typing.TypeFields.HiddenFields> = null;
+	// What this class's build answered when it was cancelled (TypeFields.buildClass), until it starts over.
+	public var hxcCanceled:Null<BuildState> = null;
+	public var hxcCanceledAt:Int = -1;
+	public var hxcCanceledMeta:Null<Metadata>;
 	// The class's build while it is still queued (TypeResolve.ClassSlot).
 	public var hxcClassSlot:Dynamic = null;
 	public function new(path:Path, module:ModuleDef, pos:Position, namePos:Position, isPrivate:Bool,

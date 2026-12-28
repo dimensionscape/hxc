@@ -807,9 +807,26 @@ class TypeResolve {
 			case _:
 		}
 		}
-		// A non-static method whose inherited parent field is MethDynamic is dynamic itself even without
-		// the modifier. Applied here because the heritage above just resolved superClass (field shells were
-		// created earlier).
+		inheritDynamic(c);
+		// Once a class is built every later reach for its fields is a no-op. This is that one-shot: an
+		// abstract's implementation is reached both from its abstract and from the ordinary class path,
+		// and without the check whichever ran second derives every signature a second time. The build
+		// macros run before a single signature is typed, so the fields of a class with a build to run are
+		// the build's to resolve (EvalMacro.runClassBuildMacros) - the list it leaves, and only that.
+		if (c.hxcBuildState != BUILT) {
+			if (hxc.eval.EvalMacro.hasPendingBuild(ctx, c) || inheritsBuilding(c)) c.hxcFieldsDeferred = true;
+			else resolveClassFields(ctx, c, d, p);
+		}
+		// A build that got past its heritage and fields forces the class's own type parameters here, so a
+		// constraint naming an unknown type reports at the end of this build - before any later
+		// declaration is built - and never at all for a build that raised earlier.
+		for (tp in c.params) TypeFunctions.follow(tp.type);
+		markClassBuilt(c);
+	}
+
+	// A non-static method whose inherited parent field is MethDynamic is dynamic itself even without the
+	// modifier.
+	static function inheritDynamic(c:TClass):Void {
 		if (c.superClass != null) for (cf in c.orderedFields) switch (cf.kind) {
 			case Method(MethNormal):
 				var sup = c.superClass;
@@ -823,20 +840,24 @@ class TypeResolve {
 				}
 			case _:
 		}
-		// Once a class is built every later reach for its fields is a no-op. This is that one-shot: an
-		// abstract's implementation is reached both from its abstract and from the ordinary class path,
-		// and without the check whichever ran second derives every signature a second time. The build
-		// macros run before a single signature is typed, so the fields of a class with a build to run are
-		// the build's to resolve (EvalMacro.runClassBuildMacros) - the list it leaves, and only that.
-		if (c.hxcBuildState != BUILT) {
-			if (hxc.eval.EvalMacro.hasPendingBuild(ctx, c)) c.hxcFieldsDeferred = true;
-			else resolveClassFields(ctx, c, d, p);
+	}
+
+	// The type [c] inherits from is built first, and [c] has no fields while it is.
+	static function buildHeritage(ctx:Context, c:TClass, parent:TClass):Void {
+		if (parent.hxcBuildState == BUILT || c.hxcHiddenFields != null) {
+			forceBuild(ctx, parent);
+			return;
 		}
-		// A build that got past its heritage and fields forces the class's own type parameters here, so a
-		// constraint naming an unknown type reports at the end of this build - before any later
-		// declaration is built - and never at all for a build that raised earlier.
-		for (tp in c.params) TypeFunctions.follow(tp.type);
-		markClassBuilt(c);
+		hxc.typing.TypeFields.hideFields(c);
+		try forceBuild(ctx, parent) catch (e:Dynamic) { hxc.typing.TypeFields.showFields(c); throw e; }
+		hxc.typing.TypeFields.showFields(c);
+	}
+
+	/** A type [c] inherits from has its build macros running, and no fields for the ones of [c] to be checked against. **/
+	static function inheritsBuilding(c:TClass):Bool {
+		if (c.superClass != null && (c.superClass.c.hxcHiddenFields != null || inheritsBuilding(c.superClass.c))) return true;
+		for (i in c.interfaces) if (i.c.hxcHiddenFields != null || inheritsBuilding(i.c)) return true;
+		return false;
 	}
 
 	// Before the heritage loads them, a heritage path with no package takes the package of the type its
@@ -860,12 +881,25 @@ class TypeResolve {
 
 	// Inherited @:autoBuild entries become @:build entries on the derived type.
 	static function inheritAutoBuild(ctx:Context, c:TClass, parent:TClass):Void {
+		// A parent still building ends the build of [c], which starts over with the metadata it had, and by
+		// then the parent has what it inherits itself.
+		if (c.hxcCanceledMeta == null && hxc.typing.TypeFields.stateOf(parent) != Built) c.hxcCanceledMeta = c.meta;
 		var meta = parent.meta.copy();
 		if (ctx.defines.rawDefined("haxe_next")) meta.reverse();
 		for (m in meta) if (m.name == ":autoBuild") {
 			var pos = new Position(c.pos.file, c.pos.min, c.pos.min);
 			c.meta = [{name: ":build", params: m.params, pos: pos}, m].concat(c.meta);
 		}
+	}
+
+	public static function restartAutoBuilds(ctx:Context, c:TClass):Void {
+		var own = c.hxcCanceledMeta;
+		if (own == null) return;
+		c.hxcCanceledMeta = null;
+		c.meta = own;
+		if (c.superClass != null) inheritAutoBuild(ctx, c, c.superClass.c);
+		var i = c.interfaces.length;
+		while (--i >= 0) inheritAutoBuild(ctx, c, c.interfaces[i].c);
 	}
 
 	// @:require(cond...) gates a field behind compiler flags: with no condition satisfied both accessors
@@ -986,6 +1020,7 @@ class TypeResolve {
 
 
 	public static function resolveClassFields(ctx:Context, c:TClass, d:Definition<ClassFlag, Array<ClassField>>, p:Position):Void {
+		if (c.hxcFieldsDeferred) inheritDynamic(c);
 		c.hxcFieldsDeferred = false;
 		// Heritage is already set by the time this runs, from either build path, so the field-level
 		// reports held since module load are released here.
@@ -1442,15 +1477,11 @@ class TypeResolve {
 							throw new ContextError("Cannot extend by using an interface", p);
 						c.superClass = {c: csup, params: params};
 					}
-					// Each heritage entry yields a closure that runs before field initialisation: the super
-					// is FORCED
-					// first, so a base declared later in the module is built before anything reads it, and
-					// then its
-					// metadata is processed. hxc does not cancel and reschedule the build when the super is
-					// not Built;
-					// it forces and continues - forceBuild's own BUILDING guard is what stops a cycle
-					// recursing.
-					forceBuild(ctx, csup);
+					// Each heritage entry runs before field initialisation: the super is FORCED first, so a
+					// base declared later in the module is built before anything reads it, and then its
+					// metadata is processed. A super that is still building cancels this class's build: the
+					// header goes on here, and TypeFields.buildClass starts the rest over.
+					buildHeritage(ctx, c, csup);
 					inheritAutoBuild(ctx, c, csup);
 				case _:
 					throw new ContextError("Should extend by using a class", p);
@@ -1475,7 +1506,7 @@ class TypeResolve {
 						hasInterf[0] = true;
 					}
 					// An implemented interface is forced the same way.
-					forceBuild(ctx, intf);
+					buildHeritage(ctx, c, intf);
 					inheritAutoBuild(ctx, c, intf);
 				case TDynamic(dt):
 					if (c.dynamicType != null) throw new ContextError("Cannot have several dynamics", p);
@@ -2668,4 +2699,3 @@ private class ClassSlot {
 		init.slotDone();
 	}
 }
-
