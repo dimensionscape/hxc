@@ -6798,18 +6798,13 @@ class Typer {
 			}
 		}
 		for (ve in out) {
+			// An open type is looked at once this body is done, before the next one, and the error ends the
+			// compilation.
+			function check():Void
+				if (isVoid(TypeFunctions.follow(ve.v.type))) throw new TypingError("Variables of type Void are not allowed", ve.v.pos);
 			switch (TypeFunctions.follow(ve.v.type)) {
-				case TMono(_):
-					// A still-open var type re-checks once inference settles; a later binding to Void (e.g.
-					// through an assignment) still reports.
-					var v = ve.v;
-					ctx.com.pendingConstraintChecks.push(function() {
-						if (isVoid(TypeFunctions.follow(v.type)))
-							ctx.com.addDiagnostic("Variables of type Void are not allowed", v.pos);
-					});
-				case ft:
-					if (isVoid(ft))
-						throw new TypingError("Variables of type Void are not allowed", ve.v.pos);
+				case TMono(_): ctx.com.delay(hxc.context.Context.PTypeField, check);
+				case _: check();
 			}
 		}
 		if (out.length == 1) {
