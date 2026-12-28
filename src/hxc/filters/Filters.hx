@@ -757,9 +757,13 @@ class Filters {
 					{a: a, pl: pl, e: e};
 				case [_, TCast(e1, null)]:
 					findAbstract(e1);
-				case [_, TLocal(v)] if (v.extra != null && v.extra.expr != null):
-					var found = findAbstract(v.extra.expr);
-					{a: found.a, pl: found.pl, e: TypeFunctions.mk(TCast(e, null), found.e.type, e.pos)};
+				case [_, TLocal({extra: {expr: e2}})] if (e2 != null):
+					// By the type of the local's value alone: a cast in it is not looked through.
+					switch (TypeFunctions.follow(e2.type)) {
+						case TAbstract(a, pl) if (TypeFunctions.hasMeta(":multiType", a.meta)):
+							{a: a, pl: pl, e: TypeFunctions.mk(TCast(e, null), e2.type, e.pos)};
+						case _: throw new hxc.core.NotFound();
+					}
 				case _:
 					throw new hxc.core.NotFound();
 			}
@@ -770,7 +774,8 @@ class Filters {
 			return switch [TypeFunctions.follow(e.type), e.expr] {
 				case [TAbstract(a, _), _] if (TypeFunctions.hasMeta(":multiType", a.meta)): true;
 				case [_, TCast(e1, null)]: hasAbstract(e1);
-				case [_, TLocal(v)] if (v.extra != null && v.extra.expr != null): hasAbstract(v.extra.expr);
+				case [_, TLocal({extra: {expr: e2}})] if (e2 != null):
+					TypeFunctions.follow(e2.type).match(TAbstract({meta: _ => TypeFunctions.hasMeta(":multiType", _) => true}, _));
 				case _: false;
 			}
 		}
