@@ -559,13 +559,12 @@ class Calls {
 					}
 				} catch (ce:hxc.context.Context.ContextError) {
 					// A build the argument forced (Typeload.forceBuildInBody) failing is an Error like any
-					// other
-					// here: typing against the parameter turns every Error but a call error and a
-					// module-not-found
-					// into WithTypeError, and argError annotates it. Back to the plain class - the callee
-					// is
-					// resolved by now, so nothing downstream mistakes it for a miss.
-					if (ce.kind != null && ce.kind.match(ModuleNotFound(_))) throw new TypingError(ce.message, ce.pos, ce.depth);
+					// other here: typing against the parameter turns every Error but a call error and a
+					// module-not-found into WithTypeError, and argError annotates it. Back to a TypingError
+					// - the callee is resolved by now, so nothing downstream mistakes it for a miss - of
+					// the kind the enclosing calls let pass.
+					if (ce.kind != null && ce.kind.match(ModuleNotFound(_)))
+						throw new hxc.core.TypingError.ModuleNotFoundError(ce.message, ce.pos, ce.depth);
 					if (a.opt && mightSkip) {
 						skip = true;
 						skipped.push({name: a.name, msg: ce.message, pos: ce.pos, depth: ce.depth});
@@ -1393,6 +1392,12 @@ class Calls {
 				failures.push({cf: cf, msg: hxc.core.TPrinting.betterErrorMessage(e.errors), pos: p, depth: 0});
 			} catch (e:TypingError) {
 				restore();
+				// Only a call error passes a candidate over: an argument that loads a missing type ends the
+				// resolution. A single candidate recovers when errors are ignored.
+				if (Std.isOfType(e, hxc.core.TypingError.ModuleNotFoundError) && (multi || !ctx.com.ignoreError())) {
+					if (multi) hxc.typing.Typer.overloadArgsDepth--;
+					throw e;
+				}
 				if (multi) {
 					if (firstFailHover == null) {
 						firstFailHover = hxc.typing.Typer.hoverFound;

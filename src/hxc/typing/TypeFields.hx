@@ -249,7 +249,7 @@ class TypeFields {
 	// the compile. Everything recoverable on the way - a statement, a return, a throw, a variable - was
 	// caught before it could get here. A bare `static function a() new Nope();` is what escapes: it is
 	// reported and the compile stops.
-	static function fatalFieldError(ctx:Context, e:Dynamic):Void {
+	public static function fatalFieldError(ctx:Context, e:Dynamic):Void {
 		if (Std.isOfType(e, haxe.ValueException)) {
 			var inner = (cast e : haxe.ValueException).value;
 			if (inner != null && inner != e) return fatalFieldError(ctx, inner);
@@ -648,6 +648,19 @@ class TypeFields {
 		}
 	}
 
+	// Unless the class is a lib type, its overloads are checked for duplicate signatures once the pass
+	// reaches PForce, and a concrete class extending an abstract one for the methods it leaves
+	// unimplemented. Both are queued once per class, before its first field; hxc may install a class's
+	// fields again.
+	public static function queueClassChecks(ctx:Context, c:TClass):Void {
+		if (TypeFunctions.hasMeta(":libType", c.meta) || c.hxcClassChecksQueued) return;
+		c.hxcClassChecksQueued = true;
+		ctx.delay(Context.PForce, function() checkOverloads(ctx, c));
+		var sup = c.superClass;
+		if (sup != null && TypeFunctions.hasClassFlag(sup.c, CAbstract) && !TypeFunctions.hasClassFlag(c, CAbstract))
+			ctx.delay(Context.PForce, function() checkAbstractClass(ctx, c, sup.c, sup.params));
+	}
+
 	static function installClassFields(ctx:Context, c:TClass, d:Definition<ClassFlag, Array<ClassField>>, m:ModuleDef, pending:Array<TClassField>):Void {
 		if (c.hxcHiddenFields != null) return;
 		c.hxcInstallStarted = true;
@@ -660,16 +673,7 @@ class TypeFields {
 		if (Sys.getEnv("HXC_DBG_CORE") != null && TypeFunctions.hasMeta(":coreApi", c.meta)) Sys.println("[core] hook-check " + c.path.name + " core_api=" + ctx.defines.rawDefined("core_api") + " disp=" + (ctx.displaySpec != null));
 		if (TypeFunctions.hasMeta(":coreApi", c.meta) && !ctx.defines.rawDefined("core_api") && ctx.checkCoreApi())
 			ctx.delay(Context.PForce, function() try hxc.typing.CoreApi.initCoreApi(ctx, c) catch (e:Dynamic) recordFieldError(ctx, e));
-		// Unless the class is a lib type, its overloads are checked for duplicate signatures once the pass
-		// reaches PForce, and a concrete class extending an abstract one for the methods it leaves
-		// unimplemented. Both are queued once per class; hxc may install a class's fields again.
-		if (!TypeFunctions.hasMeta(":libType", c.meta) && !c.hxcClassChecksQueued) {
-			c.hxcClassChecksQueued = true;
-			ctx.delay(Context.PForce, function() checkOverloads(ctx, c));
-			var sup = c.superClass;
-			if (sup != null && TypeFunctions.hasClassFlag(sup.c, CAbstract) && !TypeFunctions.hasClassFlag(c, CAbstract))
-				ctx.delay(Context.PForce, function() checkAbstractClass(ctx, c, sup.c, sup.params));
-		}
+		queueClassChecks(ctx, c);
 		if (TypeFunctions.hasClassFlag(c, CAbstract) && TypeFunctions.hasClassFlag(c, CFinal))
 			addDiagnosticOnce(ctx, "An abstract class may not be final", c.namePos);
 		if (TypeFunctions.hasClassFlag(c, CInterface) && TypeFunctions.hasClassFlag(c, CAbstract))

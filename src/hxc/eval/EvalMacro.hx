@@ -1248,11 +1248,14 @@ class EvalMacro {
 		function fail(message:String, pos:Position, ?src:TypingError):Void {
 			if (Sys.getEnv("HXC_DEBUG_FIELDERR") != null)
 				Sys.println("[buildraise] " + Context.sTypePath(c.path) + (com.isMacro ? " (macro): " : ": ") + message);
-			c.fields = new haxe.ds.StringMap();
-			c.statics = new haxe.ds.StringMap();
-			c.orderedFields = [];
-			c.orderedStatics = [];
-			c.constructor = null;
+			// Raised by a field of the list the build left, so the class already has the ones before it.
+			if (!c.hxcBuildRaised) {
+				c.fields = new haxe.ds.StringMap();
+				c.statics = new haxe.ds.StringMap();
+				c.orderedFields = [];
+				c.orderedStatics = [];
+				c.constructor = null;
+			}
 			// The KIND leaves with it: a macro module that did not load is a missing module, which is
 			// exempt from the argument annotation. So does a chain.
 			if (src != null && Std.isOfType(src, hxc.core.TypingError.ModuleNotFoundError))

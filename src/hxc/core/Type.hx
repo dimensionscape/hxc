@@ -456,6 +456,8 @@ class TClass {
 	// Its field signatures wait for its build macros (TypeResolve.initDecl, EvalMacro.runClassBuildMacros),
 	// and an abstract implementation's operators and casts with them (TypeResolve.resolveAbstractImpl).
 	public var hxcFieldsDeferred:Bool = false;
+	// Its build raised: it counts as built all the same, with the fields added by then.
+	public var hxcBuildRaised:Bool = false;
 	public var hxcAbstractOpsDeferred:Bool = false;
 	// The fields set aside while the class is to have none (TypeFields.hideFields).
 	public var hxcHiddenFields:Null<hxc.typing.TypeFields.HiddenFields> = null;

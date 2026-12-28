@@ -7288,6 +7288,8 @@ class Typer {
 	static function ensureStructInitCtor(ctx:TyperContext, c:TClass):Void {
 		if (c.constructor != null) return;
 		if (!TypeFunctions.hasMeta(":structInit", c.meta)) return;
+		// Its build raised before it could get one.
+		if (c.hxcBuildRaised) return;
 		// An interface never gets the synthesized constructor (it already reported); the struct literal
 		// then reports the missing constructor.
 		if (TypeFunctions.hasClassFlag(c, CInterface)) return;

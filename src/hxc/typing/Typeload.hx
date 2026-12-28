@@ -89,9 +89,13 @@ class Typeload {
 					return def;
 				} catch (e:Dynamic) {
 					ctx.currentModule = savedMod;
+					// An unresolved type here ends the compilation.
+					if (Std.isOfType(e, ContextError) || Std.isOfType(e, TypingError)) TypeFields.fatalFieldError(ctx, e);
 					throw e;
 				}
 			}));
+			// Checked whether or not anything uses it, like the constraint below.
+			ctx.delay(Context.PForce, function() TypeFunctions.lazyType(r));
 			return TLazy(r);
 		}
 		var def = defaultType();
@@ -163,6 +167,8 @@ class Typeload {
 				return t;
 			} catch (e:Dynamic) {
 				ctx.currentModule = savedMod;
+				// An unresolved type here ends the compilation.
+				if (Std.isOfType(e, ContextError) || Std.isOfType(e, TypingError)) TypeFields.fatalFieldError(ctx, e);
 				throw e;
 			}
 		}));
@@ -722,23 +728,9 @@ class Typeload {
 				i--;
 			}
 		}
-		try {
-			return ctx.getType(path, p, sub);
-		} catch (e:Dynamic) {
-			// Only a miss tries the other routes: an Error the load raised (a build that failed at the
-			// load's
-			// flush) is the answer.
-			if (Std.isOfType(e, ContextError) && (cast e : ContextError).kind.match(Other)) throw e;
-			if (path.pack.length == 0 && sub == null && ctx.currentModule != null) {
-				var r = hxc.context.ModuleLoader.resolveBareType(ctx, ctx.currentModule, path.name, p);
-				if (r != null) return r;
-			}
-			if (path.pack.length > 0 && sub == null && ctx.currentModule != null) {
-				var r = hxc.context.ModuleLoader.resolveQualifiedType(ctx, ctx.currentModule, path, p);
-				if (r != null) return r;
-			}
-			throw e;
-		}
+		// The load is the last route. What it raises is the answer, be it a miss or the build that failed
+		// at the load's flush.
+		return ctx.getType(path, p, sub);
 	}
 
 	// Lazily run the annotation-resolution pass on a referenced module so its abstract from/to (and

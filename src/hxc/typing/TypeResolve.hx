@@ -744,16 +744,7 @@ class TypeResolve {
 		}
 	}
 
-	public static function resolveClass(ctx:Context, c:TClass, d:Definition<ClassFlag, Array<ClassField>>, p:Position):Void {
-		// A build marks the class BUILDING at its START, so a class reached again while it is building does
-		// NOTHING further rather than re-running its heritage. There are two entry points - the module loop
-		// and forceBuild - so the state belongs to the build, not to one of its callers: forcing a super
-		// the loop is already resolving must not run the heritage twice and trip `superClass != null` as
-		// "Cannot extend several classes".
-		var st0 = c.hxcBuildState;
-		if (st0 == BUILDING || st0 == BUILT) return;
-		c.hxcBuildState = BUILDING;
-		if (hxc.core.PerfCount.on) hxc.core.PerfCount.bump("resolveClass");
+	static function setHeritance(ctx:Context, c:TClass, d:Definition<ClassFlag, Array<ClassField>>, p:Position):Void {
 		// One interface check per class
 		var hasInterf = [false];
 		// Pass 1: heritage. Filter HExtends/HImplements; load each type; set relations.
@@ -806,6 +797,22 @@ class TypeResolve {
 				if (t != null) checkHerit(ctx, c, t, false, pt.pos, null, hasInterf);
 			case _:
 		}
+		}
+	}
+
+	public static function resolveClass(ctx:Context, c:TClass, d:Definition<ClassFlag, Array<ClassField>>, p:Position):Void {
+		// A build marks the class BUILDING at its START, so a class reached again while it is building does
+		// NOTHING further rather than re-running its heritage. There are two entry points - the module loop
+		// and forceBuild - so the state belongs to the build, not to one of its callers: forcing a super
+		// the loop is already resolving must not run the heritage twice and trip `superClass != null` as
+		// "Cannot extend several classes".
+		var st0 = c.hxcBuildState;
+		if (st0 == BUILDING || st0 == BUILT) return;
+		c.hxcBuildState = BUILDING;
+		if (hxc.core.PerfCount.on) hxc.core.PerfCount.bump("resolveClass");
+		try setHeritance(ctx, c, d, p) catch (e:Dynamic) {
+			keepBoundFields(c, []);
+			throw e;
 		}
 		inheritDynamic(c);
 		// Once a class is built every later reach for its fields is a no-op. This is that one-shot: an
@@ -1048,6 +1055,7 @@ class TypeResolve {
 		// Each field is added to the class at the END of its iteration, so a property lookup while setting
 		// up arguments and return types sees only the fields declared before it.
 		var created = new haxe.ds.StringMap<TClassField>();
+		var bound:Array<TClassField> = [];
 		// ABSTRACT-IMPL promotion: on a KAbstractImpl class a non-static field is registered as a static
 		// (abstract member). Mirror that when locating the registered cf so the enum-abstract `var X`
 		// members (syntactically non-static) are found in statics.
@@ -1153,6 +1161,7 @@ class TypeResolve {
 				}
 				// An overload sibling joins the first declaration's overloads; the map keeps the first.
 				if (!created.exists(key)) created.set(key, target);
+				bound.push(target);
 				// Only a literal `get`/`set` names a method.
 				switch (cff.cffKind) {
 					case FProp(g, st, _, _) if (!target.hxcAccessorsQueued && !TypeFunctions.hasMeta(":libType", c.meta)):
@@ -1166,6 +1175,7 @@ class TypeResolve {
 				// about the declaration, not a field quietly left untyped. The type load has already recovered
 				// the cases a report is meant to survive.
 				ctx.unresolvedFields++;
+				fieldRaised(ctx, c, isAbsImpl, bound, cff);
 				throw e;
 			} catch (e:hxc.core.TypingError) {
 				// A Custom error raised at the field'S own position is recorded and the field is DROPPED, so
@@ -1175,7 +1185,10 @@ class TypeResolve {
 					&& e.pos.min == cff.cffPos.min && e.pos.max == cff.cffPos.max;
 				if (!own || cff.cffName.name == "new"
 					|| Std.isOfType(e, hxc.core.TypingError.ModuleNotFoundError)
-					|| Std.isOfType(e, hxc.core.TypingError.CallError)) throw e;
+					|| Std.isOfType(e, hxc.core.TypingError.CallError)) {
+					fieldRaised(ctx, c, isAbsImpl, bound, cff);
+					throw e;
+				}
 				ctx.addDiagnostic(e.message, e.pos, e.depth);
 				if (isStatic) {
 					c.statics.remove(target.name);
@@ -1189,6 +1202,28 @@ class TypeResolve {
 		checkInheritedFieldCollisions(ctx, c, isAbsImpl);
 		// A class whose own build is still to run gets there after it (EvalMacro.ensureBuilt).
 		if (!hxc.eval.EvalMacro.hasPendingBuild(ctx, c)) initClassTail(ctx, c);
+	}
+
+	// What a field raises leaves the build, after the checks of the fields up to it.
+	static function fieldRaised(ctx:Context, c:TClass, isAbsImpl:Bool, bound:Array<TClassField>, cff:ClassField):Void {
+		keepBoundFields(c, bound);
+		TypeFields.queueClassChecks(ctx, c);
+		checkInheritedFieldCollisions(ctx, c, isAbsImpl, cff);
+	}
+
+	// A build that raised leaves the class built with the fields it had added by then, none when the
+	// heritage raised. hxc registers every declared field as the module loads, so the ones the build did
+	// not reach go again.
+	static function keepBoundFields(c:TClass, bound:Array<TClassField>):Void {
+		c.hxcBuildRaised = true;
+		function isBound(cf:TClassField):Bool return bound.indexOf(cf) >= 0;
+		c.orderedFields = c.orderedFields.filter(isBound);
+		c.orderedStatics = c.orderedStatics.filter(isBound);
+		for (fields in [c.fields, c.statics])
+			for (name in [for (n in fields.keys()) n]) if (!isBound(fields.get(name))) fields.remove(name);
+		if (c.constructor != null && !isBound(c.constructor)) c.constructor = null;
+		if (c.initField != null && !isBound(c.initField)) c.initField = null;
+		for (cf in bound) if (cf.overloads.length > 0) cf.overloads = cf.overloads.filter(isBound);
 	}
 
 	// The end of field initialisation, which a subclass's build macro already sees. The tallies are
@@ -1246,7 +1281,7 @@ class TypeResolve {
 
 	// Two checks that can only run once the HERITAGE is resolved, which is why they do not live
 	// with the rest of the field registration in ModuleLoader.
-	static function checkInheritedFieldCollisions(ctx:Context, c:TClass, isAbsImpl:Bool):Void {
+	static function checkInheritedFieldCollisions(ctx:Context, c:TClass, isAbsImpl:Bool, ?last:ClassField):Void {
 		if (ctx == null || isAbsImpl) return;
 		// The two checks do not share an exemption list. The static/instance collision is skipped on an
 		// EXTERN class; the variable redefinition check is not - an extern subclass redeclaring an
@@ -1285,8 +1320,11 @@ class TypeResolve {
 		var entry = ctx.declOfType.get(Context.pathKey(c.path));
 		if (c.superClass == null && !TypeFunctions.hasClassFlag(c, CInterface)) switch (entry != null ? entry.decl : null) {
 			case EClass(d):
-				for (cff in d.dData) for (acc in cff.cffAccess) if (acc.access == AOverride)
-					ctx.addDiagnostic("Invalid modifier: override on field of class that has no parent", acc.pos);
+				for (cff in d.dData) {
+					for (acc in cff.cffAccess) if (acc.access == AOverride)
+						ctx.addDiagnostic("Invalid modifier: override on field of class that has no parent", acc.pos);
+					if (cff == last) break;
+				}
 			case _:
 		}
 		// The redefinition check runs when a variable binds, so it applies to VARIABLES and properties only
@@ -2137,6 +2175,7 @@ class TypeResolve {
 		hxc.context.ModuleLoader.rebuildFields(c, implFields);
 		// Each field is added at the END of its iteration, as in resolveClass.
 		var created = new haxe.ds.StringMap<TClassField>();
+		var bound:Array<TClassField> = [];
 		for (cff in implFields) {
 			var isStatic = false;
 			for (acc in cff.cffAccess) if (acc.access == AStatic) isStatic = true;
@@ -2167,11 +2206,14 @@ class TypeResolve {
 				}
 				var key = (isStatic ? "s:" : "i:") + cff.cffName.name;
 				if (!created.exists(key)) created.set(key, cf);
-			} catch (e:ContextError) {
+				bound.push(cf);
+			} catch (e:Dynamic) {
 				// A field's signature is typed under protection, so a hint that does not resolve is an error
 				// about the declaration, not a field quietly left untyped. The type load has already recovered
 				// the cases a report is meant to survive.
-				ctx.unresolvedFields++;
+				if (Std.isOfType(e, ContextError)) ctx.unresolvedFields++;
+				keepBoundFields(c, bound);
+				c.hxcBuildState = BUILT;
 				throw e;
 			}
 		}
