@@ -527,9 +527,9 @@ class CppiaGen {
 			script.write("1\n");
 			script.genExpression(meta);
 		} else {
-			script.write("0\n");
+			// Only an enum without metadata ends with a blank line.
+			script.write("0\n\n");
 		}
-		script.write("\n");
 	}
 
 	public static function generate(com:Context):Void {
