@@ -7384,36 +7384,37 @@ class Typer {
 	// The primary constructor type plus its @:overload variants, class params applied (overloads are
 	// expanded for the call-site retry).
 	public static function findConstructorTypes(ctx:TyperContext, c:TClass, tl:TParams):Array<T> {
-		var cur = c;
-		var curTl = tl;
-		while (cur != null) {
-			ensureStructInitCtor(ctx, cur);
-			if (cur.constructor != null) {
-				var cf = cur.constructor;
-				// Mapped with the class map function of the class being constructed: a @:structInit
-				// constructor's forwarded arguments keep their superclass's parameters, which only the
-				// whole-chain map specializes.
-				var apply = TypeFunctions.classMapFunction(c, tl);
-				// The constructor's own type params instantiate as constrained monomorphs, the same way a field
-				// call treats method params; a constraint naming a still open class param defers through the
-				// mono up-constraints.
-				function instantiate(cfi:TClassField):T {
-					var t = cfi.type;
-					if (cfi.params.length > 0) {
-						var monos = TypeUnification.spawnConstrainedMonos(apply, cfi.params);
-						t = TypeFunctions.applyParams(cfi.params, monos, t);
-					}
-					return apply(t);
-				}
-				return [instantiate(cf)].concat([for (o in cf.overloads) instantiate(o)]);
+		var cf = constructorField(ctx, c);
+		if (cf == null) return [];
+		// Mapped with the class map function of the class being constructed: a @:structInit constructor's
+		// forwarded arguments keep their superclass's parameters, which only the whole-chain map
+		// specializes.
+		var apply = TypeFunctions.classMapFunction(c, tl);
+		// The constructor's OWN type params instantiate as constrained monomorphs, the same way a field
+		// call treats method params; a constraint naming a still open class param defers through the mono
+		// up-constraints.
+		function instantiate(cfi:TClassField):T {
+			var t = cfi.type;
+			if (cfi.params.length > 0) {
+				var monos = TypeUnification.spawnConstrainedMonos(apply, cfi.params);
+				t = TypeFunctions.applyParams(cfi.params, monos, t);
 			}
-			if (cur.superClass == null) return [];
-			forceBuild(ctx, cur.superClass.c);
-			var superTl = [for (sp in cur.superClass.params) TypeFunctions.applyParams(cur.params, curTl, sp)];
-			cur = cur.superClass.c;
-			curTl = superTl;
+			return apply(t);
 		}
-		return [];
+		return [instantiate(cf)].concat([for (o in cf.overloads) instantiate(o)]);
+	}
+
+	// The class's own constructor, else the nearest superclass's. A class on the way that has not been
+	// installed yet is, and gets the constructor @:structInit gives it.
+	public static function constructorField(ctx:TyperContext, c:TClass):Null<TClassField> {
+		var cur = c;
+		while (true) {
+			ensureStructInitCtor(ctx, cur);
+			if (cur.constructor != null) return cur.constructor;
+			if (cur.superClass == null) return null;
+			cur = cur.superClass.c;
+			forceBuild(ctx, cur);
+		}
 	}
 
 	static function hasTypeParameter(t:T):Bool {
@@ -7453,67 +7454,16 @@ class Typer {
 	// userWritten: a construction the user actually spelled. A desugaring that BUILDS one (a regex literal,
 	// an int range, an empty map) hands a type path it synthesized at the literal's own position; those are
 	// not constructions the user wrote, so they must not report their type path the way a real one does.
-	// The arguments against the constructor the class has, and its access once they have unified.
-	static function unifyConstructorCall(ctx:TyperContext, c:TClass, tl:TParams, el:Array<Expr>, p:Position):{r:Dynamic, chosenArgs:Null<Array<hxc.core.Type.TSignatureArg>>} {
+	// The constructor is called like any other field, and the one the call resolved to is checked once the
+	// arguments have unified.
+	static function unifyConstructorCall(ctx:TyperContext, c:TClass, tl:TParams, el:Array<Expr>, p:Position):Calls.FieldCall {
 		forceBuild(ctx, c);
-		// An unannotated argument (`new(x) this.x = x`) leaves the signature open, so the body sits behind
-		// the constructor's lazy type and following its type types the body before any argument unifies. A
-		// full signature is never typed here: under a display request only the cursor's field has its body
-		// typed.
-		var ctorTypes = findConstructorTypes(ctx, c, tl);
-		if (ctorTypes.length == 0) throw new TypingError(hxc.core.Globals.sTypePath(noConstructorPath(c)) + " does not have a constructor", p);
-		// Try each constructor signature, first success wins (overload retry).
-		var r:Dynamic = null;
-		var firstError:Null<Dynamic> = null;
-		var chosenArgs:Null<Array<hxc.core.Type.TSignatureArg>> = null;
-		var chosenIdx = -1;
-		// A constructor call resolves like a field call, so a hover answered from the arguments is
-		// augmented with the constructor candidate's @param doc.
-		var ctorField = superConstructor(c);
-		inline function candidate(i:Int):Null<TClassField>
-			return ctorField == null ? null : i == 0 ? ctorField : ctorField.overloads[i - 1];
-		var outerHover = hoverFound;
-		var firstFailCf:Null<TClassField> = null;
-		for (ctorType in ctorTypes) {
-			chosenIdx++;
-			var sig = switch (TypeFunctions.follow(ctorType)) {
-				case TFun(s): s;
-				case _: {args: [], ret: ctx.com.basic.tvoid};
-			};
-			try {
-				// The constructor retry is a field-call overload attempt, so a failure restores only the
-				// registered monomorphs, not a full journal.
-				r = TypeUnification.withRegisteredMonoRollback(ctx.monomorphs, function() return Calls.unifyCallArgs(ctx, el, sig.args, sig.ret, p));
-				chosenArgs = sig.args;
-				augmentHoverArgDoc(candidate(chosenIdx), outerHover);
-				break;
-			} catch (dr:hxc.compiler.DisplayXml.DisplayRaised) {
-				augmentHoverArgDoc(candidate(chosenIdx), outerHover);
-				throw dr;
-			} catch (e:hxc.core.TypeUnification.UnifyError) {
-				if (firstFailCf == null && hoverFound != outerHover) firstFailCf = candidate(chosenIdx);
-				if (firstError == null) firstError = e;
-			} catch (e:TypingError) {
-				if (firstFailCf == null && hoverFound != outerHover) firstFailCf = candidate(chosenIdx);
-				// A constructor resolves like a field call, whose overload attempts raise a candidate's
-				// unknown identifier alone.
-				if (ctorTypes.length > 1 && Std.isOfType(e, hxc.core.TypingError.CallError)) {
-					var u = (cast e : hxc.core.TypingError.CallError).unknownIdent;
-					if (u != null) throw new TypingError(u.message, u.pos, u.depth);
-				}
-				var prevError:Null<TypingError> = firstError == null ? null : try cast(firstError, TypingError) catch (_:Dynamic) null;
-				var prevMsg = prevError == null ? "" : prevError.message;
-				if (firstError == null || StringTools.startsWith(prevMsg, "Too many arguments") || StringTools.startsWith(prevMsg, "Not enough arguments")) firstError = e;
-			}
-		}
-		if (r == null) {
-			if (firstFailCf != null) augmentHoverArgDoc(firstFailCf, outerHover);
-			throw (firstError != null ? firstError : new TypingError("No matching overload", p));
-		}
-		// Check the constructor the call resolved to, and only once the arguments have unified.
-		if (c.constructor != null)
-			Fields.checkConstructorAccess(ctx, c, chosenIdx <= 0 ? c.constructor : c.constructor.overloads[chosenIdx - 1], p);
-		return {r: r, chosenArgs: chosenArgs};
+		var cf = constructorField(ctx, c);
+		if (cf == null) throw new TypingError(hxc.core.Globals.sTypePath(noConstructorPath(c)) + " does not have a constructor", p);
+		var fa = hxc.typing.FieldAccess.FieldAccessTools.create(TexprTools.makeStaticThis(c, p), cf, FHInstance(c, tl), false, p);
+		var fcc = Calls.unifyFieldCall(ctx, fa, el, p);
+		Fields.checkConstructorAccess(ctx, c, fcc.cf, p);
+		return fcc;
 	}
 
 	// The generic-class fallback: the class's own constructor is called over fresh monomorphs, which the
@@ -7622,15 +7572,14 @@ class Typer {
 				if (TypeFunctions.hasClassFlag(c, CAbstract))
 					throw new TypingError(hxc.core.Globals.sTypePath(c.path) + " is abstract and cannot be constructed", p);
 				var call = unifyConstructorCall(ctx, c, tl, el, p);
-				var r:Dynamic = call.r;
-				var chosenArgs = call.chosenArgs;
+				var chosenArgs = switch (TypeFunctions.follow(call.tf)) { case TFun(s): s.args; case _: null; };
 				// A construction reports the constructor the call resolved to, as the function that produces
 				// the instance - not the instance type, which is all the typed node itself carries.
 				if ((displayHover || displayTypeDefinition) && chosenArgs != null && atExprHoverPos(p)
 						&& (hoverFound == null || (p.max - p.min) < (hoverFound.p.max - hoverFound.p.min)))
 					hoverFound = {t: TFun({args: chosenArgs, ret: t}), p: p, e: TypeFunctions.mk(TNew(c, tl, []), t, p), isQualified: true,
 						wt: withType};
-				TypeFunctions.mk(TNew(c, tl, r.el), t, p);
+				TypeFunctions.mk(TNew(c, tl, call.args), t, p);
 			case TAbstract(a, atl) if (TypeFunctions.hasMeta(":multiType", a.meta)):
 				// A @:multiType abstract (Map) picks a concrete implementation by unifying the key type
 				// against each @:to cast's key-parameter constraint, then constructs that type. The

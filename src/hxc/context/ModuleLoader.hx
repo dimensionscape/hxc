@@ -1304,7 +1304,8 @@ class ModuleLoader {
 				if (ctx != null && ctx.platformConfig.supportsOverload) {
 					TypeFunctions.addClassFieldFlag(cf, CfOverload);
 				} else if (cf.name == "new") {
-					if (ctx != null) ctx.addDiagnostic("Invalid modifier: overload on constructor", overloadPos);
+					// Reported while the class builds, ahead of the duplicate it leaves.
+					if (ctx != null) ctx.deferFieldDiagnostic(c, "Invalid modifier: overload on constructor", overloadPos);
 					else throw new ContextError("Invalid modifier: overload on constructor", overloadPos);
 				} else {
 					TypeFunctions.addClassFieldFlag(cf, CfOverload);

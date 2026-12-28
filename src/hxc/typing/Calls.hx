@@ -15,6 +15,9 @@ import hxc.typing.AccessKind;
 import hxc.typing.FieldAccess;
 import hxc.typing.Matcher.Match;
 
+/** What unifyFieldCall settles on. **/
+typedef FieldCall = {cf:TClassField, tf:T, args:Array<TExpr>, call:Void->TExpr};
+
 class Calls {
 	static function checkAbstractCallWrite(ctx:TyperContext, receiver:TExpr, fa:FieldAccess, p:Position):Void {
 		var cf = fa.field;
@@ -845,64 +848,16 @@ class Calls {
 		// bare `super` expression.
 		if (sup == null) throw new TypingError("Current class does not have a super", p);
 		var c = sup.c;
-		// Type the super constructor's body first so an unannotated parameter is inferred from the body
-		// (binding its monomorph to the class parameter) before the call arguments unify; otherwise the
-		// argument binds the shared signature monomorph to the call's concrete type, and the later body
-		// typing drops the field assignment on a unification failure.
-		if (c.constructor != null && c.constructor.expr == null)
-			TypeFields.forceFieldBody(ctx.com, c, c.constructor);
-		// Super() on a compiler-written constructor is reported here too, and recorded rather than
-		// raised, so the arguments are still checked against it. The @:structInit one is materialized on
-		// demand in hxc, so ask for it before reading its meta.
-		Typer.ensureStructInitCtorFor(ctx, c);
-		if (c.constructor != null && TypeFunctions.hasMeta(":compilerGenerated", c.constructor.meta))
+		var cf = Typer.constructorField(ctx, c);
+		if (cf == null) throw new TypingError(hxc.core.Globals.sTypePath(c.path) + " does not have a constructor", p);
+		// super() on a compiler-written constructor is reported here too, and recorded rather than raised,
+		// so the arguments are still checked against it.
+		if (TypeFunctions.hasMeta(":compilerGenerated", cf.meta))
 			ctx.com.addDiagnostic(hxc.core.Globals.sTypePath(c.path) + " does not have a constructor", p);
-		// The super constructor resolves through overloads, trying every @:overload variant. Gather the
-		// constructor signatures (primary + overloads, walking up and applying the super's type
-		// params) and try each, first success wins (like typeNew's overload retry).
-		var ctorTypes = Typer.findConstructorTypes(ctx, c, sup.params);
-		if (ctorTypes.length == 0) ctorTypes = [TFun({args: [], ret: ctx.com.basic.tvoid})];
-		var r:Dynamic = null;
-		var firstError:Null<Dynamic> = null;
-		// A hover answered from the arguments takes the constructor candidate's @param doc.
-		var ctorField = Typer.superConstructor(c);
-		inline function candidate(i:Int):Null<TClassField>
-			return ctorField == null ? null : i == 0 ? ctorField : ctorField.overloads[i - 1];
-		var outerHover = Typer.hoverFound;
-		var firstFailCf:Null<TClassField> = null;
-		var idx = -1;
-		for (ctorType in ctorTypes) {
-			idx++;
-			var sig = switch (TypeFunctions.follow(ctorType)) {
-				case TFun(s): s;
-				case _: {args: [], ret: ctx.com.basic.tvoid};
-			};
-			try {
-				// restores ONLY the monomorphs registered in ctx.monomorphs.perfunction, by identity. A
-				// journal that rolls back every mono the attempt touched also undoes bindings made while
-				// typing a CALLEE's body: forcing an abstract's inline _new inside a failing
-				// super-constructor candidate left both of its synthetic casts on unbound monomorphs.
-				r = TypeUnification.withRegisteredMonoRollback(ctx.monomorphs, function() return unifyCallArgs(ctx, el, sig.args, sig.ret, p));
-				Typer.augmentHoverArgDoc(candidate(idx), outerHover);
-				break;
-			} catch (dr:hxc.compiler.DisplayXml.DisplayRaised) {
-				Typer.augmentHoverArgDoc(candidate(idx), outerHover);
-				throw dr;
-			} catch (e:hxc.core.TypeUnification.UnifyError) {
-				if (firstFailCf == null && Typer.hoverFound != outerHover) firstFailCf = candidate(idx);
-				if (firstError == null) firstError = e;
-			} catch (e:TypingError) {
-				if (firstFailCf == null && Typer.hoverFound != outerHover) firstFailCf = candidate(idx);
-				if (firstError == null) firstError = e;
-			}
-		}
-		if (r == null) {
-			if (firstFailCf != null) Typer.augmentHoverArgDoc(firstFailCf, outerHover);
-			throw (firstError != null ? firstError : new TypingError("No matching super constructor overload", p));
-		}
 		// The TSuper node sits at the `super` identifier (sp), the call at p.
 		var superExpr = TypeFunctions.mk(TConst(TSuper), TInst(c, sup.params), sp);
-		return TypeFunctions.mk(TCall(superExpr, r.el), ctx.com.basic.tvoid, p);
+		var fcc = unifyFieldCall(ctx, FieldAccessTools.create(superExpr, cf, FHInstance(c, sup.params), false, p), el, p);
+		return TypeFunctions.mk(TCall(superExpr, fcc.args), ctx.com.basic.tvoid, p);
 	}
 
 	// A final optional `?p:haxe.PosInfos` the caller omits is filled with the call-site position info.
@@ -1277,6 +1232,12 @@ class Calls {
 	}
 
 	static function callFieldAccess(ctx:TyperContext, fa:FieldAccess, el:Array<Expr>, p:Position, ?withType:WithType, forceInline = false, forcePos:Null<Position> = null, ?elTyped:Array<TExpr>):TExpr {
+		return unifyFieldCall(ctx, fa, el, p, withType, forceInline, forcePos, elTyped).call();
+	}
+
+	// The candidate the call resolves to, with its typed arguments and the call still to make. A
+	// construction and a super call only take the arguments from it.
+	public static function unifyFieldCall(ctx:TyperContext, fa:FieldAccess, el:Array<Expr>, p:Position, ?withType:WithType, forceInline = false, forcePos:Null<Position> = null, ?elTyped:Array<TExpr>):FieldCall {
 		if (elTyped == null) elTyped = [];
 		// An unhinted parameter's type is inferred from the body; force the body before argument
 		// unification so the signature is complete. Only an open signature forces it, which keeps
@@ -1314,7 +1275,7 @@ class Calls {
 			case _: null;
 		};
 		// Each failed candidate: the overload field, its rendered error, and the error position.
-		var failures:Array<{cf:TClassField, msg:String, pos:Position, depth:Int, ?chain:Array<{message:String, pos:Position, ?depth:Int}>}> = [];
+		var failures:Array<{cf:TClassField, msg:String, pos:Position, depth:Int, ?chain:Array<{message:String, pos:Position, ?depth:Int}>, ?src:TypingError}> = [];
 		// With several candidates an argument error must RAISE so the next overload is tried: a lambda
 		// body error inside a block would otherwise be recorded as a batch diagnostic and the first
 		// candidate would win with a poisoned result. Trial diagnostics roll back per attempt.
@@ -1333,8 +1294,8 @@ class Calls {
 		}
 		// A single `overload` candidate is checked before it is tried.
 		if (!multi && TypeFunctions.hasClassFieldFlag(fa.field, CfOverload)) maybeCheckAccess(candidates[0]);
-		var successes:Array<Overloads.OverloadCandidate<{expr:Void->TExpr, hover:Null<Dynamic>}>> = [];
-		var chosen:Null<Void->TExpr> = null;
+		var successes:Array<Overloads.OverloadCandidate<{call:FieldCall, hover:Null<Dynamic>}>> = [];
+		var chosen:Null<FieldCall> = null;
 		// While overload candidates are being tried, a display answer is not raised - it is STORED per
 		// candidate and only the one belonging to the candidate resolution PICKS is committed.
 		// Otherwise a candidate that goes on to fail on its argument count still gets to name the
@@ -1370,7 +1331,7 @@ class Calls {
 				// type before the chosen one inlines. The candidate the call's type with the candidate's
 				// parameters instantiated, its typed arguments, and the call to make. scopes its rollback
 				// to the monomorphs REGISTERED on this context, not to everything the attempt touched.
-				var r = TypeUnification.withRegisteredMonoRollback(ctx.monomorphs, function():{call:Void->TExpr, tf:T, args:Array<TExpr>} {
+				var r = TypeUnification.withRegisteredMonoRollback(ctx.monomorphs, function():FieldCall {
 					var fa2 = FieldAccessTools.create(fa.on, cf, fa.host, fa.isInline, fa.pos);
 					var mono = monomorphizeParamsWith(ctx, cf, callFieldExpr(ctx, fa2), fa2);
 					var ce = mono.expr;
@@ -1385,7 +1346,7 @@ class Calls {
 								case t: t;
 							};
 							var callArgs = elTyped.length == 0 ? r.el : elTyped.concat(r.el);
-							{tf: ce.type, args: callArgs, call: function():TExpr {
+							{cf: cf, tf: ce.type, args: callArgs, call: function():TExpr {
 								var ce2 = ce;
 								var faCall = genericFieldAccess(ctx, fa2, cf, mono.monos, tfunc, p, withType);
 								if (faCall != fa2) ce2 = FieldAccessTools.getFieldExpr(faCall, FCall);
@@ -1403,16 +1364,16 @@ class Calls {
 							throw new TypingError(hxc.core.TPrinting.sTypeStr(ce.type) + " cannot be called", p);
 						case _:
 							var e = callExpr(ctx, ce, el, p);
-							{tf: ce.type, args: [], call: function():TExpr return e};
+							{cf: cf, tf: ce.type, args: [], call: function():TExpr return e};
 					}
 				});
 				if (multi) ctx.com.raiseTypingErrors = oldRaise;
 				if (!overloadProper) {
 					hxc.typing.Typer.augmentHoverArgDoc(cf, outerHover);
-					chosen = r.call;
+					chosen = r;
 					break;
 				}
-				successes.push({cf: cf, tf: r.tf, args: r.args, payload: {expr: r.call, hover: hxc.typing.Typer.hoverFound}});
+				successes.push({cf: cf, tf: r.tf, args: r.args, payload: {call: r, hover: hxc.typing.Typer.hoverFound}});
 			} catch (e:UnifyError) {
 				restore();
 				if (multi) {
@@ -1441,7 +1402,7 @@ class Calls {
 						throw new TypingError(u.message, u.pos, u.depth);
 					}
 				}
-				failures.push({cf: cf, msg: e.message, pos: e.pos == null ? p : e.pos, depth: e.depth, chain: e.callChain});
+				failures.push({cf: cf, msg: e.message, pos: e.pos == null ? p : e.pos, depth: e.depth, chain: e.callChain, src: e});
 			} catch (dr:hxc.compiler.DisplayXml.DisplayRaised) {
 				// A display answer raised from the arguments leaves augmented with this candidate.
 				restore();
@@ -1455,7 +1416,7 @@ class Calls {
 			}
 		}
 		if (multi) hxc.typing.Typer.overloadArgsDepth--;
-		if (chosen != null) return chosen();
+		if (chosen != null) return chosen;
 		// The chosen candidate's stored answer is the one that is committed, augmented with the candidate
 		// it
 		// came from.
@@ -1470,7 +1431,7 @@ class Calls {
 		if (reduced.length == 1) {
 			maybeCheckAccess(reduced[0].cf);
 			commit(reduced[0].payload.hover, reduced[0].cf);
-			return reduced[0].payload.expr();
+			return reduced[0].payload.call;
 		}
 		if (reduced.length > 1) {
 			ctx.com.addDiagnostic("Ambiguous overload, candidates follow", p);
@@ -1478,7 +1439,7 @@ class Calls {
 			for (s in reduced)
 				ctx.com.addDiagnostic("... " + hxc.core.TPrinting.sType(pctx, s.tf), s.cf.namePos, 1);
 			commit(reduced[0].payload.hover, reduced[0].cf);
-			return reduced[0].payload.expr();
+			return reduced[0].payload.call;
 		}
 		// Nothing resolved: the answer a candidate reached is still the only one there is.
 		commit(firstFailHover, firstFailCf);
@@ -1496,7 +1457,8 @@ class Calls {
 		// call to the same field with no arguments, the field typed as (Dynamic...) -> Dynamic over the
 		// arguments written, and the call itself Dynamic at the call's own position. A display file
 		// holding one bad call still answers the request, and the block around it types Dynamic.
-		if (!multi && ctx.com.ignoreError()) return failFun(fa, p);
+		if (!multi && ctx.com.ignoreError())
+			return {cf: fa.field, tf: TypeFunctions.tDynamic, args: [], call: function():TExpr return failFun(fa, p)};
 		if (distinct.length == 1) {
 			// The one candidate's error is raised as it came, chain included: a macro's uncaught exception
 			// in
