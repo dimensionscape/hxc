@@ -15,12 +15,12 @@ class CppGen {
 		CppScriptable.resetInterfaceSlots();
 		// Interface method slots are numbered in REVERSE com.types order, each interface assigning its
 		// methods' slots on first sight. The class loop below runs forward, so pre-assign the slots in
-		// reverse order here.
+		// reverse order here. A private interface takes no slot: its dispatch class is never written.
 		if (com.defines.rawDefined("scriptable")) {
 			var rev = com.types.copy();
 			rev.reverse();
 			for (mt in rev) switch (mt) {
-				case TClassDecl(c) if (shouldEmit(c) && TypeFunctions.hasClassFlag(c, CInterface) && !TypeFunctions.hasMeta(":nativeGen", c.meta)):
+				case TClassDecl(c) if (shouldEmit(c) && TypeFunctions.hasClassFlag(c, CInterface) && !c.isPrivate && !TypeFunctions.hasMeta(":nativeGen", c.meta)):
 					for (f in CppScriptable.allVirtualFunctions(c)) CppScriptable.cppGetInterfaceSlot(CppTypeText.keywordRemap(f.name));
 				case _:
 			}
