@@ -971,9 +971,9 @@ class Compiler {
 
 		// Nothing to compile, no macros to run, no commands: exit after argument handling, so `-version`
 		// works without a std. The accumulated messages (the -version info line) still print.
-		if (mainClass == null && extraClasses.length == 0 && ctx.initMacros.length == 0
-			&& cmds.length == 0 && !helpTables && !namedARoot
-			&& ctx.displaySpec == null) {
+		var nothingToType = mainClass == null && extraClasses.length == 0 && ctx.initMacros.length == 0
+			&& !namedARoot && ctx.displaySpec == null;
+		if (nothingToType && cmds.length == 0 && !helpTables) {
 			// The gate is "the compile roots are only Std and typing is not forced", and it does not look at
 			// the target - a bare target flag prints the usage screen and never loads the std it just added.
 			// An argument that already did its job exits quietly instead.
@@ -1049,6 +1049,12 @@ class Compiler {
 		// -D no-deprecation-warnings disables WDeprecated globally.
 		if (ctx.defines.rawDefined("no_deprecation_warnings"))
 			ctx.warningOptions.unshift([{warning: hxc.core.WarningList.Warning.WDeprecated, mode: hxc.core.WarningList.WarningMode.WMDisable}]);
+		// Commands and help tables need no types: the std is not loaded and no output is written.
+		if (nothingToType) {
+			if (!noOutput) runCommands(ctx, cmds);
+			reportAtEnd(ctx);
+			return;
+		}
 		// The class path and the defines are logged right before the core types load. The defines are
 		// walked in key order, and a define whose value is "1" prints as its bare name.
 		if (ctx.verbose) {
@@ -1752,12 +1758,8 @@ class Compiler {
 				}
 				tInterp();
 			}
-			// --cmd commands run in order after a successful compile; a `cd ` command changes the working
-			// directory, any other spawns a shell command.
-			if (!noOutput) for (c in cmds) {
-				var r = runCommand(ctx, c);
-				if (r != 0) throw "Command failed with error " + r;
-			}
+			// --cmd commands run in order after a successful compile.
+			if (!noOutput) runCommands(ctx, cmds);
 			if (ctx.displaySpec == null) cacheContext();
 		} catch (mj:hxc.context.DisplayJson.JsonDisplayOutput) {
 			// Sending a json result raises a completion answer, so a macro that sent one ends the request
@@ -1862,6 +1864,10 @@ class Compiler {
 		// and any --cmd. A clean run and an uncaught interp exception both reach here, so a deferred
 		// warning follows the program's own output rather than preceding it. Compile errors abort earlier
 		// via abortWithMessage and flush there.
+		reportAtEnd(ctx);
+	}
+
+	static function reportAtEnd(ctx:Context):Void {
 		flushPendingMessages(ctx);
 		if (hxc.core.Timer.measureTimes) {
 			hxc.core.Timer.closeTimes();
@@ -1977,6 +1983,13 @@ class Compiler {
 		}
 		out.add(rest);
 		return out.toString();
+	}
+
+	static function runCommands(ctx:Context, cmds:Array<String>):Void {
+		for (c in cmds) {
+			var r = runCommand(ctx, c);
+			if (r != 0) throw "Command failed with error " + r;
+		}
 	}
 
 	public static function runCommand(ctx:Context, cmd:String):Int {
