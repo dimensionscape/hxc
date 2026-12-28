@@ -214,7 +214,7 @@ class TypeResolve {
 		var savedMod = ctx.currentModule;
 		ctx.currentModule = init.m;
 		try {
-			initDecl(ctx, slot.mt, slot.decl, slot.pos);
+			initDecl(ctx, slot.mt, slot.patchedDecl(ctx), slot.pos);
 			init.builtBefore.push(Context.pathKey(slot.c.path));
 		} catch (dc:hxc.compiler.DisplayXml.ToplevelCompletion) {
 			slot.finish();
@@ -259,7 +259,7 @@ class TypeResolve {
 		var savedMod = ctx.currentModule;
 		ctx.currentModule = init.m;
 		try {
-			initDecl(ctx, slot.mt, slot.decl, slot.pos);
+			initDecl(ctx, slot.mt, slot.patchedDecl(ctx), slot.pos);
 			init.builtBefore.push(Context.pathKey(c.path));
 		} catch (e:Dynamic) {
 			ctx.currentModule = savedMod;
@@ -2646,13 +2646,19 @@ private class ClassSlot {
 	public var pos:Position;
 	public var started:Bool = false;
 	var finished:Bool = false;
+	var patches:Int;
 
 	public function new(init:ModuleInit, mt:ModuleType, c:TClass, decl:TypeDef, pos:Position) {
+		this.patches = init.ctx.typePatches.length;
 		this.init = init;
 		this.mt = mt;
 		this.c = c;
 		this.decl = decl;
 		this.pos = pos;
+	}
+
+	public function patchedDecl(ctx:Context):TypeDef {
+		return decl = hxc.context.ModuleLoader.patchBeforeBuild(ctx, c, decl, patches);
 	}
 
 	public function finish():Void {
@@ -2662,3 +2668,4 @@ private class ClassSlot {
 		init.slotDone();
 	}
 }
+

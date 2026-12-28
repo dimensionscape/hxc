@@ -259,12 +259,13 @@ class ModuleLoader {
 		return acc;
 	}
 
-	static function applyTypePatches(ctx:Context, path:Path, meta:Metadata, ?fields:Array<ClassField>):{meta:Metadata, fields:Array<ClassField>} {
-		if (ctx.typePatches.length == 0) return {meta: meta, fields: fields};
+	static function applyTypePatches(ctx:Context, path:Path, meta:Metadata, ?fields:Array<ClassField>, from:Int = 0):{meta:Metadata, fields:Array<ClassField>} {
+		if (ctx.typePatches.length <= from) return {meta: meta, fields: fields};
 		function samePath(a:Path, b:Path):Bool return a.name == b.name && sameArray(a.pack, b.pack);
 		var classMeta = meta;
 		var result = fields;
-		for (patch in ctx.typePatches) {
+		for (i in from...ctx.typePatches.length) {
+			var patch = ctx.typePatches[i];
 			if (!samePath(path, patch.path)) continue;
 			if (patch.field == null) {
 				classMeta = classMeta.concat(patch.meta);
@@ -294,6 +295,28 @@ class ModuleLoader {
 			result = next;
 		}
 		return {meta: classMeta, fields: result};
+	}
+
+	// A class is patched when it is BUILT. String, Array, haxe.EnumTools and haxe.Exception are loaded
+	// before the first --macro runs, and they build after the last one, so what those macros added since
+	// the class was created still applies.
+	public static function patchBeforeBuild(ctx:Context, c:TClass, decl:TypeDef, from:Int):TypeDef {
+		if (ctx.typePatches.length <= from) return decl;
+		return switch (decl) {
+			case EClass(d):
+				var path = switch (c.kind) { case KAbstractImpl(a): a.path; case _: c.path; };
+				var patch = applyTypePatches(ctx, path, [], d.dData, from);
+				if (patch.meta.length == 0 && patch.fields == d.dData) return decl;
+				c.meta = c.meta.concat(patch.meta);
+				var patched = EClass({dName: d.dName, dDoc: d.dDoc, dParams: d.dParams, dMeta: d.dMeta.concat(patch.meta), dFlags: d.dFlags, dData: patch.fields});
+				var key = Context.pathKey(c.path);
+				var entry = ctx.declOfType.get(key);
+				if (entry != null) ctx.declOfType.set(key, {decl: patched, pos: entry.pos});
+				if (patch.fields != d.dData) rebuildFields(c, patch.fields, ctx);
+				patched;
+			case _:
+				decl;
+		};
 	}
 
 	// Restore cached module imports without replacing existing types; import-only declarations append
