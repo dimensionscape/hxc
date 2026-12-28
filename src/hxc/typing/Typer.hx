@@ -294,14 +294,15 @@ class Typer {
 	// Implicit abstract conversion. The search is recursive: a declarative from/to type can expose a nested
 	// runtime cast field.
 	static function tryAbstractCast(ctx:TyperContext, e:TExpr, t:T, p:Position):Null<TExpr> {
-		try return abstractCastLoop(ctx, e, t, e.type, [], p) catch (_:NotFound) return null;
+		try return abstractCastLoop(ctx, e, t, t, e.type, [], p) catch (_:NotFound) return null;
 	}
 
 	// Null protocol: null means "no implicit cast applies", exactly what the NotFound throws meant.
 	// makeAbstractCast can still raise NotFound (impl-less abstract, macro recursion probe), so the
 	// try/catch stays around it and around the whole loop at the caller; only the finder misses and
 	// the fall-throughs stop throwing.
-	static function abstractCastLoop(ctx:TyperContext, e:TExpr, tleft:T, tright:T, stack:Array<{l:T, r:T}>, p:Position):Null<TExpr> {
+	// `t` is the type asked for. The converted value has that type however deep the search went.
+	static function abstractCastLoop(ctx:TyperContext, e:TExpr, t:T, tleft:T, tright:T, stack:Array<{l:T, r:T}>, p:Position):Null<TExpr> {
 		for (s in stack)
 			if (TypeUnification.fastEq(tleft, s.l) && TypeUnification.fastEq(tright, s.r))
 				return null;
@@ -311,25 +312,25 @@ class Typer {
 			case [TAbstract(a1, tl1), TAbstract(a2, tl2)]:
 				var found = TypeUnification.findToFrom(uctx, e.type, tleft, a2, tl2, a1, tl1);
 				if (found == null) return null;
-				return makeAbstractCast(ctx, found.a, found.tl, found.castField, e, tleft, p);
+				return makeAbstractCast(ctx, found.a, found.tl, found.castField, e, t, p);
 			case [TAbstract(a, tl), _]:
 				var ff = TypeUnification.findFromOpt(uctx, e.type, a, tl);
 				if (ff != null)
-					try return makeAbstractCast(ctx, a, tl, ff, e, tleft, p) catch (_:NotFound) {}
+					try return makeAbstractCast(ctx, a, tl, ff, e, t, p) catch (_:NotFound) {}
 				for (tc in a.from) {
 					var tnext = TypeFunctions.applyParams(a.params, tl, tc);
 					if (!TypeUnification.typeIseqDefault(tnext, tleft))
-						return abstractCastLoop(ctx, e, tnext, tright, stack2, p);
+						return abstractCastLoop(ctx, e, t, tnext, tright, stack2, p);
 				}
 				return null;
 			case [_, TAbstract(a, tl)]:
 				var ft = TypeUnification.findToOpt(uctx, tleft, a, tl);
 				if (ft != null)
-					try return makeAbstractCast(ctx, a, tl, ft, e, tleft, p) catch (_:NotFound) {}
+					try return makeAbstractCast(ctx, a, tl, ft, e, t, p) catch (_:NotFound) {}
 				for (tc in a.to) {
 					var tnext = TypeFunctions.applyParams(a.params, tl, tc);
 					if (!TypeUnification.typeIseqDefault(tnext, tright))
-						return abstractCastLoop(ctx, e, tleft, tnext, stack2, p);
+						return abstractCastLoop(ctx, e, t, tleft, tnext, stack2, p);
 				}
 				return null;
 			case _:
