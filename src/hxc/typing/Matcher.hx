@@ -603,20 +603,19 @@ class PatternMaker {
 		}
 		// An ident that typed to a non-pattern value (e.g. a same-named local) or failed to type is
 		// resolved as a field of the subject's module type (an enum-abstract constant), and only captures
-		// when that fails too. The probe is speculative: diagnostics it records roll back unless it yields
-		// a pattern.
-		var diagBefore = pctx.ctx.com.diagnostics.length;
+		// when that fails too. What this probe would report on the name raises instead, and leaves no trace
+		// of itself.
+		var oldSpan = pctx.ctx.com.catchErrorsSpan;
 		try {
 			var mt = TypeFunctions.moduleTypeOfType(t);
 			var emt = TexprTools.makeTypeExpr(mt, p);
-			// This probe runs with the report mode off, so a miss raises into the catch below rather than
-			// recording `Enum<E> has no field x` for every capture name.
-			var acc = Fields.typeField(pctx.ctx, emt, i, p, MGet, WithTypeTools.value, true, true);
-			var pat = checkTyped(Typer.accGet(pctx.ctx, acc));
+			pctx.ctx.com.catchErrorsSpan = p;
+			var e = Typer.accGet(pctx.ctx, Fields.typeField(pctx.ctx, emt, i, p, MGet, WithTypeTools.value, true, true));
+			pctx.ctx.com.catchErrorsSpan = oldSpan;
+			var pat = checkTyped(e);
 			if (pat != null) return answerDisplay(pat);
-		} catch (_:Dynamic) {}
+		} catch (_:Dynamic) pctx.ctx.com.catchErrorsSpan = oldSpan;
 		hxc.parser.Parser.displaySuppressed = savedSuppressed;
-		if (pctx.ctx.com.diagnostics.length > diagBefore) pctx.ctx.com.diagnostics.resize(diagBefore);
 		// Anything that is not a lower-case identifier (an uppercase name, a $-ident) is not a capture;
 		// generated-local and `_` prefixes are excluded.
 		if (i.length > 0 && !hxc.ast.Ast.isLowerIdent(i) && i.charCodeAt(0) != "`".code && i.charCodeAt(0) != "_".code) {
