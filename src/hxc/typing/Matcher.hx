@@ -492,7 +492,7 @@ class PatternMaker {
 			case TAbstract(a, _): TAbstract(a, [TypeFunctions.mkMono()]);
 			case other: other;
 		};
-		unify(ctx, tcl, t, p);
+		unifyRecord(ctx, tcl, t, p);
 	}
 
 	// A typed value pattern may be wrapped by an implicit abstract cast (e.g. an enum-abstract value whose
@@ -512,7 +512,9 @@ class PatternMaker {
 	static function handleIdent(pctx:PatternContext, t:T, i:String, p:Position):PatKind {
 		function checkTyped(e:TExpr):Null<PatKind> {
 			return switch (skipValue(pctx.ctx, e).expr) {
-				case TConst(ct): unify(pctx.ctx, e.type, t, p); PatConstructor(Constructor.make(ConConst(ct), p), []);
+				// The mismatch is recorded, not raised, so the pattern stands and the next case is checked
+				// too.
+				case TConst(ct): unifyRecord(pctx.ctx, e.type, t, p); PatConstructor(Constructor.make(ConConst(ct), p), []);
 					case TField(_, FEnum(en, ef)):
 						hxc.filters.DeprecationCheck.checkEnumUse(pctx.ctx, en, ef, p);
 						switch (TypeFunctions.follow(e.type)) {
@@ -521,14 +523,14 @@ class PatternMaker {
 								throw new TypingError("Invalid match: Not enough patterns", matchSubjectPos == null ? ef.pos : matchSubjectPos);
 						case _:
 					}
-					unify(pctx.ctx, e.type, t, p); PatConstructor(Constructor.make(ConEnum(en, ef), p), []);
+					unifyRecord(pctx.ctx, e.type, t, p); PatConstructor(Constructor.make(ConEnum(en, ef), p), []);
 				// A static is a constant pattern only when it is a read-only VAR; any other field is a bad
 				// pattern ("Only inline or read-only (default, never) fields can be used as a pattern"), which
 				// handleIdent turns into a CAPTURE. Taking every static would make `case macro $i{foo}` match
 				// the enclosing macro method named foo instead of binding foo as the String the reified CIdent
 				// carries.
 				case TField(_, FStatic(c, cf)) if (cf.kind.match(Var({write: AccNever}))):
-					unify(pctx.ctx, e.type, t, p); PatConstructor(Constructor.make(ConStatic(c, cf), p), []);
+					unifyRecord(pctx.ctx, e.type, t, p); PatConstructor(Constructor.make(ConStatic(c, cf), p), []);
 				case TTypeExpr(mt): unifyTypePattern(pctx.ctx, mt, t, p); PatConstructor(Constructor.make(ConTypeExpr(mt), p), []);
 				case _: null;
 			};
@@ -2001,11 +2003,8 @@ class TexprConverter {
 				// Only a run-time-finite subject (a true enum or Bool) can drop its default branch; an enum
 				// abstract is compile-time finite, so a runtime value can be out of range and a user
 				// default must be kept.
-				var runtimeFinite = switch (TypeFunctions.follow(effT)) {
-					case TEnum(_, _): true;
-					case TAbstract(a, _) if (a.path.pack.length == 0 && a.path.name == "Bool"): true;
-					case _: false;
-				};
+				var finiteness = finitenessOf(effT);
+				var runtimeFinite = finiteness == FRunTimeFinite;
 				function reportUnmatched():Void {
 					var s = if (unmatched == null || unmatched.length == 0) "_" else {
 						hxc.core.StringSort.sort(unmatched);
@@ -2029,11 +2028,7 @@ class TexprConverter {
 						// C(Postfix): ..;` would read as leaving C(_) unmatched even though {Prefix,
 						// Postfix} exhausts the argument.
 						var subT = effectiveSubjectType(sub, subCases);
-						var subRuntimeFinite = switch (TypeFunctions.follow(subT)) {
-							case TEnum(_, _): true;
-							case TAbstract(a, _) if (a.path.pack.length == 0 && a.path.name == "Bool"): true;
-							case _: false;
-						};
+						var subRuntimeFinite = finitenessOf(subT) == FRunTimeFinite;
 						// Coverage is asked only where the answer counts. For an enum abstract it would force
 						// the implementation's statics here, before the conversion reaches that switch.
 						var subComplete = subRuntimeFinite && {
@@ -2081,7 +2076,6 @@ class TexprConverter {
 				// (Int, String, Array, anons, instances, type parameters) is Infinite. Keying on a missing
 				// NULLARY constructor instead would let a statement `switch(e) { case A: }` whose unmatched
 				// constructors all carry arguments compile clean.
-				var finiteness = finitenessOf(effT);
 				var unmatchedEmpty = unmatched == null || unmatched.length == 0;
 				// An Infinite subject in statement position is silent, so any finite one with something
 				// unmatched reports. The finiteness is the SUBJECT's, not whether a NULLARY constructor is
@@ -2172,10 +2166,7 @@ class TexprConverter {
 					// drops the same way). A merely default-less switch (a String subject falling through) must
 					// not be marked: downstream analysis would treat it as always-terminating and drop the
 					// fall-through code.
-					var compileTimeFinite = complete && switch (TypeFunctions.follow(effT)) {
-						case TAbstract(a, _): a.impl != null && a.isEnum;
-						case _: false;
-					};
+					var compileTimeFinite = complete && finiteness == FCompileTimeFinite;
 					if ((droppedCompleteDefault || compileTimeFinite) && defE == null)
 						swSubject = TypeFunctions.mk(TMeta({name: ":exhaustive", params: [], pos: dt.pos}, swSubject), swSubject.type, swSubject.pos);
 					TypeFunctions.mk(TSwitch(swSubject, swCases, defE), tSwitch, dt.pos);
