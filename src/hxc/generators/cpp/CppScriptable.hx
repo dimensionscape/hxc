@@ -77,7 +77,7 @@ class CppScriptable {
 	static function currentVirtualFunctionsRev(clazz:TClass, baseFunctions:Array<TClassField>):Array<TClassField> {
 		var result = baseFunctions;
 		for (elem in clazz.orderedFields) {
-			switch [TypeFunctions.follow(elem.type), elem.kind] {
+			switch [TypeFunctions.followWithAbstracts(elem.type), elem.kind] {
 				case [_, Method(MethDynamic)]:
 				case [TFun(_), Method(_)]:
 					if (TypeFunctions.hasClassFieldFlag(elem, CfOverride) && Lambda.exists(result, function(e) return e.name == elem.name))
