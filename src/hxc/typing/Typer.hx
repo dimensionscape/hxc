@@ -7458,6 +7458,11 @@ class Typer {
 	// userWritten: a construction the user actually spelled. A desugaring that BUILDS one (a regex literal,
 	// an int range, an empty map) hands a type path it synthesized at the literal's own position; those are
 	// not constructions the user wrote, so they must not report their type path the way a real one does.
+	// What goes wrong is raised again by its text, so an argument that is a construction gets the name of
+	// the parameter it is for as well.
+	static function constructorCall<R>(f:Void->R):R
+		return try f() catch (e:TypingError) throw e.located();
+
 	// The constructor is called like any other field, and the one the call resolved to is checked once the
 	// arguments have unified.
 	static function unifyConstructorCall(ctx:TyperContext, c:TClass, tl:TParams, el:Array<Expr>, p:Position):Calls.FieldCall {
@@ -7465,9 +7470,11 @@ class Typer {
 		var cf = constructorField(ctx, c);
 		if (cf == null) throw new TypingError(hxc.core.Globals.sTypePath(noConstructorPath(c)) + " does not have a constructor", p);
 		var fa = hxc.typing.FieldAccess.FieldAccessTools.create(TexprTools.makeStaticThis(c, p), cf, FHInstance(c, tl), false, p);
-		var fcc = Calls.unifyFieldCall(ctx, fa, el, p);
-		Fields.checkConstructorAccess(ctx, c, fcc.cf, p);
-		return fcc;
+		return constructorCall(function() {
+			var fcc = Calls.unifyFieldCall(ctx, fa, el, p);
+			Fields.checkConstructorAccess(ctx, c, fcc.cf, p);
+			return fcc;
+		});
 	}
 
 	// The generic-class fallback: the class's own constructor is called over fresh monomorphs, which the
@@ -7631,7 +7638,7 @@ class Typer {
 								case _: {args: [], ret: ctx.com.basic.tvoid};
 							}
 					}
-					var r = Calls.unifyCallArgs(ctx, el, sig.args, sig.ret, p);
+					var r = constructorCall(function() return Calls.unifyCallArgs(ctx, el, sig.args, sig.ret, p));
 					return TypeFunctions.mk(TNew(a.impl, usedAtl, r.el), TAbstract(a, usedAtl), p);
 				}
 				var selection = resolveMultiType(ctx, a, usedAtl, p);
@@ -7658,7 +7665,7 @@ class Typer {
 				TypeFields.forceFieldBody(ctx.com, a.impl, newCf);
 				var implExpr = TexprTools.makeStaticThis(a.impl, p);
 				var fa = FieldAccessTools.create(implExpr, newCf, FHAbstract(a, atl, a.impl), false, p);
-				var call = Calls.buildCall(ctx, AKField(fa), el, withType, p, forceInline);
+				var call = constructorCall(function() return Calls.buildCall(ctx, AKField(fa), el, withType, p, forceInline));
 				// The access is checked once the arguments unify.
 				Fields.checkConstructorAccess(ctx, a.impl, newCf, p);
 				// The call, retyped as `t`.

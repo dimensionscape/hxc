@@ -16,6 +16,13 @@ class TypingError extends haxe.Exception {
 		this.pos = pos;
 		this.depth = depth;
 	}
+
+	// The same report as a plain error, from its printed form: its kind is lost.
+	public function located():TypingError {
+		var e = new TypingError(message, pos, depth);
+		e.callChain = callChain;
+		return e;
+	}
 }
 
 // unifyMin catches exactly the unification failure it produced itself and reports it; anything else

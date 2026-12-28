@@ -379,14 +379,13 @@ class Calls {
 		 */
 		function argError(msg:String, name:String, opt:Bool, pos:Position, depth:Int, ?src:TypingError):TypingError {
 			// A call error passes every enclosing call's arguments as it is, its Stack included.
-			if (src != null && Std.isOfType(src, hxc.core.TypingError.CallError)) return src;
-			if (src != null && Std.isOfType(src, hxc.core.TypingError.ModuleNotFoundError))
-				return new TypingError(msg, pos, depth);
+			if (src != null && (Std.isOfType(src, hxc.core.TypingError.CallError) || Std.isOfType(src, hxc.core.TypingError.ModuleNotFoundError)))
+				return src;
 			// A Stack error (a macro's uncaught exception with its chain) keeps every line and takes the
 			// annotation as one more Stack element, at the error's own position and without the "..."
 			// prefix, printed under the head like the rest.
 			if (src != null && src.callChain != null) {
-				var te = new TypingError(src.message, src.pos, src.depth);
+				var te = new hxc.core.TypingError.CallError(src.message, src.pos, src.depth);
 				te.callChain = src.callChain.concat([{message: "For " + (opt ? "optional " : "") + "function argument '" + name + "'", pos: src.pos}]);
 				return te;
 			}
@@ -401,14 +400,10 @@ class Calls {
 				return te;
 			}
 			if (StringTools.startsWith(msg, "error: ")) return new TypingError(msg, pos, depth);
-			// Call_error reaching here from a nested call that hxc typed eagerly.
-			if (StringTools.startsWith(msg, "Not enough arguments") || StringTools.startsWith(msg, "Too many arguments")) return new TypingError(msg, pos, depth);
 			// Raised by the multi-type resolution, which hxc runs here rather than later.
 			if (StringTools.startsWith(msg, "Type parameters of multi type abstracts must be known")) return new TypingError(msg, pos, depth);
 			if (StringTools.startsWith(msg, "Cannot use null as ternary condition")) return new TypingError(msg, pos, depth);
-			// Already annotated by an inner call; annotating twice stutters.
-			if (msg.indexOf("For function argument '") >= 0) return new TypingError(msg, pos, depth);
-			return new TypingError(msg + "\nFor " + (opt ? "optional " : "") + "function argument '" + name + "'", pos, depth);
+			return new hxc.core.TypingError.CallError(msg + "\nFor " + (opt ? "optional " : "") + "function argument '" + name + "'", pos, depth);
 		}
 		var out:Array<TExpr> = [];
 		var ei = 0, ai = 0;
@@ -541,6 +536,8 @@ class Calls {
 				var te:Null<TExpr> = null;
 				var skip = false;
 				try te = typeAgainst(a.name, a.t, el[ei]) catch (err:TypingError) {
+					// These two are no WithTypeError, so no parameter is skipped over them.
+					if (Std.isOfType(err, hxc.core.TypingError.CallError) || Std.isOfType(err, hxc.core.TypingError.ModuleNotFoundError)) throw err;
 					if (a.opt && mightSkip) {
 						skip = true;
 						skipped.push({name: a.name, msg: err.message, pos: err.pos, depth: err.depth});
@@ -1456,7 +1453,7 @@ class Calls {
 		// A single candidate (or several failing identically) raises the one error; distinct failures
 		// report each overload with its own reason (duplicates removed by message, then either the one
 		// located error or the "reasons follow" block).
-		var distinct:Array<{cf:TClassField, msg:String, pos:Position, depth:Int, ?chain:Array<{message:String, pos:Position, ?depth:Int}>}> = [];
+		var distinct:Array<{cf:TClassField, msg:String, pos:Position, depth:Int, ?chain:Array<{message:String, pos:Position, ?depth:Int}>, ?src:TypingError}> = [];
 		for (f in failures) {
 			var seen = false;
 			for (d in distinct) if (d.msg == f.msg) { seen = true; break; }
@@ -1469,10 +1466,11 @@ class Calls {
 		// holding one bad call still answers the request, and the block around it types Dynamic.
 		if (!multi && ctx.com.ignoreError())
 			return {cf: fa.field, tf: TypeFunctions.tDynamic, args: [], call: function():TExpr return failFun(fa, p)};
+		// The error of the only candidate leaves as it came. The one several candidates agree on is raised
+		// again from its text, chain included, so the argument an enclosing call was placing adds its own
+		// name to it.
+		if (!multi && distinct[0].src != null) throw distinct[0].src;
 		if (distinct.length == 1) {
-			// The one candidate's error is raised as it came, chain included: a macro's uncaught exception
-			// in
-			// an argument keeps its "Called from here" lines and the annotation the argument added.
 			var te = new TypingError(distinct[0].msg, distinct[0].pos, distinct[0].depth);
 			te.callChain = distinct[0].chain;
 			throw te;
