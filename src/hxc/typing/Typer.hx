@@ -5007,7 +5007,7 @@ class Typer {
 						throw new TypingError("Expression cannot be empty", new Position(p.file, p.min + byteOff(i) + 3, p.min + byteOff(j)));
 					try {
 						var exprStart = p.min + byteOff(i) + 3 + aposAt(i);
-						parts.push(hxc.parser.Parser.parseExprString(spaces(exprStart) + sb.toString(), p.file, defines));
+						parts.push(hxc.parser.Parser.parseExprString(spaces(exprStart) + sb.toString(), p.file, defines, false, true));
 					} catch (err:hxc.parser.ParserError) {
 						throw new TypingError(hxc.parser.ParserError.errorMsg(err.msg), err.pos);
 					}
@@ -5084,7 +5084,7 @@ class Typer {
 			// $-containing ones: the resulting constant carries the CONTENT span (quotes excluded), which
 			// downstream errors report.
 			case CString(str, SSingleQuotes) if (str != ""):
-				var te = typeExpr(ctx, formatString(str, p, null, ctx), withType);
+				var te = typeExpr(ctx, formatString(str, p, ctx.com.defines, ctx), withType);
 				// The parts start one past the literal and union their spans, so the CHAIN covers neither
 				// quote nor the gaps around an interpolation brace. Display marks the SOURCE literal and
 				// answers with what it typed to, so those positions still report String; hxc scans typed
