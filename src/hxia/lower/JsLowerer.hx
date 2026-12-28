@@ -769,6 +769,11 @@ class JsLowerer {
 				var e = render(n.kids[0]);
 				var to = castTo(typer.typeKind(n.ints[0]), e, n.kids[0].kind);
 				buf.add(to != null ? to : "$host.castTo(" + e + ", " + jsStr(typer.typeName(n.ints[0])) + ")");
+			case "CALLGLOBAL":
+				var name = strings[n.ints[0]];
+				if (!hxia.Globals.has(name, n.kids.length))
+					throw new LowerError("the global function '" + name + "' is not one a script can call here");
+				buf.add("$host.global(" + jsStr(name) + ", [" + [for (i in 0...n.kids.length) i == 0 ? render(n.kids[i]) : as(n.kids[i], hxia.Globals.argKind(name, i))].join(", ") + "])");
 			case _:
 				throw new LowerError("op '" + n.op + "' not lowered yet");
 		}

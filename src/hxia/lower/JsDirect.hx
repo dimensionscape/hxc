@@ -953,9 +953,31 @@ class JsDirect {
 			case "CALLSUPERNEW":
 				var t = types[n.ints[0]];
 				return classRef(t) + ".call(this" + comma(args(n.kids, 0, typer.argKinds(t, "new"))) + ")";
+			case "CALLGLOBAL": return callGlobal(n);
 			case _:
 				throw new LowerError("op '" + n.op + "' is not translated");
 		}
+	}
+
+	function callGlobal(n:OpNode):String {
+		var name = strings[n.ints[0]];
+		if (name == "__hxcpp_function_arg_count" && n.kids.length == 1)
+			return hostId("hxcpp.FunctionArgs") + ".count(" + args(n.kids, 0) + ")";
+		if (!hxia.Globals.has(name, n.kids.length))
+			throw new LowerError("the global function '" + name + "' is not one a script can call here");
+		var given = [for (i in 0...n.kids.length) i == 0 ? expr(n.kids[i]) : as(n.kids[i], hxia.Globals.argKind(name, i))];
+		return switch (name) {
+			case "__time_stamp": hostId("$globals") + ".stamp()";
+			case "__time_stamp_ms": "(" + hostId("$globals") + ".stamp() * 1000)";
+			case "__hxcpp_memory_get_byte": "(" + given[0] + "[" + given[1] + "] << 24 >> 24)";
+			case "__hxcpp_memory_set_byte": "(" + given[0] + "[" + given[1] + "] = " + given[2] + " & 255)";
+			case _:
+				// __hxcpp_memory_get_ui16 is getUi16 there. A whole number has 32 bits either way
+				var parts = name.substr("__hxcpp_memory_".length).split("_"), what = parts[1] == "ui32" ? "i32" : parts[1];
+				if (parts[0] == "set" && what == "ui16")
+					what = "i16";
+				hostId("$globals") + "." + parts[0] + what.charAt(0).toUpperCase() + what.substr(1) + "(" + given.join(", ") + ")";
+		};
 	}
 
 	static inline function comma(s:String):String

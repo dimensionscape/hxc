@@ -153,6 +153,7 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 			case "Sys" if (!classes.exists(name)): hxia.lower.CppStd.WebSys;
 			case "sys.io.File" if (!classes.exists(name)): hxia.lower.CppStd.WebFile;
 			case "$bytes": hxia.lower.CppStd.CppBytes;
+			case "$globals": hxia.Globals;
 			case _:
 				var c = classes.get(name);
 				if (c == null && StringTools.endsWith(name, "_Impl_"))

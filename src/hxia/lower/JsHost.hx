@@ -232,6 +232,9 @@ class JsHost implements hxia.ScriptWorld {
 
 	// $bset masks a store into a Bytes backing array; the receiver test lives here because the
 	// lowered JS cannot see the Haxe NeutralBytes class.
+	public function global(name:String, args:Array<Dynamic>):Dynamic
+		return hxia.Globals.call(name, args);
+
 	public function isBytes(o:Dynamic):Bool
 		return Std.isOfType(o, hxia.interp.NeutralBytes);
 
