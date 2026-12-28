@@ -7613,7 +7613,7 @@ class Typer {
 					case WithType(_, FunctionArgument(_)): true;
 					case _: false;
 				};
-				if (expectedOpen && TypeFunctions.hasMono(selector)) {
+				function checkKnown():Void if (expectedOpen && TypeFunctions.hasMono(selector)) {
 					var at = TypeFunctions.applyParams(a.params, usedAtl, a.thisType);
 					throw new TypingError("Type parameters of multi type abstracts must be known (for " + hxc.core.TPrinting.sTypeStr(at) + ")", p);
 				}
@@ -7634,8 +7634,10 @@ class Typer {
 							}
 					}
 					var r = constructorCall(function() return Calls.unifyCallArgs(ctx, el, sig.args, sig.ret, p));
+					checkKnown();
 					return TypeFunctions.mk(TNew(a.impl, usedAtl, r.el), TAbstract(a, usedAtl), p);
 				}
+				checkKnown();
 				var selection = resolveMultiType(ctx, a, usedAtl, p);
 				// The cast call takes the receiver plus the full constructor argument list: TNew is typed
 				// against _new (padding omitted optionals with nulls) and the abstract-cast filter appends
