@@ -11,5 +11,6 @@
 	"cli-nothing-to-compile/next-full-then-empty": "The usage screen carries hxc's own copyright line.",
 	"cli-nothing-to-compile/next-two-empty-batches": "The usage screen carries hxc's own copyright line.",
 	"cli-nothing-to-compile/target-without-no-output": "The usage screen carries hxc's own copyright line.",
+	"cpp-emit/how-a-script-passes-each-type": "hxc writes no script glue for two of the methods, pointers and references, since theirs does not compile. The slots after them move up.",
 	"macro-api/eval-ssl-key-error-codes": "hxc builds against mbedTLS 3.6, which reports these key errors with different codes and text than mbedTLS 2.28."
 }

@@ -169,3 +169,36 @@ class P {
 Base: size i
   overrides: size 1
   throws: Base.new has a native type in its signature, so a script can not call it
+
+# The conformance suite's cpp-emit/how-a-script-passes-each-type. Haxe's table is the same but for pointers and
+# references, which it lists between calls and objects.
+--- a-method-of-each-type + -dce no --macro Glue.print('T')
+typedef F64 = cpp.Float64;
+abstract AF(cpp.Float64) from cpp.Float64 to cpp.Float64 {}
+abstract AS(String) from String to String {}
+abstract ASingle(Single) from Single {}
+enum abstract EF(Float) from Float to Float { var A = 1.5; }
+enum abstract EB(Bool) to Bool { var C = true; }
+@:structAccess @:native("Pod") extern class Pod { var x:Int; }
+interface I { function both(f:cpp.Float64, s:Single):Single; }
+class T<X, Y:String> implements I {
+	public function new() {}
+	public function f64(a:cpp.Float64, ?b:cpp.Float64, c:Null<cpp.Float64>):cpp.Float64 return a;
+	public function f32(a:cpp.Float32, ?b:cpp.Float32, c:Null<cpp.Float32>):cpp.Float32 return a;
+	public function single(a:Single, ?b:Single, c:Null<Single>):Single return a;
+	public function float(a:Float, ?b:Float, c:Null<Float>):Float return a;
+	public function named(a:F64, b:AF, c:EF, d:ASingle):F64 return a;
+	public function strings(a:AS, ?c:String, d:Null<String>, ?e:AS):AS return a;
+	public function ints(a:cpp.Int8, b:cpp.Int16, c:cpp.Int32, d:cpp.Int64, e:cpp.UInt8, f:cpp.UInt16, g:cpp.UInt32, h:cpp.UInt64, i:Int):cpp.UInt32 return g;
+	public function rest(a:cpp.Int32, b:haxe.Int64, c:UInt, d:cpp.Char, e:cpp.SizeT, f:EB, g:Bool, ?h:Bool):cpp.Int32 return a;
+	public function calls(a:cpp.Function<Int->Int, cpp.abi.Abi>, b:cpp.Callable<cpp.Float64->Void>):cpp.Callable<Int->Int> return a;
+	public function pointers(a:cpp.Pointer<Int>, b:cpp.RawPointer<cpp.Float64>, c:cpp.Star<cpp.Float64>, d:cpp.ConstStar<Single>, e:cpp.Object):cpp.Pointer<Int> return a;
+	public function references(a:cpp.Reference<cpp.Float64>, b:cpp.Reference<String>, c:cpp.Struct<Pod>):Void {}
+	public function objects(a:X, b:Y, c:Array<cpp.Float64>, d:Class<T<X, Y>>, e:Dynamic, f:{x:Int}, g:Int->Void, h:I):Y return b;
+	public function both(f:cpp.Float64, s:Single):Single return s;
+	public static function shared(f:cpp.Float64, ?s:Single):cpp.Float64 return f;
+}
+class P { static function main() { var t = new T(); trace(t.f64(1, 2, 3)); } }
+===
+T: f64 ffof, f32 ffof, single oooo, float ffoo, named ffffo, strings sssss, ints oooioooooi, rest iioiooiio, calls ooo, objects ooooooooo, both ofo, shared ffo
+  overrides: f64 1, f32 2, single 3, _hx_float 4, named 5, strings 6, ints 7, rest 8, calls 9, objects 10, both 11
