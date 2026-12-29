@@ -1343,15 +1343,11 @@ class Typer {
 			};
 			var allowDyn = expectedArrayAllowDynamic;
 			var ewt = expectedEt == null ? WithTypeTools.value : WithTypeTools.withType(expectedEt);
-			// An element that does not unify with the expected element type coerces through an implicit
-			// abstract cast.
+			// An element converts like any other value given to a known type: an abstract's own cast
+			// function comes before plain unification.
 			var tl = [for (e in el) {
 				var te = typeExpr(ctx, e, ewt);
-				if (expectedEt != null) {
-					try hxc.core.TypeUnification.unifyDefault(te.type, expectedEt)
-					catch (_:hxc.core.TypeUnification.UnifyError) te = castOrUnify(ctx, expectedEt, te, e.pos);
-				}
-				te;
+				expectedEt == null ? te : castOrUnify(ctx, expectedEt, te, te.pos);
 			}];
 			// Without an expected element type the elements must share one; a mixed literal is an error
 			// unless forced to Array<Dynamic> or in untyped code.

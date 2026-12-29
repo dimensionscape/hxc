@@ -22,3 +22,32 @@ P.hx:5: hit
 P.hx:7: one
 P.hx:9: close 3
 P.hx:10: tuple
+
+# An array's element converts as any other value given to a known type: an abstract's own cast function
+# comes before plain unification.
+--- array-element-takes-the-abstract-s-own-cast
+abstract Percent(Float) from Float {
+	@:from static function ofInt(i:Int):Percent return i / 100;
+}
+abstract Temp(Float) {
+	public function new(v) this = v;
+	@:to function toDyn():Dynamic return this + " C";
+}
+class P {
+	static function rest(...p:Percent) return p.toArray();
+	static function main() {
+		var one:Percent = 50;
+		var list:Array<Percent> = [50];
+		trace(one, list[0]);
+		var any:Array<Dynamic> = [new Temp(20)];
+		trace(any[0]);
+		trace(rest(50, 25));
+		var nested:Array<Array<Percent>> = [[50], [1, 2]];
+		trace(nested);
+	}
+}
+===
+P.hx:13: 0.5,0.5
+P.hx:15: 20 C
+P.hx:16: [0.5,0.25]
+P.hx:18: [[0.5],[0.01,0.02]]
