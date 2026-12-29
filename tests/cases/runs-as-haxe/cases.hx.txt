@@ -327,3 +327,23 @@ class P {
 ===
 P.hx:2: x,false
 P.hx:2: 3,false
+
+# A field access operator claims any name, but not `iterator`.
+--- for-over-an-abstract-with-a-field-access-operator
+abstract Row(Array<Int>) {
+	public function new(a) this = a;
+	public var length(get, never):Int;
+	function get_length() return this.length;
+	@:arrayAccess function at(i:Int):Int return this[i];
+	@:op(a.b) function read(name:String):String return "field " + name;
+}
+class P {
+	static function main() {
+		for (x in new Row([1, 2])) trace(x);
+		trace(new Row([1]).foo);
+	}
+}
+===
+P.hx:10: 1
+P.hx:10: 2
+P.hx:11: field foo

@@ -270,12 +270,13 @@ class ForLoopFaithful {
 				}
 			}
 			try {
-				var acc = Fields.typeField(ctx, e, s, e.pos, MCall([]), WithTypeTools.withType(it.t), true, true);
+				// The abstract's own @:op(a.b) would answer to any name, so it is not asked for this one.
+				var acc = Fields.typeField(ctx, e, s, e.pos, MCall([]), WithTypeTools.withType(it.t), false, true);
 				tryAcc(acc);
 			} catch (_:Fields.FieldNotFoundError) {
 				tryLastResort(function() {
 					if (dynamicIterator != null) return dynamicIterator;
-					var acc = Fields.typeField(ctx, e, s, e.pos, MCall([]), WithTypeTools.withType(it.t), true, true);
+					var acc = Fields.typeField(ctx, e, s, e.pos, MCall([]), WithTypeTools.withType(it.t), false, true);
 					return tryAcc(acc);
 				});
 			}
