@@ -1,0 +1,15 @@
+{
+	"name": "inlined-this",
+	"oracle": "expected",
+	"kind": "compile-diff",
+	"cost": "quick",
+	"module": "P",
+	"args": [
+		"-cp",
+		".",
+		"-main",
+		"$module",
+		"--macro",
+		"Print.init()"
+	]
+}
