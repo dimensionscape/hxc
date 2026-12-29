@@ -473,7 +473,7 @@ class PatternMaker {
 		};
 	}
 
-	static function getGeneralModuleType(ctx:TyperContext, mt:ModuleType, p:Position):T {
+	public static function getGeneralModuleType(ctx:TyperContext, mt:ModuleType, p:Position):T {
 		function load(name:String):T {
 			return Typeload.loadInstance(ctx.com, ctx.typeParams, {tpackage: [], tname: name, tparams: [], tsub: null}, p, true);
 		}
@@ -1843,12 +1843,20 @@ class TexprConverter {
 		}
 	}
 
-	// The type a subject of an unknown type is switched as, from the first case's constructor.
-	static function inferType(subject:TExpr, cases:Array<SwitchCaseDt>):T {
+	// The type a subject of an unknown type is switched as, from the first case's constructor. So a Dynamic
+	// with the cases true and false is switched as a Bool, which needs no default.
+	function inferType(subject:TExpr, cases:Array<SwitchCaseDt>):T {
 		if (cases.length == 0) return subject.type;
+		var basic = ctx.com.basic;
 		return switch (cases[0].con.kind) {
 			case ConEnum(en, _): TEnum(en, TypeFunctions.extractParamTypes(en.params));
+			case ConArray(_): basic.tarray(TypeFunctions.tDynamic);
+			case ConConst(TString(_)): basic.tstring;
+			case ConConst(TInt(_)): basic.tint;
+			case ConConst(TFloat(_)): basic.tfloat;
+			case ConConst(TBool(_)): basic.tbool;
 			case ConStatic({kind: KAbstractImpl(a)}, _): TAbstract(a, TypeFunctions.extractParamTypes(a.params));
+			case ConTypeExpr(mt): PatternMaker.getGeneralModuleType(ctx, mt, subject.pos);
 			case _: subject.type;
 		}
 	}

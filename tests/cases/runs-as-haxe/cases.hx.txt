@@ -220,3 +220,19 @@ import Numbers.pick;
 class P { static function main() trace(pick()); }
 ===
 P.hx:3: class
+
+# A subject of an unknown type is switched as the type of the first case's constant, so a Dynamic with the
+# cases true and false is a Bool and its default is never reached.
+--- switch-on-a-dynamic-takes-the-type-of-its-first-constant
+class P {
+	static function main() {
+		var d:Dynamic = null;
+		switch (d) { case true: trace("t"); case false: trace("f"); case _: trace("other"); }
+		var n = switch (d) { case true: 1; case false: 2; };
+		var s:Dynamic = "b";
+		trace(n, switch (s) { case "a": 1; case _: 2; });
+	}
+}
+===
+P.hx:4: f
+P.hx:7: 2,2
