@@ -370,6 +370,7 @@ private class UnusedPatternCheck {
 class PatternContext {
 	public var ctx:TyperContext;
 	public var orLocals:Null<Map<String, {v:TVar, p:Position}>>;
+	// The locals outside the pattern, which are all that an extractor sees
 	public var ctxLocals:Map<String, TVar>;
 	public var currentLocals:Map<String, {v:TVar, p:Position}>;
 	public var inReification:Bool;
@@ -765,12 +766,6 @@ class PatternMaker {
 			case EBinop(OpArrow, e1, e2):
 				// Extractor pattern `expr => subpattern`: bind `_` to the subject, type the extractor
 				// expression, then match subpattern against its result type.
-				switch (e1.expr) {
-					case EBinop(OpEq, {expr: EConst(CIdent(name))}, _) if (pctx.currentLocals.exists(name)):
-						var ep = switch (e1.expr) { case EBinop(_, left, _): left.pos; case _: e1.pos; };
-						throw new TypingError("Unknown identifier : " + name, ep);
-					case _:
-				}
 				var restore = Typer.saveLocals(ctx);
 				ctx.locals = pctx.ctxLocals.copy();
 				var v = Typer.addLocal(ctx, VGenerated, "_", t, p);
@@ -993,6 +988,7 @@ class PatternMaker {
 		c.currentLocals = pctx.currentLocals;
 		c.inReification = pctx.inReification;
 		c.isPostfixMatch = pctx.isPostfixMatch;
+		c.unapplyTypeParameters = pctx.unapplyTypeParameters;
 		return c;
 	}
 }
@@ -1027,7 +1023,7 @@ class CaseMaker {
 			for (old in oldTypes) old.v.type = old.t;
 			save();
 		}
-		var pctx = new PatternContext(ctx, ctx.locals);
+		var pctx = new PatternContext(ctx, ctx.locals.copy());
 		pctx.isPostfixMatch = postfixMatch;
 		pctx.unapplyTypeParameters = function() return TypeParameterFrame.unapply(ctx.typeParams, monos);
 		var pat:Pattern;
@@ -1103,7 +1099,7 @@ class CaseMaker {
 			for (old in oldTypes) old.v.type = old.t;
 			save();
 		}
-		var pctx = new PatternContext(ctx, ctx.locals);
+		var pctx = new PatternContext(ctx, ctx.locals.copy());
 		pctx.isPostfixMatch = postfixMatch;
 		pctx.unapplyTypeParameters = function() return TypeParameterFrame.unapply(ctx.typeParams, monos);
 		var mappedTypes = [for (t in types) map(t)];
