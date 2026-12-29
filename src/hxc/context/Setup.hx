@@ -13,7 +13,7 @@ class Setup {
 			for (p in splitDriveAware(env)) r.push(addTrailingSlash(p));
 			return r;
 		}
-		var base = getRealPath(executablePath());
+		var base = executableDir();
 		if (Sys.systemName() != "Windows") {
 			var prefix = haxe.io.Path.directory(base);
 			var lib = prefix + "/lib";
@@ -22,7 +22,7 @@ class Setup {
 				addTrailingSlash(share + "/haxe/std"), addTrailingSlash(share + "/haxe/extraLibs"),
 				addTrailingSlash(base + "/std"), addTrailingSlash(base + "/extraLibs")];
 		}
-		return ["", addTrailingSlash(base + "/std"), addTrailingSlash(base + "/extraLibs")];
+		return ["", addTrailingSlash(concat(base, "std")), addTrailingSlash(concat(base, "extraLibs"))];
 	}
 
 	// Loop: rejoin a leading single drive letter split off by ';' / ':'
@@ -53,12 +53,18 @@ class Setup {
 		return (last == "/".code || last == "\\".code) ? p : p + "/";
 	}
 
-	static function executablePath():String {
-		return try Sys.programPath() catch (_:Dynamic) "./";
+	// The folder of the running program, spelled the way the file system does.
+	static function executableDir():String {
+		var program = try Sys.programPath() catch (_:Dynamic) "";
+		var dir = haxe.io.Path.directory(program);
+		return hxc.core.PathKey.realPath(dir == "" ? "./" : dir);
 	}
 
-	static function getRealPath(p:String):String {
-		return try sys.FileSystem.fullPath(p) catch (_:Dynamic) p;
+	// Joined with the system's separator, and only where there is none yet.
+	static function concat(dir:String, name:String):String {
+		var last = dir.charCodeAt(dir.length - 1);
+		if (last == "/".code || (last == "\\".code && Sys.systemName() == "Windows")) return dir + name;
+		return dir + (Sys.systemName() == "Windows" ? "\\" : "/") + name;
 	}
 
 	public static function setupCommonContext(ctx:Context):Void {

@@ -15,12 +15,12 @@ class CppGen {
 		CppScriptable.resetInterfaceSlots();
 		// Interface method slots are numbered in REVERSE com.types order, each interface assigning its
 		// methods' slots on first sight. The class loop below runs forward, so pre-assign the slots in
-		// reverse order here.
+		// reverse order here. A private interface takes no slot: its dispatch class is never written.
 		if (com.defines.rawDefined("scriptable")) {
 			var rev = com.types.copy();
 			rev.reverse();
 			for (mt in rev) switch (mt) {
-				case TClassDecl(c) if (shouldEmit(c) && TypeFunctions.hasClassFlag(c, CInterface) && !TypeFunctions.hasMeta(":nativeGen", c.meta)):
+				case TClassDecl(c) if (shouldEmit(c) && TypeFunctions.hasClassFlag(c, CInterface) && !c.isPrivate && !TypeFunctions.hasMeta(":nativeGen", c.meta)):
 					for (f in CppScriptable.allVirtualFunctions(c)) CppScriptable.cppGetInterfaceSlot(CppTypeText.keywordRemap(f.name));
 				case _:
 			}
@@ -57,6 +57,7 @@ class CppGen {
 			case _:
 		}
 		var exeClasses:Array<{path:Path, deps:Array<Path>, mt:ModuleType}> = [];
+		var includePrefix = CppGenClass.includePrefix(com);
 		// -D cppgen-trace: log each type to stderr (flushed) right before it is emitted, so a hard crash
 		// during generation names the culprit as the last line printed instead of failing silently.
 		var trace = com.defines.rawDefined("cppgen-trace");
@@ -68,15 +69,15 @@ class CppGen {
 				traceType("class", c.path);
 				var gc = new CppGenClass(com, c);
 				var p = CppGenClass.joinPath(c.path, "/");
-				ensureDir(base + "/include/" + dirOf(p));
+				ensureDir(base + "/include/" + includePrefix + dirOf(p));
 				ensureDir(base + "/src/" + dirOf(p));
 				var nativeGen = TypeFunctions.hasMeta(":nativeGen", c.meta);
 				// The cpp is generated before the header so interface-glue forwarders accumulated during
 				// the cpp pass are available when the header is emitted. A @:nativeGen interface writes
 				// only a header, no cpp.
 				var isNativeGenInterface = nativeGen && TypeFunctions.hasClassFlag(c, CInterface);
-				var cppText = isNativeGenInterface ? null : (nativeGen ? gc.genNativeGenCpp() : gc.genCpp());
-				writeSourceFile(com, base + "/include/" + p + ".h", nativeGen ? gc.genNativeGenHeader() : gc.genHeader());
+				var cppText = isNativeGenInterface ? null : gc.genCpp();
+				writeSourceFile(com, base + "/include/" + includePrefix + p + ".h", gc.genHeader());
 				if (!isNativeGenInterface)
 					writeSourceFile(com, base + "/src/" + p + sourceExtension, cppText);
 				if (!(TypeFunctions.hasClassFlag(c, CInterface) && CppTypeOf.isNativeGenClass(c)))
@@ -85,9 +86,9 @@ class CppGen {
 				traceType("enum", e.path);
 				var ge = new CppGenEnum(com, e);
 				var p = CppGenClass.joinPath(e.path, "/");
-				ensureDir(base + "/include/" + dirOf(p));
+				ensureDir(base + "/include/" + includePrefix + dirOf(p));
 				ensureDir(base + "/src/" + dirOf(p));
-				writeSourceFile(com, base + "/include/" + p + ".h", ge.genHeader());
+				writeSourceFile(com, base + "/include/" + includePrefix + p + ".h", ge.genHeader());
 				writeSourceFile(com, base + "/src/" + p + sourceExtension, ge.genCpp());
 				exeClasses.unshift({path: e.path, deps: typeDeps.get(Context.pathKey(e.path)), mt: mt});
 			case _:
@@ -155,12 +156,6 @@ class CppGen {
 		return !CppTypeOf.isInternalClass(e.path) && !e.isExtern;
 	}
 
-	static function guardedInclude(path:Path):String {
-		var guard = CppGenClass.joinPath(path, "_");
-		var inc = CppGenClass.joinPath(path, "/");
-		return "#ifndef INCLUDED_" + guard + "\n#include <" + inc + ".h>\n#endif\n";
-	}
-
 	// __boot_all registers every class. Include + register order is boot enums ++ boot classes ++ nonboot
 	// classes (each list is reverse com.types order).
 	static function genBoot(com:Context, base:String, sourceExtension:String):Void {
@@ -168,7 +163,7 @@ class CppGen {
 		var scriptable = com.defines.rawDefined("scriptable");
 		var b = new StringBuf();
 		b.add("#include <hxcpp.h>\n\n");
-		for (p in order) b.add(guardedInclude(p));
+		for (p in order) b.add(CppGenClass.classInclude(com, p));
 		// A scriptable build lists every interface method name (sorted by its assigned slot id) so the
 		// cppia loader can bind them.
 		if (scriptable) {
@@ -217,7 +212,7 @@ class CppGen {
 			// With a main class the referenced headers are included, then "\n\n"; without one (for example
 			// -D static_link) neither is emitted.
 			if (com.main != null) {
-				for (p in mainDependencies(com, new Map())) addInclude(w, p);
+				for (p in mainDependencies(com, new Map())) CppGenClass.writeInclude(com, w, p);
 				w.write("\n\n");
 			}
 			if (isMain) w.write("\n#include <hx/HxcppMain.h>\n\n");
@@ -246,12 +241,6 @@ class CppGen {
 		c.orderedStatics = [f];
 		return CppReferenced.findReferencedTypesFlags(com, TClassDecl(c), "*", CppGenClass.superDeps, constructorDeps, false, false,
 			true).deps;
-	}
-
-	// A @verbatim file is a hash-guarded include written once, a class its own guarded header include.
-	static function addInclude(w:CppWriter, path:Path):Void {
-		if (path.pack.length == 1 && path.pack[0] == "@verbatim") w.writeHUnique(CppGenClass.guardedInclude(path.name));
-		else w.writeH(guardedInclude(path));
 	}
 
 	// The debugger's file + class tables (empty unless HXCPP_DEBUGGER). __hxcpp_all_files is the sorted set
@@ -390,7 +379,7 @@ class CppGen {
 			for (p in deps)
 				if (!CppTypeOf.isInternalClass(p))
 					b.add("   <depend name=\"" + (p.pack.length == 1 && p.pack[0] == "@verbatim" ? p.name
-						: "include/" + CppGenClass.joinPath(p, "/") + ".h") + "\"/>\n");
+						: "include/" + CppGenClass.includePrefix(com) + CppGenClass.joinPath(p, "/") + ".h") + "\"/>\n");
 			b.add("  </file>\n");
 		}
 		b.add("<xml>\n<set name=\"HXCPP_API_LEVEL\" value=\"" + api + "\" />\n");
@@ -455,7 +444,7 @@ class CppGen {
 			p.close();
 		} catch (_:Dynamic) {}
 		b.add("hxcpp=" + hxcpp + "\n");
-		writeFile(base + "/Options.txt", b.toString());
+		writeChanged(base + "/Options.txt", b.toString());
 	}
 
 	static function escapeCommand(s:String):String {
@@ -481,13 +470,21 @@ class CppGen {
 	static function writeFile(path:String, content:String):Void {
 		// Generated sources use the platform's text line ending: on Windows every "\n" the writer emits
 		// becomes "\r\n". The emitter only ever writes "\n", so a blanket split/join produces no double-CR.
-		if (Sys.systemName() == "Windows") content = content.split("\n").join("\r\n");
-		sys.io.File.saveContent(path, content);
+		sys.io.File.saveContent(path, hostText(content));
+	}
+
+	// A file whose content is the same is left alone, so that the C++ build does not compile it again.
+	static function writeChanged(path:String, content:String):Void {
+		if (!sys.FileSystem.exists(path) || sys.io.File.getContent(path) != hostText(content)) writeFile(path, content);
+	}
+
+	static function hostText(content:String):String {
+		return Sys.systemName() == "Windows" ? content.split("\n").join("\r\n") : content;
 	}
 
 	static function writeSourceFile(com:Context, path:String, content:String):Void {
 		var sourceHeader = com.defines.rawDefinedValueSafe("source_header", "");
 		if (sourceHeader != "") content = "// " + sourceHeader + "\n" + content;
-		writeFile(path, content);
+		writeChanged(path, content);
 	}
 }

@@ -249,7 +249,7 @@ class TypeFields {
 	// the compile. Everything recoverable on the way - a statement, a return, a throw, a variable - was
 	// caught before it could get here. A bare `static function a() new Nope();` is what escapes: it is
 	// reported and the compile stops.
-	static function fatalFieldError(ctx:Context, e:Dynamic):Void {
+	public static function fatalFieldError(ctx:Context, e:Dynamic):Void {
 		if (Std.isOfType(e, haxe.ValueException)) {
 			var inner = (cast e : haxe.ValueException).value;
 			if (inner != null && inner != e) return fatalFieldError(ctx, inner);
@@ -367,7 +367,13 @@ class TypeFields {
 		buildQueued.set(c, true);
 		if (traceBuilds) Sys.stderr().writeString("[qbuild] " + Context.sTypePath(c.path) + "
 ");
-		ctx.delay(Context.PBuildClass, function() {
+		ctx.delay(Context.PBuildClass, queuedBuild(ctx, c));
+	}
+
+	static var buildCount:Int = 0;
+
+	static function queuedBuild(ctx:Context, c:TClass):Void->Void {
+		return function() {
 			// Flushing a pass has no handler: a build macro's failure raised out of a queued build goes to
 			// whoever flushed. The finalize's flush is the pass runner, so the compile ends; the macro
 			// world's finalize hands it to the caller of the macro load. A flush made by a load inside a
@@ -394,7 +400,42 @@ class TypeFields {
 				fe.callChain = e.callChain;
 				throw fe;
 			}
-		});
+		};
+	}
+
+	/** The class is known and its build has not run. **/
+	public static function buildWaiting(c:TClass):Bool return buildQueued.exists(c) && !classBuilt.exists(c);
+
+	// A class gets its fields as it is built, so while its build macros run, or a super's that it waits
+	// for, it has none. hxc registers them with the module, and sets them aside for that.
+	public static function hideFields(c:TClass):Void {
+		if (c.hxcHiddenFields != null) return;
+		c.hxcHiddenFields = {fields: c.fields, statics: c.statics, orderedFields: c.orderedFields, orderedStatics: c.orderedStatics,
+			constructor: c.constructor};
+		c.fields = new haxe.ds.StringMap();
+		c.statics = new haxe.ds.StringMap();
+		c.orderedFields = [];
+		c.orderedStatics = [];
+		c.constructor = null;
+	}
+
+	public static function showFields(c:TClass):Void {
+		var h = c.hxcHiddenFields;
+		if (h == null) return;
+		c.hxcHiddenFields = null;
+		c.fields = h.fields;
+		c.statics = h.statics;
+		c.orderedFields = h.orderedFields;
+		c.orderedStatics = h.orderedStatics;
+		c.constructor = h.constructor;
+	}
+
+	/** The state of a class whose build was asked for. **/
+	public static function stateOf(c:TClass):BuildState {
+		var pending = hxc.eval.EvalMacro.buildMacroPending(c);
+		if (pending != null) return BuildMacro(new Ref(pending));
+		if (c.hxcCanceled != null) return c.hxcCanceled;
+		return c.hxcHiddenFields != null ? Building([c]) : Built;
 	}
 
 	// The build: heritage resolution forces the super's and each interface's build, then the class init
@@ -406,6 +447,10 @@ class TypeFields {
 		if (c.kind.match(KTypeParameter(_))) return;
 		var m = c.module;
 		if (m == null) return;
+		if (c.hxcCanceled != null) {
+			c.hxcCanceled = null;
+			showFields(c);
+		}
 		classBuilt.set(c, true);
 		buildQueued.set(c, true);
 		if (traceBuilds) Sys.stderr().writeString("[build] " + Context.sTypePath(c.path) + "\n");
@@ -419,9 +464,42 @@ class TypeFields {
 		try {
 			TypeResolve.resolveModule(ctx, m);
 			TypeResolve.forceQueuedBuild(c);
-			if (c.superClass != null) buildClass(ctx, c.superClass.c);
-			for (i in c.interfaces) buildClass(ctx, i.c);
-			if (!ctx.declAborted) {
+			// A type whose build macros are still running ends this build, which starts over once they are
+			// done.
+			var herits = c.superClass == null ? [] : [c.superClass.c];
+			for (i in c.interfaces) herits.push(i.c);
+			var state = Built;
+			for (h in herits) {
+				if (!buildStarted(h)) {
+					hideFields(c);
+					try buildClass(ctx, h) catch (e:Dynamic) { showFields(c); throw e; }
+					showFields(c);
+				}
+				state = stateOf(h);
+				if (state != Built) break;
+			}
+			if (state != Built) {
+				classBuilt.remove(c);
+				hideFields(c);
+				function rebuild() ctx.delayLate(Context.PBuildClass, queuedBuild(ctx, c));
+				switch (state) {
+					case BuildMacro(pending):
+						pending.value.unshift(rebuild);
+						c.hxcCanceled = state;
+					case Building(cl):
+						if (c.hxcCanceledAt == buildCount) {
+							classBuilt.set(c, true);
+							showFields(c);
+							throw new TypingError("Loop in class building prevent compiler termination ("
+								+ [for (x in cl) Context.sTypePath(x.path)].join(",") + ")", c.pos);
+						}
+						c.hxcCanceledAt = buildCount;
+						c.hxcCanceled = Building([c].concat(cl));
+						rebuild();
+					case Built:
+				}
+			} else if (!ctx.declAborted) {
+				TypeResolve.restartAutoBuilds(ctx, c);
 				hxc.eval.EvalMacro.runClassBuildMacros(ctx, c);
 				var entry = ctx.declOfType.get(Context.pathKey(c.path));
 				if (entry != null) switch (entry.decl) {
@@ -432,6 +510,7 @@ class TypeFields {
 						finalizeClass(ctx, c, d);
 					case _:
 				}
+				buildCount++;
 			}
 		} catch (e:Dynamic) {
 			ctx.currentPass = savedPass;
@@ -569,7 +648,21 @@ class TypeFields {
 		}
 	}
 
+	// Unless the class is a lib type, its overloads are checked for duplicate signatures once the pass
+	// reaches PForce, and a concrete class extending an abstract one for the methods it leaves
+	// unimplemented. Both are queued once per class, before its first field; hxc may install a class's
+	// fields again.
+	public static function queueClassChecks(ctx:Context, c:TClass):Void {
+		if (TypeFunctions.hasMeta(":libType", c.meta) || c.hxcClassChecksQueued) return;
+		c.hxcClassChecksQueued = true;
+		ctx.delay(Context.PForce, function() checkOverloads(ctx, c));
+		var sup = c.superClass;
+		if (sup != null && TypeFunctions.hasClassFlag(sup.c, CAbstract) && !TypeFunctions.hasClassFlag(c, CAbstract))
+			ctx.delay(Context.PForce, function() checkAbstractClass(ctx, c, sup.c, sup.params));
+	}
+
 	static function installClassFields(ctx:Context, c:TClass, d:Definition<ClassFlag, Array<ClassField>>, m:ModuleDef, pending:Array<TClassField>):Void {
+		if (c.hxcHiddenFields != null) return;
 		c.hxcInstallStarted = true;
 		// The declaration itself did not resolve, so these fields are never bound (the class init raised
 		// inside the heritage). Typing them anyway would report every member inherited from the type that
@@ -580,16 +673,7 @@ class TypeFields {
 		if (Sys.getEnv("HXC_DBG_CORE") != null && TypeFunctions.hasMeta(":coreApi", c.meta)) Sys.println("[core] hook-check " + c.path.name + " core_api=" + ctx.defines.rawDefined("core_api") + " disp=" + (ctx.displaySpec != null));
 		if (TypeFunctions.hasMeta(":coreApi", c.meta) && !ctx.defines.rawDefined("core_api") && ctx.checkCoreApi())
 			ctx.delay(Context.PForce, function() try hxc.typing.CoreApi.initCoreApi(ctx, c) catch (e:Dynamic) recordFieldError(ctx, e));
-		// Unless the class is a lib type, its overloads are checked for duplicate signatures once the pass
-		// reaches PForce, and a concrete class extending an abstract one for the methods it leaves
-		// unimplemented. Both are queued once per class; hxc may install a class's fields again.
-		if (!TypeFunctions.hasMeta(":libType", c.meta) && !c.hxcClassChecksQueued) {
-			c.hxcClassChecksQueued = true;
-			ctx.delay(Context.PForce, function() checkOverloads(ctx, c));
-			var sup = c.superClass;
-			if (sup != null && TypeFunctions.hasClassFlag(sup.c, CAbstract) && !TypeFunctions.hasClassFlag(c, CAbstract))
-				ctx.delay(Context.PForce, function() checkAbstractClass(ctx, c, sup.c, sup.params));
-		}
+		queueClassChecks(ctx, c);
 		if (TypeFunctions.hasClassFlag(c, CAbstract) && TypeFunctions.hasClassFlag(c, CFinal))
 			addDiagnosticOnce(ctx, "An abstract class may not be final", c.namePos);
 		if (TypeFunctions.hasClassFlag(c, CInterface) && TypeFunctions.hasClassFlag(c, CAbstract))
@@ -1275,7 +1359,19 @@ class TypeFields {
 		// shadowing a class parameter of the same name wins the first-match lookup (Vector.copy<T> on
 		// Vector<T>).
 		if (cf.params.length > 0) tctx.typeParams = cf.params.concat(tctx.typeParams);
+		// Each field has a typing context of its own, so nothing of the expression that asked for this body
+		// applies inside it.
+		var oldLoop = tctx.inLoop, oldUntyped = tctx.untypedMode, oldCallArgs = tctx.inCallArgs, oldDisplay = tctx.inDisplay;
+		var oldPrivate = tctx.privateAccess, oldBypass = tctx.bypassAccessor;
+		tctx.inLoop = tctx.untypedMode = tctx.inCallArgs = tctx.inDisplay = false;
+		tctx.privateAccess = tctx.bypassAccessor = 0;
 		function cleanup() {
+			tctx.inLoop = oldLoop;
+			tctx.untypedMode = oldUntyped;
+			tctx.inCallArgs = oldCallArgs;
+			tctx.inDisplay = oldDisplay;
+			tctx.privateAccess = oldPrivate;
+			tctx.bypassAccessor = oldBypass;
 			tctx.curfield = oldField;
 			tctx.curfun = oldFun;
 			tctx.typeParams = oldParams;
@@ -1756,4 +1852,12 @@ class TypeFields {
 		ctx.currentModule = oldModule;
 		tctx.curfun = oldFun;
 	}
+}
+
+typedef HiddenFields = {
+	fields:haxe.ds.StringMap<TClassField>,
+	statics:haxe.ds.StringMap<TClassField>,
+	orderedFields:Array<TClassField>,
+	orderedStatics:Array<TClassField>,
+	constructor:Null<TClassField>
 }

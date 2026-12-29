@@ -259,12 +259,13 @@ class ModuleLoader {
 		return acc;
 	}
 
-	static function applyTypePatches(ctx:Context, path:Path, meta:Metadata, ?fields:Array<ClassField>):{meta:Metadata, fields:Array<ClassField>} {
-		if (ctx.typePatches.length == 0) return {meta: meta, fields: fields};
+	static function applyTypePatches(ctx:Context, path:Path, meta:Metadata, ?fields:Array<ClassField>, from:Int = 0):{meta:Metadata, fields:Array<ClassField>} {
+		if (ctx.typePatches.length <= from) return {meta: meta, fields: fields};
 		function samePath(a:Path, b:Path):Bool return a.name == b.name && sameArray(a.pack, b.pack);
 		var classMeta = meta;
 		var result = fields;
-		for (patch in ctx.typePatches) {
+		for (i in from...ctx.typePatches.length) {
+			var patch = ctx.typePatches[i];
 			if (!samePath(path, patch.path)) continue;
 			if (patch.field == null) {
 				classMeta = classMeta.concat(patch.meta);
@@ -294,6 +295,28 @@ class ModuleLoader {
 			result = next;
 		}
 		return {meta: classMeta, fields: result};
+	}
+
+	// A class is patched when it is BUILT. String, Array, haxe.EnumTools and haxe.Exception are loaded
+	// before the first --macro runs, and they build after the last one, so what those macros added since
+	// the class was created still applies.
+	public static function patchBeforeBuild(ctx:Context, c:TClass, decl:TypeDef, from:Int):TypeDef {
+		if (ctx.typePatches.length <= from) return decl;
+		return switch (decl) {
+			case EClass(d):
+				var path = switch (c.kind) { case KAbstractImpl(a): a.path; case _: c.path; };
+				var patch = applyTypePatches(ctx, path, [], d.dData, from);
+				if (patch.meta.length == 0 && patch.fields == d.dData) return decl;
+				c.meta = c.meta.concat(patch.meta);
+				var patched = EClass({dName: d.dName, dDoc: d.dDoc, dParams: d.dParams, dMeta: d.dMeta.concat(patch.meta), dFlags: d.dFlags, dData: patch.fields});
+				var key = Context.pathKey(c.path);
+				var entry = ctx.declOfType.get(key);
+				if (entry != null) ctx.declOfType.set(key, {decl: patched, pos: entry.pos});
+				if (patch.fields != d.dData) rebuildFields(c, patch.fields, ctx);
+				patched;
+			case _:
+				decl;
+		};
 	}
 
 	// Restore cached module imports without replacing existing types; import-only declarations append
@@ -1304,7 +1327,8 @@ class ModuleLoader {
 				if (ctx != null && ctx.platformConfig.supportsOverload) {
 					TypeFunctions.addClassFieldFlag(cf, CfOverload);
 				} else if (cf.name == "new") {
-					if (ctx != null) ctx.addDiagnostic("Invalid modifier: overload on constructor", overloadPos);
+					// Reported while the class builds, ahead of the duplicate it leaves.
+					if (ctx != null) ctx.deferFieldDiagnostic(c, "Invalid modifier: overload on constructor", overloadPos);
 					else throw new ContextError("Invalid modifier: overload on constructor", overloadPos);
 				} else {
 					TypeFunctions.addClassFieldFlag(cf, CfOverload);
@@ -1449,10 +1473,11 @@ class ModuleLoader {
 						fieldError("Variable requires type-hint or initialization", cff.cffName.pos);
 					case FProp(_, _, th, e) if (th == null && e == null):
 						throw new ContextError("Property requires type-hint or initialization", cff.cffPos);
-					// Variable initializers infer their types; only functions and properties require explicit
-					// hints here.
-					case FVar(_, _):
-					case FProp(_, _, th, _): requireHint(th, cff.cffPos);
+					// A variable never reaches the hint requirement: the variable check above handles it,
+					// and with an initializer the type is simply inferred (the std's own @:coreApi EReg
+					// declares `static var escapeRe = new js.lib.RegExp(...)`). The same goes for a
+					// property. Only functions require an explicit hint.
+					case FVar(_, _) | FProp(_, _, _, _):
 				}
 			}
 			// Handle __init__ separately from ordinary extern-expression warnings.
@@ -2227,7 +2252,8 @@ class ModuleLoader {
 			// implicitly-imported module. The core types in StdTypes (Void/Int/Float/Bool/Null/Dynamic/...)
 			// are accessible by bare name via the implicit `import StdTypes`.
 			switch (e.kind) {
-				case ModuleNotFound(_) | TypeNotFound(_) if (sub == null && path.pack.length == 0 && path.name != "StdTypes"):
+				case ModuleNotFound(q) | TypeNotFound(q) if (sub == null && path.pack.length == 0 && path.name != "StdTypes"
+						&& q.name == path.name && q.pack.length == 0):
 					// The walk above found nothing (or there is no current module yet): the one
 					// implicit import left is StdTypes itself, read here while it is still being
 					// bootstrapped and resolveBareType cannot see it in the LUT.
@@ -2237,7 +2263,7 @@ class ModuleLoader {
 					} catch (_:ContextError) {
 						throw e; // Surface the original (more specific) error
 					}
-				case ModuleNotFound(_) if (sub == null && path.pack.length >= 1 && isModuleName(path.pack[path.pack.length - 1])):
+				case ModuleNotFound(_) if (missFor(e, path) && sub == null && path.pack.length >= 1 && isModuleName(path.pack[path.pack.length - 1])):
 					// A flattened sub-type path (pack ends in the module name, `name` is the sub-type, e.g.
 					// `pack.Module.Sub` stored as {pack: [pack, Module], name: Sub}) has no module file of
 					// its own; resolve the module from the last pack segment and find the sub-type in it.
@@ -2246,7 +2272,7 @@ class ModuleLoader {
 					// asks the not-found hook about a module `nope`.
 					var mname = path.pack[path.pack.length - 1];
 					var mpack = path.pack.slice(0, path.pack.length - 1);
-					var m = try loadModuleOpt(ctx, {pack: mpack, name: mname}, p) catch (_:ContextError) null;
+					var m = loadModuleOpt(ctx, {pack: mpack, name: mname}, p);
 					if (m != null) {
 						try { return findTypeInModule(ctx, m, path.name, p); } catch (_:ContextError) {}
 					}
@@ -2281,49 +2307,6 @@ class ModuleLoader {
 	public static function findTypeInModuleOpt(m:ModuleDef, tname:String):Null<ModuleType> {
 		for (mt in m.types) {
 			if (!TypeFunctions.tPrivate(mt) && TypeFunctions.tPath(mt).name == tname) return mt;
-		}
-		return null;
-	}
-
-	public static function resolveQualifiedType(ctx:Context, cur:ModuleDef, path:Path, p:Position):Null<ModuleType> {
-		if (cur == null) return null;
-
-		function fullMatch(mt:ModuleType):Bool {
-			var tp = TypeFunctions.tPath(mt);
-			return tp.name == path.name && samePack(tp.pack, path.pack);
-		}
-
-		for (mt in cur.types) {
-			if (!TypeFunctions.tPrivate(mt) && fullMatch(mt)) return mt;
-		}
-
-		var imports = ctx.moduleImports.get(Context.pathKey(cur.path));
-		if (imports != null) {
-			// Named imports: a `import M;` (sub == null) exposes every sub-type of M by its full path. Load
-			// each such module and search its types for a full-path match.
-			for (key in imports.names.keys()) {
-				var ni = imports.names.get(key);
-				if (ni.sub != null) {
-					// `import M.Sub;` binds only that sub-type, match its full path directly.
-					var r = tryLoadSubFull(ctx, ni.modulePath, path, p);
-					if (r != null) { imports.markImport(ni.impIdx); return r; }
-					continue;
-				}
-				var m = { var _m = try loadModuleOpt(ctx, ni.modulePath, p) catch (_:ContextError) null; if (_m == null) continue; _m; };
-				for (mt in m.types) if (!TypeFunctions.tPrivate(mt) && fullMatch(mt)) { imports.markImport(ni.impIdx); return mt; }
-			}
-		}
-		return null;
-	}
-
-	// Load module `mp`, return its sub-type whose full path == `want` (or null). Used by the
-	// qualified-path-via-imports resolver above.
-	static function tryLoadSubFull(ctx:Context, mp:Path, want:Path, p:Position):Null<ModuleType> {
-		var m = try loadModuleOpt(ctx, mp, p) catch (_:ContextError) return null;
-		if (m == null) return null;
-		for (mt in m.types) {
-			var tp = TypeFunctions.tPath(mt);
-			if (tp.name == want.name && samePack(tp.pack, want.pack)) return mt;
 		}
 		return null;
 	}
@@ -2444,14 +2427,14 @@ class ModuleLoader {
 
 	// Wildcard imports: `import pack.*` resolves `name` as pack.name's type or pack.name module's main
 	// type.
-	public static function resolveWildcardImportType(ctx:Context, cur:ModuleDef, name:String, p:Position):Null<ModuleType> {
+	public static function resolveWildcardImportType(ctx:Context, cur:ModuleDef, name:String, p:Position, ?sub:String):Null<ModuleType> {
 		var imports = ctx.moduleImports.get(Context.pathKey(cur.path));
 		if (imports == null) return null;
 		for (i in 0...imports.wildcards.length) {
 			var wp = imports.wildcards[i];
 			// Only the declarations before it, as in resolveNamedImportType.
 			if (imports.pathDisplayAt >= 0 && i < imports.wildcardImp.length && imports.wildcardImp[i] >= imports.pathDisplayAt) continue;
-			var r = tryLoadModuleMain(ctx, {pack: wp.pack.concat([wp.name]), name: name}, p);
+			var r = tryLoadModuleMain(ctx, {pack: wp.pack.concat([wp.name]), name: name}, p, sub);
 			if (r != null) { imports.markWildcard(wp); return r; }
 		}
 		return null;
@@ -2534,10 +2517,9 @@ class ModuleLoader {
 		return findTypeInModuleOpt(m, sub);
 	}
 
-	// Load module `mp` and return its sub-type `sub` (or null on any failure). Idempotent /
-	// non-throwing, used by the speculative bare-name resolution above.
+	// Load module `mp` and return its sub-type `sub`, null when there is no such module or type.
 	static function tryLoadSub(ctx:Context, mp:Path, sub:String, p:Position):Null<ModuleType> {
-		var m = try loadModuleOpt(ctx, mp, p) catch (_:ContextError) return null;
+		var m = loadModuleOpt(ctx, mp, p);
 		if (m == null) return null;
 		return findTypeInModuleOpt(m, sub);
 	}
@@ -2558,10 +2540,10 @@ class ModuleLoader {
 		};
 	}
 
-	static function tryLoadModuleMain(ctx:Context, mp:Path, p:Position):Null<ModuleType> {
+	static function tryLoadModuleMain(ctx:Context, mp:Path, p:Position, ?sub:String):Null<ModuleType> {
 		var m = try loadModuleOpt(ctx, mp, p) catch (e:ContextError) { if (missFor(e, mp)) return null; throw e; };
 		if (m == null) return null;
-		return findTypeInModuleOpt(m, mp.name);
+		return findTypeInModuleOpt(m, sub != null ? sub : mp.name);
 	}
 
 	static function samePack(a:Array<String>, b:Array<String>):Bool {

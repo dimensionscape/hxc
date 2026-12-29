@@ -546,6 +546,14 @@ class Compiler {
 		var each = {v: ([] : Array<String>)};
 		var section = processParams(args, each);
 		while (section.rest.length > 0 && !hasDisplay) {
+			// Each --cwd of the section changes the directory, and it is still that one when the next
+			// section starts.
+			var curdir = Sys.getCwd();
+			for (i in 0...section.params.length - 1)
+				if (section.params[i] == "--cwd" && !hxc.core.Cwd.set(section.params[i + 1]))
+					throw new ArgFailure(": Invalid directory: " + section.params[i + 1] + ".");
+			var nextDir = Sys.getCwd();
+			hxc.core.Cwd.set(curdir);
 			var proc = new Process(Sys.programPath(), section.params);
 			var stdout = proc.stdout.readAll();
 			var stderr = proc.stderr.readAll();
@@ -557,6 +565,7 @@ class Compiler {
 				exitRequest(code);
 				return;
 			}
+			hxc.core.Cwd.set(nextDir);
 			section = processParams(section.rest, each);
 		}
 		args = section.params;
@@ -833,10 +842,8 @@ class Compiler {
 				case "--cwd" | "-C":
 					// A nonexistent directory aborts with the argument error "Invalid directory".
 					var dir = argValue(args, i++, a);
-					if (!sys.FileSystem.exists(dir) || !sys.FileSystem.isDirectory(dir)) {
-						answerOut("Error: Invalid directory: " + dir + "\n");
-						exitRequest(1);
-					}
+					if (!sys.FileSystem.exists(dir) || !sys.FileSystem.isDirectory(dir))
+						throw new ArgFailure(": Invalid directory: " + dir + ".");
 					hxc.core.Cwd.set(dir);
 					didSomething = true;
 				case "--cmd" | "-cmd":
@@ -1201,9 +1208,6 @@ class Compiler {
 		// is what makes server/contexts list it.
 		// afterArgParsing runs once the defines and the class path are final.
 		hxc.context.ServerCache.afterArgParsing(ctx);
-		// The reused macro com belongs to this compilation from here on (the macro com is cloned from each
-		// compilation's com).
-		hxc.eval.EvalMacro.syncMacroCom(ctx);
 		// A display answer may come out of the .macro.hx load, and that load runs outside the main typing:
 		// the answer ends the compile, so nothing after it types.
 		var answeredBeforeTyping = false;
@@ -1594,9 +1598,8 @@ class Compiler {
 			hxc.filters.DeprecationCheck.run(ctx);
 			hxc.filters.Filters.registerDescendants(ctx);
 			hxc.filters.NullSafety.run(ctx, ctx.types);
-			// UnusedPure runs in Filters.run after inline_constructors: an inlined value block ends with a
-			// read of its result local, and inline constructors consume exactly that read to splice the
-			// block flat. Dropping the read earlier would leave a nested value-typed block for DCE to mark.
+			// Fix the main expression and the static-init type order before any target consumes them. This
+			// runs for every target, including none.
 			hxc.typing.Finalization.run(ctx);
 			// A fully-typed compile that populates the cache caches its modules into the process cache,
 			// activating server/module and server/type lookups for later requests in the same process. Both

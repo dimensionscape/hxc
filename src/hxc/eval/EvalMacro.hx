@@ -559,7 +559,7 @@ class EvalMacro {
 			// type's build macros run inside the call (an @:autoBuild subclass in the same module reports
 			// from here). A type the macro defined (defineType adds its module without that flush) is built
 			// at the next flush, after the macro returns.
-			if (com.modules.length > modulesBefore) switch (TypeFunctions.follow(t)) {
+			if (com.modules.length > modulesBefore && com.currentPass == Context.PTypeField) switch (TypeFunctions.follow(t)) {
 				case TInst(c, _) if (c.module != null):
 					for (mt in c.module.types) switch (mt) {
 						case TClassDecl(c2): ensureBuilt(com, c2);
@@ -1120,11 +1120,7 @@ class EvalMacro {
 		hxc.typing.TypeResolve.resolveModule(com, hostModule);
 
 		if (!com.isMacro && hasMacroFields) {
-			if (macroCom == null) {
-				macroCom = com.cloneForMacro();
-				hxc.context.ModuleLoader.attach(macroCom);
-				hxc.context.ModuleLoader.initBasicTypes(macroCom);
-			}
+			enterMacroWorld(com);
 			var macroTd = decodeTypeDefinition(ec, v, dp);
 			var macroDep = macroTypeDep(macroCom, moduleDependency, dp, macroCurModule);
 			var macroModule = hxc.context.ModuleLoader.defineTypeDecl(macroCom, path, macroTd.decl, macroTd.pos, macroDep);
@@ -1237,18 +1233,13 @@ class EvalMacro {
 		// world and its @:build would never run.
 		var key = (com.isMacro ? "macro:" : "") + c.path.pack.join(".") + "." + c.path.name;
 		if (builtClasses.exists(key)) return;
-		hxc.typing.TypeResolve.forceQueuedBuild(c);
-		// The super chain and interfaces build first so a child's build macro sees the parent's macro-added
-		// fields.
-		if (c.superClass != null) ensureBuilt(com, c.superClass.c);
-		for (i in c.interfaces) ensureBuilt(com, i.c);
 		// Marked before the entry check, not after: a class counts as built once it is built, whether or
 		// not any @:build ran, so a second call is a no-op. Recording only the classes that HAD entries
 		// would leave every ordinary class unmarked, so each construction of one would re-walk its entire
 		// super and interface chain.
 		builtClasses.set(key, true);
 		var entries = collectBuildEntries(c);
-		if (entries.length == 0) return;
+		if (entries.length == 0 && !c.hxcFieldsDeferred) return;
 		// A build's failure is RAISED out of the class build before any field is added, so the class is
 		// left with none. It goes to whoever FORCED the build: the PBuildClass pass runner (which has no
 		// handler, so the compile ends with it, after everything recorded so far) or an expression that
@@ -1257,11 +1248,14 @@ class EvalMacro {
 		function fail(message:String, pos:Position, ?src:TypingError):Void {
 			if (Sys.getEnv("HXC_DEBUG_FIELDERR") != null)
 				Sys.println("[buildraise] " + Context.sTypePath(c.path) + (com.isMacro ? " (macro): " : ": ") + message);
-			c.fields = new haxe.ds.StringMap();
-			c.statics = new haxe.ds.StringMap();
-			c.orderedFields = [];
-			c.orderedStatics = [];
-			c.constructor = null;
+			// Raised by a field of the list the build left, so the class already has the ones before it.
+			if (!c.hxcBuildRaised) {
+				c.fields = new haxe.ds.StringMap();
+				c.statics = new haxe.ds.StringMap();
+				c.orderedFields = [];
+				c.orderedStatics = [];
+				c.constructor = null;
+			}
 			// The KIND leaves with it: a macro module that did not load is a missing module, which is
 			// exempt from the argument annotation. So does a chain.
 			if (src != null && Std.isOfType(src, hxc.core.TypingError.ModuleNotFoundError))
@@ -1476,7 +1470,12 @@ class EvalMacro {
 					}
 					var values = macroArgs(ec, args, sig == null ? null : sig.args);
 					if (sig != null) while (values.length < sig.args.length) values.push(VNull);
-					var result = callMacroFn(com, ec, callee, entry.pos, values, entry.pos);
+					if (cls != null) hxc.typing.TypeFields.hideFields(cls);
+					var result = try callMacroFn(com, ec, callee, entry.pos, values, entry.pos) catch (e:Dynamic) {
+						if (cls != null) hxc.typing.TypeFields.showFields(cls);
+						throw e;
+					};
+					if (cls != null) hxc.typing.TypeFields.showFields(cls);
 					result;
 				case _: throw new TypingError("@:build requires a macro call", callExpr.pos);
 			};
@@ -2368,17 +2367,9 @@ class EvalMacro {
 
 	static function getContext(com:Context):EvalContext {
 		hostCom = com;
-		evictDisplayModule();
-		evictStaleMacroModules();
+		enterMacroWorld(com);
 		// A macro running mid-build (installAndForce types bodies that may contain macro calls) must
 		// not trigger another rebuild -- that recurses without bound. While building, reuse what we have.
-		if (macroCom == null) {
-			initMacroContext(com);
-			hxc.debug.LiveMark.mark("macro world created");
-		}
-		// The context is reused; its display settings are the requesting host's.
-		macroCom.hostCom = com;
-		doReuse(com);
 		if (!building && (macroCtx == null || lastModuleCount != macroCom.modules.length || macroWorldDirty)) {
 			building = true;
 			try {
@@ -2420,20 +2411,19 @@ class EvalMacro {
 		return macroCtx;
 	}
 
+	// The macro com of the compilation in hand, null until something needs it.
 	static var macroCom:Context = null;
+
+	// The macro coms the server keeps, by the signature of their defines, with the modules each was made
+	// with. A compilation's macro com is cloned from its own, and hxc keeps the clone along with the
+	// modules cached for that signature. The interpreter is one for all of them: EvalMain.addTypes replaces
+	// a type that comes from another module.
+	static var macroWorlds:haxe.ds.StringMap<{com:Context, core:Array<ModuleDef>}> = new haxe.ds.StringMap();
 
 	// The macro-world compilation context, when one exists (a class evaluated at macro
 	// time belongs to it, not to the host Context).
 	public static function macroWorld():Null<Context> return macroCom;
 
-	// A compilation's macro world is fresh and serves its modules back out of the shared cache, and
-	// the server drops the display file from every cache before a request, so one module is what a
-	// compilation can never inherit. hxc keeps the macro world in a process static, so without this a
-	// second request would find the display file's macro-world fields already typed, run no display
-	// hook, and answer empty. Dropping just that module keeps the guarantee without rebuilding the
-	// whole macro world each request.
-	static var pendingDisplayEvict:Bool = false;
-	static var pendingStaleSweep:Bool = false;
 	// The display file a request typed in the macro world under its display window: typed in display
 	// mode, it is no module a later compilation can inherit either, so the next request drops it.
 	static var priorDisplayFile:Null<String> = null;
@@ -2444,36 +2434,22 @@ class EvalMacro {
 	static var pendingMacroReuse:Bool = false;
 
 	public static function resetPerRequest():Void {
-		// The macro context is reused across compilations, so its per-compilation registrations are told
-		// apart by EPOCH rather than cleared, which the generic lookups still need. The module
-		// redefinition check is what needs it.
-		if (macroCom != null) macroCom.compilationEpoch++;
-		// The cached macros belong to the compilation: every request loads its macros again - a module
-		// evicted since is re-typed and adding types replaces its prototypes.
-		if (macroCom != null) macroCom.cachedMacros = new haxe.ds.StringMap();
-		// The delay queue belongs to the typer context, and the macro one is per compilation: nothing a
-		// previous request queued runs in this one. A display answer that ends a request mid-typing would
-		// otherwise leave its macro-world delays queued, and the next request would type the retired module
-		// from them - the unsaved source included.
-		if (macroCom != null) macroCom.delayed = [];
-		hxc.eval.EvalJit.epoch++;
-		// A compilation has fresh file lookup, readdir and module-to-file caches too, so the reused macro
-		// com forgets what the previous request saw of the filesystem.
-		if (macroCom != null) {
-			macroCom.fileLookupCache = new haxe.ds.StringMap();
-			macroCom.readdirCache = new haxe.ds.StringMap();
-			macroCom.moduleToFile = new haxe.ds.StringMap();
-		}
-		macroCurModule = null;
-		initTyper = null;
-		apiTyper = null;
-		apiModule = null;
-		pendingDisplayEvict = true;
 		if (priorDisplayFile != null) {
 			evictMacroModulesOfFile(priorDisplayFile);
 			priorDisplayFile = null;
 		}
-		pendingStaleSweep = true;
+		// A compilation has no macro com before it needs one, and which of the kept ones serves it depends
+		// on its defines (enterMacroWorld). The one left behind lets go of the compilation it served.
+		if (macroCom != null) {
+			macroCom.hostCom = null;
+			macroCom.forwardWarningsTo = null;
+			macroCom = null;
+		}
+		hxc.eval.EvalJit.epoch++;
+		macroCurModule = null;
+		initTyper = null;
+		apiTyper = null;
+		apiModule = null;
 		pendingMacroReuse = true;
 		survivors = new haxe.ds.ObjectMap();
 		interpHadError = false;
@@ -2497,6 +2473,33 @@ class EvalMacro {
 		onAfterGenerateCallbacks = [];
 	}
 
+	// The macro com of this compilation, from its first use on. A clone made now has the defines of now,
+	// and a kept com of the same signature takes its place.
+	static function enterMacroWorld(com:Context):Void {
+		if (macroCom == null) {
+			var fresh = com.cloneForMacro();
+			dropUncachedWorlds();
+			var kept = macroWorlds.get(fresh.defines.getSignature());
+			if (kept == null) {
+				initMacroContext(fresh);
+				hxc.debug.LiveMark.mark("macro world created");
+			} else {
+				macroCom = kept.com;
+				renewMacroCom(fresh);
+				// The server drops the display file from every cache before a request, so that module is
+				// what a compilation can never inherit: with its fields already typed, no display hook
+				// would run and the request would answer empty.
+				if (hxc.parser.Parser.displayFile != null) evictMacroModulesOfFile(hxc.parser.Parser.displayFile);
+				evictStaleMacroModules();
+			}
+			// The interpreter may hold the types of another world.
+			macroWorldDirty = true;
+		}
+		// Its display settings are the requesting host's.
+		macroCom.hostCom = com;
+		doReuse(com);
+	}
+
 	// Resets the static prototypes for a new compilation.
 	static function doReuse(com:Context):Void {
 		if (!pendingMacroReuse) return;
@@ -2505,7 +2508,6 @@ class EvalMacro {
 		// began, and the reuse runs when the macro context is created - before the macro world types
 		// anything - so an error this compilation already marked stays marked.
 		if (macroCtx != null) macroCtx.hadError = interpHadError;
-		syncMacroCom(com);
 		// The reset needs an interpreter. When the sweep retired one, the flag has to SURVIVE this call:
 		// the rebuild below migrates the retired context's static values across, so without a reset
 		// afterwards a macro-world static keeps what the previous compilation left in it (a @:genericBuild
@@ -2523,48 +2525,75 @@ class EvalMacro {
 		}
 	}
 
-	// A compilation's macro com carries the host's file contents, so a display request's unsaved source is
-	// what the macro world parses too. hxc keeps one macro com alive across requests, so it is re-synced -
-	// by the driver as soon as the request's com is configured, before anything can type in the macro world
-	// (the previous request's unsaved source would otherwise parse in its place), and again by doReuse.
-	public static function syncMacroCom(com:Context):Void {
-		if (macroCom == null || com == null || com.isMacro) return;
-		macroCom.fileContents = com.fileContents.copy();
-		// The fresh clone reports to this compilation (Context.cloneForMacro's forward): a macro com kept
-		// from an earlier request sent its errors to that request's dead context, and the request in hand
-		// answered as if nothing had failed.
-		macroCom.forwardWarningsTo = com;
-		// Same reason for the error POLICY: the macro com has to decide whether an error is ignored the
-		// way the request in hand does. A world built by an earlier NON-display request would keep the
+	// A compilation's macro com is a fresh clone: a kept one takes over what the clone of this compilation
+	// derived, and forgets what belonged to the compilation before.
+	static function renewMacroCom(fresh:Context):Void {
+		// Its registrations are told apart by EPOCH rather than cleared, which the generic lookups still
+		// need. The module redefinition check is what needs it.
+		macroCom.compilationEpoch++;
+		// The cached macros belong to the compilation: every request loads its macros again - a module
+		// evicted since is re-typed and adding types replaces its prototypes.
+		macroCom.cachedMacros = new haxe.ds.StringMap();
+		// The delay queue belongs to the typer context, and the macro one is per compilation: nothing a
+		// previous request queued runs in this one. A display answer that ends a request mid-typing would
+		// otherwise leave its macro-world delays queued, and the next request would type the retired module
+		// from them - the unsaved source included.
+		macroCom.delayed = [];
+		// A compilation has fresh file lookup, readdir and module-to-file caches too.
+		macroCom.fileLookupCache = fresh.fileLookupCache;
+		macroCom.readdirCache = fresh.readdirCache;
+		macroCom.moduleToFile = fresh.moduleToFile;
+		// The host's file contents come along, so a display request's unsaved source is what the macro
+		// world parses too.
+		macroCom.fileContents = fresh.fileContents;
+		// Its errors go to THIS compilation: kept, they would go to an earlier request's dead context, and
+		// the request in hand would answer as if nothing had failed.
+		macroCom.forwardWarningsTo = fresh.forwardWarningsTo;
+		// Same reason for the ERROR POLICY: a world built by an earlier NON-display request would keep the
 		// normal policy, so a macro argument whose type does not resolve would fail there instead of
 		// recovering to Dynamic.
-		macroCom.ignoreErrors = com.ignoreErrors;
-		// And the memo of missing module paths: the macro com shares this compilation's.
-		macroCom.moduleNonexistentLut = com.moduleNonexistentLut;
-		macroCom.shareResources(com);
-	}
-
-	static function evictDisplayModule():Void {
-		if (!pendingDisplayEvict) return;
-		pendingDisplayEvict = false;
-		if (macroCom == null) return;
-		var df = hxc.parser.Parser.displayFile;
-		if (df == null) return;
-		evictMacroModulesOfFile(df);
+		macroCom.ignoreErrors = fresh.ignoreErrors;
+		// The memo of missing module paths is this compilation's.
+		macroCom.moduleNonexistentLut = fresh.moduleNonexistentLut;
+		macroCom.stdPath = fresh.stdPath;
+		macroCom.classPath = fresh.classPath;
+		// The signature is the same, but it leaves some defines out.
+		macroCom.defines = fresh.defines;
+		macroCom.shareResources(fresh);
 	}
 
 	// The module OBJECT survives as a dependency of whatever it built, and that is the copy the
 	// dirty-subgraph walk consults, so it is tainted as well as dropped.
-	static function dropMacroModule(m:ModuleDef, ?taintReason:String):Void {
-		macroWorldDirty = true;
+	static function dropMacroModule(com:Context, m:ModuleDef, ?taintReason:String):Void {
 		if (taintReason != null) m.extra.cacheState = MSBad(Tainted(taintReason));
-		macroCom.modules.remove(m);
-		macroCom.moduleLut.remove(hxc.context.Context.pathKey(m.path));
+		com.modules.remove(m);
+		com.moduleLut.remove(hxc.context.Context.pathKey(m.path));
 		// com.types is rebuilt from the surviving modules on every compilation, so a retired module must
 		// never leave types behind. This one is a live static: leaving them would make a re-load APPEND a
 		// second copy of the same class, and anything walking com.types - the @usage statistics, for one -
 		// would count every occurrence once per request that had touched the file.
-		for (mt in m.types) macroCom.types.remove(mt);
+		for (mt in m.types) com.types.remove(mt);
+	}
+
+	// The server serves the macro com a module only out of the cache: one no error-free full compilation
+	// cached (a display request never caches) is typed again.
+	static function isCached(com:Context, m:ModuleDef):Bool {
+		var cc = hxc.context.DisplayJson.cache.getContext(com.defines.getSignature());
+		return cc.findModule(hxc.context.Context.sTypePath(m.path)) == m;
+	}
+
+	// The modules a macro com is made with carry its basic types, and a cached module was cached together
+	// with them. When THEY were not cached, nothing was, and nothing of that com can be kept.
+	static function dropUncachedWorlds():Void {
+		if (!hxc.context.ServerCache.enabled) return;
+		for (sign in [for (sign in macroWorlds.keys()) sign]) {
+			var w = macroWorlds.get(sign);
+			var cached = true;
+			for (m in w.core) if (!isCached(w.com, m)) cached = false;
+			if (cached) continue;
+			w.com.releaseWorld();
+			macroWorlds.remove(sign);
+		}
 	}
 
 	// Every macro-world module is loaded again and revalidated per compilation. hxc keeps one macro com for
@@ -2572,52 +2601,31 @@ class EvalMacro {
 	// edited macro would keep running the code of the request before. Same check, over what survived that
 	// request.
 	static function evictStaleMacroModules():Void {
-		if (!pendingStaleSweep) return;
-		pendingStaleSweep = false;
-		survivors = new haxe.ds.ObjectMap();
-		if (macroCom == null || !hxc.context.ServerCache.enabled) return;
+		if (!hxc.context.ServerCache.enabled) return;
 		var stale:Array<ModuleDef> = [];
-		// The server serves the macro com a module only out of the cache: one no error-free full
-		// compilation cached (a display request never caches) is typed again.
-		var cc = hxc.context.DisplayJson.cache.getContext(macroCom.defines.getSignature());
-		inline function cached(m:ModuleDef):Bool return cc.findModule(hxc.context.Context.sTypePath(m.path)) == m;
-		// The modules the context is created with carry the macro com's basic types, and a cached module
-		// was cached together with them. When THEY were not cached, nothing was: the compilation starts
-		// from a fresh macro com, which the next use makes.
-		for (m in coreMacroModules.keys()) if (!cached(m)) {
-			for (m2 in macroCom.modules.copy()) dropMacroModule(m2);
-			macroCom.releaseWorld();
-			macroCom = null;
-			lastModuleCount = -1;
-			return;
-		}
 		for (m in macroCom.modules)
-			if (!cached(m) || hxc.context.ServerCache.checkModule(macroCom, m, Position.nullPos) != null) stale.push(m);
+			if (!isCached(macroCom, m) || hxc.context.ServerCache.checkModule(macroCom, m, Position.nullPos) != null) stale.push(m);
 			else survivors.set(m, true);
-		if (stale.length == 0) return;
-		for (m in stale) dropMacroModule(m);
+		for (m in stale) dropMacroModule(macroCom, m);
 	}
 
 	// The macro-world modules this compilation kept from the previous one: what a fresh macro com would
 	// have served back out of the cache (ServerCache.markMacroModuleReused).
 	static var survivors:haxe.ds.ObjectMap<ModuleDef, Bool> = new haxe.ds.ObjectMap();
 
-	// The modules initMacroContext loads to make the macro com (its basic types and the API's own).
-	static var coreMacroModules:haxe.ds.ObjectMap<ModuleDef, Bool> = new haxe.ds.ObjectMap();
-
 	public static function survivedIntoRequest(m:ModuleDef):Bool return survivors.exists(m);
 
-	// Tainting walks every signature context, so a file invalidated over the protocol taints its
-	// macro-context module too and the next compilation re-types it. hxc keeps the macro world in a
-	// live process static rather than serving it back out of the cache, so the module is dropped from
-	// it here instead.
+	// Tainting walks EVERY signature context, so a file invalidated over the protocol taints its
+	// macro-context module too and the next compilation re-types it. hxc keeps its macro worlds in a live
+	// process static rather than serving them back out of the cache, so the module is dropped from each of
+	// them here instead.
 	public static function evictMacroModulesOfFile(file:String, ?taintReason:String):Void {
-		if (macroCom == null || file == null) return;
-		for (m in macroCom.modules.copy()) {
+		if (file == null) return;
+		for (w in macroWorlds) for (m in w.com.modules.copy()) {
 			var f = m.extra == null ? null : m.extra.file;
 			if (f == null) continue;
 			if (!hxc.core.PathKey.same(f, file)) continue;
-			dropMacroModule(m, taintReason);
+			dropMacroModule(w.com, m, taintReason);
 		}
 	}
 
@@ -2634,14 +2642,16 @@ class EvalMacro {
 
 	static function initMacroContext(com:Context):Void {
 		hxc.context.Context.onMacroWorldError = markInterpError;
-		macroCom = com.cloneForMacro();
+		macroCom = com;
 		hxc.context.ModuleLoader.attach(macroCom);
 		hxc.context.ModuleLoader.initBasicTypes(macroCom);
-		// Initializing the macro interpreter loads Expr and Type, nothing else.
-		hxc.context.ModuleLoader.loadModule(macroCom, {pack: ["haxe", "macro"], name: "Expr"}, Position.nullPos);
-		hxc.context.ModuleLoader.loadModule(macroCom, {pack: ["haxe", "macro"], name: "Type"}, Position.nullPos);
-		coreMacroModules = new haxe.ds.ObjectMap();
-		for (m in macroCom.modules) coreMacroModules.set(m, true);
+		// Initializing the macro interpreter loads Expr and Type, nothing else, and only into the com an
+		// interpreter is made with: one kept from an earlier compilation has them, and an error drops it.
+		if (macroCtx == null || macroCtx.hadError) {
+			hxc.context.ModuleLoader.loadModule(macroCom, {pack: ["haxe", "macro"], name: "Expr"}, Position.nullPos);
+			hxc.context.ModuleLoader.loadModule(macroCom, {pack: ["haxe", "macro"], name: "Type"}, Position.nullPos);
+		}
+		macroWorlds.set(macroCom.defines.getSignature(), {com: macroCom, core: macroCom.modules.copy()});
 	}
 
 	// The macro-world context, when one exists; the unification force-hook uses it to type a
@@ -2734,15 +2744,10 @@ class EvalMacro {
 	}
 
 	static function loadDisplayModuleInMacroInner(host:Context, path:hxc.core.Globals.Path):Void {
-		if (macroCom == null) {
-			initMacroContext(host);
-			hxc.debug.LiveMark.mark("macro world created");
-		}
-		macroCom.hostCom = host;
 		// The display module reaches the macro context through the macro-context getter, a fresh view of
 		// this compilation's com - with its file contents - which can come before any init macro has asked
 		// for it.
-		doReuse(host);
+		enterMacroWorld(host);
 		var key = hxc.context.Context.pathKey(path);
 		var m = macroCom.moduleLut.get(key);
 		if (m != null) {
@@ -2771,16 +2776,9 @@ class EvalMacro {
 	// displayWindow: the load is the display macro mode, and the macro world keeps the display position
 	// through the load and the finalize.
 	public static function loadMacroClass(host:Context, path:hxc.core.Globals.Path, ?fieldName:String, forceAll:Bool = false, ?modulePath:hxc.core.Globals.Path, ?dependent:ModuleDef, ?p:Position, displayWindow:Bool = false, ?sub:String):Void {
-		evictDisplayModule();
-		evictStaleMacroModules();
-		if (macroCom == null) {
-			initMacroContext(host);
-			hxc.debug.LiveMark.mark("macro world created");
-		}
-		macroCom.hostCom = host;
 		// The macro load starts from the macro-context getter, which has made this compilation's macro com
 		// - its error policy and file contents - before the module types.
-		doReuse(host);
+		enterMacroWorld(host);
 		var oldRaise = macroCom.raiseTypingErrors;
 		macroCom.raiseTypingErrors = true;
 		var oldWindow = hxc.typing.TypeFields.macroDisplayWindow;
@@ -4192,6 +4190,7 @@ class EvalMacro {
 	}
 
 	static function decodeFunctionKind(ec:EvalContext, v:EvalValue, dp:Position):FunctionKind {
+		if (v == VNull) return FKAnonymous;
 		var a = eargs(v);
 		return switch (ctorName(ec, v)) {
 			case "FNamed": FKNamed({name: strOf(a[0]), pos: dp}, a.length > 1 && boolOf(a[1]));
@@ -5179,13 +5178,13 @@ class EvalMacro {
 
 	static function encodeTFieldAccess(ec:EvalContext, fa:TFieldAccess):EvalValue {
 		return switch (fa) {
-			case FInstance(c, params, cf): mkEnumValue(ec, "FieldAccess", "FInstance", [encodeClassRef(ec, c), encodeArray([for (p in params) encodeType(ec, p)]), encodeClassFieldRef(ec, cf)]);
-			case FStatic(c, cf): mkEnumValue(ec, "FieldAccess", "FStatic", [encodeClassRef(ec, c), encodeClassFieldRef(ec, cf)]);
+			case FInstance(c, params, cf): mkEnumValue(ec, "FieldAccess", "FInstance", [encodeClassRef(ec, c), encodeArray([for (p in params) encodeType(ec, p)]), encodeClassFieldRef(ec, cf, c)]);
+			case FStatic(c, cf): mkEnumValue(ec, "FieldAccess", "FStatic", [encodeClassRef(ec, c), encodeClassFieldRef(ec, cf, c)]);
 			case FAnon(cf): mkEnumValue(ec, "FieldAccess", "FAnon", [encodeClassFieldRef(ec, cf)]);
 			case FDynamic(s): mkEnumValue(ec, "FieldAccess", "FDynamic", [mkString(s)]);
 			case FClosure(c, cf):
 				var cv = c == null ? VNull : classWithParamsValue(ec, c);
-				mkEnumValue(ec, "FieldAccess", "FClosure", [cv, encodeClassFieldRef(ec, cf)]);
+				mkEnumValue(ec, "FieldAccess", "FClosure", [cv, encodeClassFieldRef(ec, cf, c == null ? null : c.c)]);
 			case FEnum(e, ef): mkEnumValue(ec, "FieldAccess", "FEnum", [encodeEnumRef(ec, e), encodeEnumField(ec, ef)]);
 		};
 	}
@@ -5659,18 +5658,21 @@ class EvalMacro {
 		f.set(EvalNames.hIsPublic(), TypeFunctions.hasClassFieldFlag(cf, CfPublic) ? VTrue : VFalse);
 		f.set(EvalNames.hParams(), encodeArray([for (tp in cf.params) encodeTypeParameterValue(ec, tp)]));
 		f.set(EvalNames.hMeta(), encodeMetaAccess(ec, function() return cf.meta, function(m) cf.meta = m));
-		// ClassField.expr(): the field's typed expression, typing the body on demand when the owner is
-		// known.
+		// expr() follows the field's type with the context flushed first (the waiting class builds run),
+		// which types the body.
 		f.set(EvalNames.hExpr(), VFunction(function(_) {
-			if (cf.expr == null && owner != null && currentCompiler() != null)
-				hxc.typing.TypeFields.forceFieldBody(currentCompiler(), owner, cf);
+			var com = currentCompiler();
+			if (com != null) typingTimer(com, function() {
+				if (cf.expr == null && owner != null) hxc.typing.TypeFields.forceFieldBody(com, owner, cf);
+				return TypeFunctions.follow(cf.type);
+			}, true);
 			return cf.expr == null ? VNull : encodeTypedExpr(ec, cf.expr);
 		}, true));
 		f.set(EvalNames.hKind(), encodeTFieldKind(ec, cf.kind));
 		f.set(EvalNames.hPos(), encPos(cf.pos));
 		f.set(EvalNames.hNamePos(), encPos(cf.namePos));
 		f.set(EvalNames.hDoc(), encodeDoc(Ast.getOwnDocOpt(cf.doc)));
-		f.set(EvalNames.hOverloads(), encodeLazyRef(ec, function() return encodeArray([for (ocf in cf.overloads) encodeClassField(ec, ocf)])));
+		f.set(EvalNames.hOverloads(), encodeLazyRef(ec, function() return encodeArray([for (ocf in cf.overloads) encodeClassField(ec, ocf, owner)])));
 		f.set(EvalNames.hIsExtern(), TypeFunctions.hasClassFieldFlag(cf, CfExtern) ? VTrue : VFalse);
 		f.set(EvalNames.hIsFinal(), TypeFunctions.hasClassFieldFlag(cf, CfFinal) ? VTrue : VFalse);
 		f.set(EvalNames.hIsAbstract(), TypeFunctions.hasClassFieldFlag(cf, CfAbstract) ? VTrue : VFalse);
@@ -5684,25 +5686,25 @@ class EvalMacro {
 		return VObject(new VObject([], ODictionary(f)));
 	}
 
-	static function encodeAbstractBinop(ec:EvalContext, op:TAbstractOp):EvalValue {
+	static function encodeAbstractBinop(ec:EvalContext, op:TAbstractOp, impl:Null<TClass>):EvalValue {
 		var f:Map<Int, EvalValue> = new Map();
 		f.set(EvalNames.hOp(), encodeBinop(ec, op.op));
-		f.set(EvalNames.hField(), encodeClassField(ec, op.cf));
+		f.set(EvalNames.hField(), encodeClassField(ec, op.cf, impl));
 		return VObject(new VObject([], ODictionary(f)));
 	}
 
-	static function encodeAbstractUnop(ec:EvalContext, op:TAbstractUnop):EvalValue {
+	static function encodeAbstractUnop(ec:EvalContext, op:TAbstractUnop, impl:Null<TClass>):EvalValue {
 		var f:Map<Int, EvalValue> = new Map();
 		f.set(EvalNames.hOp(), encodeUnop(ec, op.op));
 		f.set(EvalNames.hPostFix(), op.flag == Postfix ? VTrue : VFalse);
-		f.set(EvalNames.hField(), encodeClassField(ec, op.cf));
+		f.set(EvalNames.hField(), encodeClassField(ec, op.cf, impl));
 		return VObject(new VObject([], ODictionary(f)));
 	}
 
-	static function encodeAbstractCast(ec:EvalContext, t:T, cf:Null<TClassField>):EvalValue {
+	static function encodeAbstractCast(ec:EvalContext, t:T, cf:Null<TClassField>, impl:Null<TClass>):EvalValue {
 		var f:Map<Int, EvalValue> = new Map();
 		f.set(EvalNames.hT(), encodeType(ec, t));
-		f.set(EvalNames.hField(), cf == null ? VNull : encodeClassField(ec, cf));
+		f.set(EvalNames.hField(), cf == null ? VNull : encodeClassField(ec, cf, impl));
 		return VObject(new VObject([], ODictionary(f)));
 	}
 
@@ -5797,10 +5799,10 @@ class EvalMacro {
 		return makeRef(ec, function(_) return encodeClassType(ec, c), function(_) return mkString(Context.pathKey(c.path)), refId);
 	}
 
-	static function encodeClassFieldRef(ec:EvalContext, cf:TClassField):EvalValue {
+	static function encodeClassFieldRef(ec:EvalContext, cf:TClassField, ?owner:TClass):EvalValue {
 		var refId = nextCfieldRefId++;
 		cfieldRefs.set(refId, cf);
-		return makeRef(ec, function(_) return encodeClassField(ec, cf), function(_) return mkString(cf.name), refId);
+		return makeRef(ec, function(_) return encodeClassField(ec, cf, owner), function(_) return mkString(cf.name), refId);
 	}
 
 	static function encodeEnumRef(ec:EvalContext, e:TEnum):EvalValue {
@@ -5845,6 +5847,10 @@ class EvalMacro {
 	// without infinite recursion.
 	static function encodeClassType(ec:EvalContext, c:TClass):EvalValue {
 		// Encoding a class forces its build first.
+		if (hxc.typing.TypeFields.buildWaiting(c)) {
+			var owner = c.module != null && c.module.extra.kind == MMacro ? macroCom : hostCom;
+			if (owner != null) ensureBuilt(owner, c);
+		}
 		hxc.typing.TypeResolve.forceQueuedBuild(c);
 		var f:Map<Int, EvalValue> = new Map();
 		// The hidden ref handle round-trips the decl through decode.
@@ -5864,11 +5870,12 @@ class EvalMacro {
 		f.set(EvalNames.hIsAbstract(), TypeFunctions.hasClassFlag(c, CAbstract) ? VTrue : VFalse);
 		f.set(EvalNames.hSuperClass(), c.superClass == null ? VNull : encodeClassRelation(ec, c.superClass));
 		f.set(EvalNames.hInterfaces(), encodeArray([for (i in c.interfaces) encodeClassRelation(ec, i)]));
-		f.set(EvalNames.hFields(), encodeLazyRef(ec, function() return encodeArray([for (cf in c.orderedFields) encodeClassField(ec, cf, c)])));
-		f.set(EvalNames.hStatics(), encodeLazyRef(ec, function() return encodeArray([for (cf in c.orderedStatics) encodeClassField(ec, cf, c)])));
-		f.set(EvalNames.hConstructor(), c.constructor == null ? VNull : encodeLazyRef(ec, function() return encodeClassField(ec, c.constructor)));
+		var fields = c.orderedFields, statics = c.orderedStatics, ctor = c.constructor;
+		f.set(EvalNames.hFields(), encodeLazyRef(ec, function() return encodeArray([for (cf in fields) encodeClassField(ec, cf, c)])));
+		f.set(EvalNames.hStatics(), encodeLazyRef(ec, function() return encodeArray([for (cf in statics) encodeClassField(ec, cf, c)])));
+		f.set(EvalNames.hConstructor(), ctor == null ? VNull : encodeLazyRef(ec, function() return encodeClassField(ec, ctor, c)));
 		f.set(EvalNames.hInit(), c.init == null ? VNull : encodeTypedExpr(ec, c.init));
-		f.set(EvalNames.hOverrides(), encodeArray([for (cf in c.orderedFields) if (TypeFunctions.hasClassFieldFlag(cf, CfOverride)) encodeClassFieldRef(ec, cf)]));
+		f.set(EvalNames.hOverrides(), encodeArray([for (cf in c.orderedFields) if (TypeFunctions.hasClassFieldFlag(cf, CfOverride)) encodeClassFieldRef(ec, cf, c)]));
 		// Exclude() makes the class extern and drops its init.
 		f.set(EvalNames.hExclude(), VFunction(function(_) {
 			TypeFunctions.addClassFlag(c, CExtern);
@@ -5941,14 +5948,14 @@ class EvalMacro {
 		f.set(EvalNames.hDoc(), encodeDoc(Ast.getOwnDocOpt(a.doc)));
 		f.set(EvalNames.hParams(), encodeArray([for (tp in a.params) encodeTypeParameterValue(ec, tp)]));
 		f.set(EvalNames.hType(), encodeType(ec, a.thisType));
-		f.set(EvalNames.hBinops(), encodeArray([for (op in a.ops) encodeAbstractBinop(ec, op)]));
-		f.set(EvalNames.hUnops(), encodeArray([for (op in a.unops) encodeAbstractUnop(ec, op)]));
-		f.set(EvalNames.hArray(), encodeArray([for (cf in a.array) encodeClassField(ec, cf)]));
-		f.set(EvalNames.hFrom(), encodeArray([for (t in a.from) encodeAbstractCast(ec, t, null)].concat([for (c in a.fromField) encodeAbstractCast(ec, c.t, c.cf)])));
-		f.set(EvalNames.hTo(), encodeArray([for (t in a.to) encodeAbstractCast(ec, t, null)].concat([for (c in a.toField) encodeAbstractCast(ec, c.t, c.cf)])));
+		f.set(EvalNames.hBinops(), encodeArray([for (op in a.ops) encodeAbstractBinop(ec, op, a.impl)]));
+		f.set(EvalNames.hUnops(), encodeArray([for (op in a.unops) encodeAbstractUnop(ec, op, a.impl)]));
+		f.set(EvalNames.hArray(), encodeArray([for (cf in a.array) encodeClassField(ec, cf, a.impl)]));
+		f.set(EvalNames.hFrom(), encodeArray([for (t in a.from) encodeAbstractCast(ec, t, null, a.impl)].concat([for (c in a.fromField) encodeAbstractCast(ec, c.t, c.cf, a.impl)])));
+		f.set(EvalNames.hTo(), encodeArray([for (t in a.to) encodeAbstractCast(ec, t, null, a.impl)].concat([for (c in a.toField) encodeAbstractCast(ec, c.t, c.cf, a.impl)])));
 		f.set(EvalNames.hImpl(), a.impl == null ? VNull : encodeClassRef(ec, a.impl));
-		f.set(EvalNames.hResolve(), a.read == null ? VNull : encodeClassFieldRef(ec, a.read));
-		f.set(EvalNames.hResolveWrite(), a.write == null ? VNull : encodeClassFieldRef(ec, a.write));
+		f.set(EvalNames.hResolve(), a.read == null ? VNull : encodeClassFieldRef(ec, a.read, a.impl));
+		f.set(EvalNames.hResolveWrite(), a.write == null ? VNull : encodeClassFieldRef(ec, a.write, a.impl));
 		return VObject(new VObject([], ODictionary(f)));
 	}
 

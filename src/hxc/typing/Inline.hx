@@ -12,14 +12,22 @@ import hxc.typing.TypeFields;
 // Falling back to a normal TCall whenever a construct is outside the handled subset. Exact
 // in result for what it handles, safe otherwise.
 private class InlineBail extends haxe.Exception {
-	// A bail caused by a return in non-terminal position; a FORCED inline reports this case
-	// instead of falling back.
-	public var notFinalReturn:Bool;
-	public function new(notFinalReturn = false) {
-		super("inline-bail");
-		this.notFinalReturn = notFinalReturn;
+	public function new() super("inline-bail");
+}
+
+// A return that is not the body's last action.
+private class NotFinalReturn extends haxe.Exception {
+	public var pos:Position;
+	public function new(pos:Position) {
+		super("not-final-return");
+		this.pos = pos;
 	}
 }
+
+// The end of an inlined body: its value, and the expression that value's type is computed from. They differ
+// where an argument is read, because the caller's expression replaces the read only after the types are
+// settled.
+private typedef Terminal = {value:TExpr, typed:TExpr}
 
 private typedef InlineConfig = {
 	map:T->T,
@@ -140,29 +148,21 @@ class Inline {
 		// Collapse the arguments matching a trailing haxe.Rest parameter into one value.
 		params = inlineRestParams(ctx, tf, params, config == null ? (function(t) return t) : config.map, p);
 		var supplied = params.length;
-		// An omitted trailing optional argument binds to null and falls back to its default; the call
-		// already type-checked, so a missing trailing argument is optional.
 		if (params.length < tf.args.length) {
-			var padded = params.copy();
+			params = params.copy();
 			for (i in params.length...tf.args.length) {
 				if (tf.args[i].c == null && !isOptionalArg(tf.args[i].v)) return null;
-				padded.push(TypeFunctions.mk(TConst(TNull), tf.args[i].v.type, p));
+				params.push(omittedArg(tf.args[i]));
 			}
-			params = padded;
 		}
 		if (tf.args.length != params.length) return null;
 		if (cfStack.indexOf(cf) >= 0) return null;
 		cfStack.push(cf);
 		depth++;
-		var r = try doInline(ctx, tf, ethis, isStatic, params, supplied, tret, absMember, config, p, absThisArg, false, recv) catch (b:InlineBail) {
-			// A forced inline of a normal method with an early return cannot fall back to a
-			// call; it is reported at the call.
-			if (forceInline && b.notFinalReturn && !cf.kind.match(Method(MethInline))) {
-				depth--;
-				cfStack.pop();
-				throw new TypingError("Function " + cf.name + " cannot be inlined because of a not final return", p);
-			}
-			null;
+		var r = try doInline(ctx, tf, ethis, isStatic, params, supplied, tret, absMember, config, p, absThisArg, false, recv) catch (_:InlineBail) null catch (r:NotFinalReturn) {
+			depth--;
+			cfStack.pop();
+			throw notFinalReturn(cf, r, p);
 		} catch (e:Dynamic) {
 			// An Error out of the inliner (a write check) leaves this call, not the guard: without the
 			// pop the callee would read as mid-inline for the rest of the compile and every later call to
@@ -175,6 +175,14 @@ class Inline {
 		cfStack.pop();
 		if (r != null) r = inlineMetadata(r, cf.meta);
 		return r;
+	}
+
+	// An inline method reports the return itself, any other function the call.
+	static function notFinalReturn(cf:TClassField, r:NotFinalReturn, p:Position):TypingError {
+		return switch (cf.kind) {
+			case Method(MethInline): new TypingError("Cannot inline a not final return", r.pos);
+			case _: new TypingError("Function " + cf.name + " cannot be inlined because of a not final return", p);
+		};
 	}
 
 	// @:pure (except inferredPure) and @:deprecated travel on the inlined expression as metas;
@@ -206,6 +214,10 @@ class Inline {
 		loop(e);
 		return constant;
 	}
+
+	// An argument the call did not supply is its default, or null at the argument itself.
+	static inline function omittedArg(a:TFuncArg):TExpr
+		return a.c != null ? a.c : TypeFunctions.mk(TConst(TNull), a.v.type, a.v.pos);
 
 	static function isOptionalArg(v:TVar):Bool {
 		return TypeFunctions.hasMeta(":optional", v.meta) || TypeFunctions.isNullable(v.type);
@@ -241,22 +253,14 @@ class Inline {
 		var config = inlineConfig(c, cf, ethis, params, tret, p);
 		params = inlineRestParams(ctx, tf, params, config == null ? (function(t) return t) : config.map, p);
 		var supplied = params.length;
-		// An argument the call did not supply binds to its default, or to null at the argument's own
-		// position when it has none. There is no arity guard: bailing here would leave an inline
-		// constructor with an optional argument uninlined, which would then keep the inline constructor
-		// pass from removing the object entirely.
-		if (params.length < tf.args.length) {
-			params = params.copy();
-			for (i in params.length...tf.args.length) {
-				var a = tf.args[i];
-				params.push(a.c != null ? a.c : TypeFunctions.mk(TConst(TNull), a.v.type, a.v.pos));
-			}
-		}
+		if (params.length < tf.args.length)
+			params = params.concat([for (i in params.length...tf.args.length) omittedArg(tf.args[i])]);
 		if (tf.args.length != params.length) return null;
 		if (cfStack.indexOf(cf) >= 0) return null;
 		cfStack.push(cf);
 		depth++;
 		var r = try doInline(ctx, tf, ethis, ethis == null, params, supplied, tret, absMember, config, p, absThisArg, selfCallingClosure, ethis) catch (_:InlineBail) null
+			catch (r:NotFinalReturn) { depth--; cfStack.pop(); throw notFinalReturn(cf, r, p); }
 			catch (e:Dynamic) { depth--; cfStack.pop(); throw e; };
 		depth--;
 		cfStack.pop();
@@ -568,19 +572,21 @@ class Inline {
 		for (i in 0...tf.args.length) {
 			var av = tf.args[i].v;
 			var param = params[i];
+			// An argument the call left out is bound as it is, with none of the below.
+			var omitted = i >= supplied;
 			// A Null<T> value passed where a static platform expects a
 			// non-nullable T forces the local.
-			var nullMismatch = ctx.com.platformConfig.isStatic && !TypeFunctions.isNullable(av.type) && TypeFunctions.isNull(param.type);
+			var nullMismatch = !omitted && ctx.com.platformConfig.isStatic && !TypeFunctions.isNullable(av.type) && TypeFunctions.isNull(param.type);
 			// A Dynamic mismatch between argument and parameter casts once
 			// through the arg expression, so DCE and the read-count rules see a single cast.
 			var dynamicV = TypeFunctions.follow(av.type).match(TDynamic(null));
 			var dynamicE = TypeFunctions.follow(param.type).match(TDynamic(null));
-			if (dynamicV != dynamicE) param = TypeFunctions.mk(TCast(param, null), av.type, param.pos);
+			if (dynamicV != dynamicE && !omitted) param = TypeFunctions.mk(TCast(param, null), av.type, param.pos);
 			// A null argument (an omitted optional) takes the default CONSTANT directly, repositioned to the
 			// call site, with no runtime default check; only a possibly-null runtime value keeps the default
 			// temp.
-			var passedNull = false;
-			if (tf.args[i].c != null) switch (param.expr) {
+			var passedNull = omitted;
+			if (tf.args[i].c != null && !omitted) switch (param.expr) {
 				case TConst(TNull):
 					var c = tf.args[i].c;
 					param = TypeFunctions.mk(c.expr, c.type, param.pos);
@@ -651,7 +657,9 @@ class Inline {
 				// A multiply-read function argument still inlines at its call sites (each a fresh tvar copy);
 				// non-call reads keep the bound local, which local-dce drops when every read was a call.
 				switch (param.expr) {
-					case TFunction(_) if (!use.writes): inlineIfCalled.set(nv.id, true);
+					// One that needs its temp, or that a closure captures, is not.
+					case TFunction(_) if (!use.writes && !forceTemp && !hasRuntimeDefault && !(use.captured && !isConstantForCapture(param))):
+						inlineIfCalled.set(nv.id, true);
 					case _:
 				}
 				// An optional argument with a non-null default falls back when the passed value is null
@@ -687,7 +695,7 @@ class Inline {
 		inlineFuncRetType = tf.type;
 		bodyDeclared = null;
 		bodyRead = null;
-		var mapped = try inlineBody(ctx, tf.expr, subst, vthis, ethis, p, keepPositions, absMember) catch (e:Dynamic) {
+		var mapped = try mapTerminal(ctx, tf.expr, subst, vthis, ethis, p, keepPositions).value catch (e:Dynamic) {
 			bodyDeclared = savedDeclared;
 			bodyRead = savedRead;
 			throw e;
@@ -768,7 +776,7 @@ class Inline {
 		// call arguments retain their types. Map the receiver with the body; applying parameters gives
 		// anonymous structures fresh identities, so unsafe-cast reduction preserves casts on an inlined
 		// method's receiver.
-		var skipExprs = params.copy();
+		var skipExprs = params.slice(0, supplied);
 		result = mapInlinedTypes(ctx, config != null ? config.map : function(t:T):T return t, skipExprs, result);
 		// A constant-initialized local this inline bound, with no remaining use, drops to an empty block
 		// (expression reduction's no-op filter strips it from block element lists). Covers the null
@@ -1015,45 +1023,6 @@ class Inline {
 		return TypeFunctions.mk(TLocal(nv), nv.type, pos);
 	}
 
-	static function inlineBody(ctx:TyperContext, body:TExpr, subst:Map<Int, TExpr>, vthis:Null<TVar>, ethis:Null<TExpr>, inlinePos:Position,
-			keepPositions:Bool, abstractMember:Bool):TExpr {
-		switch (body.expr) {
-			case TReturn(eo):
-				return eo == null ? TypeFunctions.mk(TConst(TNull), ctx.com.basic.tvoid, keepPositions ? body.pos : inlinePos) : mapExpr(ctx, eo, subst, vthis, ethis, inlinePos, keepPositions);
-			case TBlock(stmts):
-				if (stmts.length == 0) {
-					// An empty terminal body maps to a null value typed as a fresh monomorph; the position
-					// map
-					// puts the block at the call position too.
-					var t = TypeFunctions.mkMono();
-					var bp = keepPositions ? body.pos : inlinePos;
-					return TypeFunctions.mk(TBlock([TypeFunctions.mk(TConst(TNull), t, inlinePos)]), t, bp);
-				}
-				if (abstractMember && stmts.length == 2) switch (stmts[0].expr) {
-					case TIf(condition, thenExpr, null) if (endsInReturn(thenExpr)):
-						var thenValue = mapTerminal(ctx, thenExpr, subst, vthis, ethis, inlinePos, keepPositions);
-						var elseValue = mapTerminal(ctx, stmts[1], subst, vthis, ethis, inlinePos, keepPositions);
-						var valueType = thenValue.type != ctx.com.basic.tvoid ? thenValue.type : elseValue.type;
-						return TypeFunctions.mk(TIf(mapExpr(ctx, condition, subst, vthis, ethis, inlinePos, keepPositions), thenValue, elseValue), valueType,
-							keepPositions ? body.pos : inlinePos);
-					case _:
-				}
-				var out:Array<TExpr> = [];
-				var i = 0;
-				while (i < stmts.length) {
-					var s = stmts[i];
-					var folded = foldEarlyReturnIf(stmts, i);
-					if (folded != null) { out.push(mapTerminal(ctx, folded, subst, vthis, ethis, inlinePos, keepPositions)); break; }
-					if (i == stmts.length - 1) out.push(mapTerminal(ctx, s, subst, vthis, ethis, inlinePos, keepPositions));
-					else out.push(mapExpr(ctx, s, subst, vthis, ethis, inlinePos, keepPositions));
-					i++;
-				}
-				return TypeFunctions.mk(TBlock(out), out[out.length - 1].type, keepPositions ? body.pos : inlinePos);
-			case _:
-				return mapTerminal(ctx, body, subst, vthis, ethis, inlinePos, keepPositions);
-		}
-	}
-
 	// A `return e` in the body itself (not inside a nested closure) marks the inlined
 	// expression as value-producing; it is set when a terminal `return e` is mapped, and
 	// `return;` does not set it.
@@ -1069,14 +1038,6 @@ class Inline {
 		}
 		loop(e);
 		return found;
-	}
-
-	static function endsInReturn(e:TExpr):Bool {
-		return switch (e.expr) {
-			case TReturn(_): true;
-			case TBlock(stmts): stmts.length > 0 && endsInReturn(stmts[stmts.length - 1]);
-			case _: false;
-		};
 	}
 
 	// The expression is guaranteed to run a return when evaluated; constructs that may not
@@ -1112,87 +1073,100 @@ class Inline {
 	// the early return becomes terminal.
 	static function foldEarlyReturnIf(stmts:Array<TExpr>, i:Int):Null<TExpr> {
 		if (i >= stmts.length - 1) return null;
-		return switch (stmts[i].expr) {
+		var s = stmts[i];
+		return switch (s.expr) {
 			case TIf(cond, e1, null) if (hasTermReturn(e1)):
-				var s = stmts[i];
-				var rest = stmts.slice(i + 1);
-				var restBlock = TypeFunctions.mk(TBlock(rest), s.type, rest[rest.length - 1].pos);
-				TypeFunctions.mk(TIf(cond, e1, restBlock), s.type, s.pos);
+				TypeFunctions.mk(TIf(cond, e1, TypeFunctions.mk(TBlock(stmts.slice(i + 1)), s.type, s.pos)), s.type,
+					Position.union(s.pos, stmts[stmts.length - 1].pos));
 			case _: null;
 		};
 	}
 
+	// The end of the body: what the expression maps to is the inlined value.
 	static function mapTerminal(ctx:TyperContext, e:TExpr, subst:Map<Int, TExpr>, vthis:Null<TVar>, ethis:Null<TExpr>, inlinePos:Position,
-			keepPositions:Bool):TExpr {
+			keepPositions:Bool):Terminal {
 		function m(x:TExpr):TExpr return mapExpr(ctx, x, subst, vthis, ethis, inlinePos, keepPositions);
-		function terminal(x:TExpr):TExpr return mapTerminal(ctx, x, subst, vthis, ethis, inlinePos, keepPositions);
-		// A Dynamic or Void inline-function return sticks to the whole inlined value; otherwise a node
-		// whose own type is Void takes its branches' common type, and any other node keeps its own (more
-		// precise) type. Without the last rule an if/switch typed to the declared return (e.g. Int over
-		// Null<Int> branches) collapses to the branch type and the caller boxes it.
-		function sharedType(values:Array<TExpr>):T {
-			if (inlineFuncRetType != null) {
-				var ftt = TypeFunctions.follow(inlineFuncRetType);
-				if (ftt.match(TDynamic(_)) || isInlineVoid(ftt)) return inlineFuncRetType;
-			}
-			if (!isInlineVoid(TypeFunctions.follow(e.type))) return e.type;
-			for (value in values) if (value.type != ctx.com.basic.tvoid) return value.type;
-			return e.type;
+		function terminal(x:TExpr):Terminal return mapTerminal(ctx, x, subst, vthis, ethis, inlinePos, keepPositions);
+		function leaf(x:TExpr):Terminal {
+			var value = m(x);
+			return {value: value, typed: switch (x.expr) {
+				case TLocal(v) if (subst.exists(v.id)):
+					TypeFunctions.hasMeta(":this", v.meta) ? TypeFunctions.mk(TCast(x, null), v.type, x.pos) : x;
+				case TConst(TThis): x;
+				case _: value;
+			}};
 		}
-		switch (e.expr) {
-			case TReturn(eo):
-				return eo == null ? TypeFunctions.mk(TConst(TNull), ctx.com.basic.tvoid, keepPositions ? e.pos : inlinePos) : terminal(eo);
-			case TBlock(stmts) if (stmts.length == 0):
-				// An empty terminal block maps to a null value at the call position; the position map
-				// repositions the block itself there as well.
+		inline function same(value:TExpr):Terminal return {value: value, typed: value};
+		// A function returning Dynamic or Void keeps that type, a branching expression of its own type
+		// keeps it, and one typed Void takes its branches' common type.
+		function returnType(t:T, branches:Array<TExpr>):T {
+			var declared = TypeFunctions.follow(inlineFuncRetType);
+			return if (declared.match(TDynamic(null)) || isInlineVoid(declared)) inlineFuncRetType
+				else if (isInlineVoid(t)) Typer.unifyMin(ctx, branches)
+				else t;
+		}
+		var pos = keepPositions ? e.pos : inlinePos;
+		return switch (e.expr) {
+			case TReturn(null): same(TypeFunctions.mk(TConst(TNull), inlineFuncRetType, inlinePos));
+			case TReturn(value): terminal(value);
+			// An empty block's value is a null of any type.
+			case TBlock([]):
 				var t = TypeFunctions.mkMono();
-				return TypeFunctions.mk(TBlock([TypeFunctions.mk(TConst(TNull), t, inlinePos)]), t, keepPositions ? e.pos : inlinePos);
+				same(TypeFunctions.mk(TBlock([TypeFunctions.mk(TConst(TNull), t, inlinePos)]), t, pos));
 			case TBlock(stmts):
 				var out:Array<TExpr> = [];
+				var last:Null<Terminal> = null;
 				var i = 0;
-				while (i < stmts.length) {
+				while (last == null) {
 					var folded = foldEarlyReturnIf(stmts, i);
-					if (folded != null) { out.push(terminal(folded)); break; }
-					out.push(i == stmts.length - 1 ? terminal(stmts[i]) : m(stmts[i]));
-					i++;
+					if (folded != null) last = terminal(folded)
+					else if (i == stmts.length - 1) last = terminal(stmts[i])
+					else out.push(m(stmts[i++]));
 				}
-				return TypeFunctions.mk(TBlock(out), out[out.length - 1].type, keepPositions ? e.pos : inlinePos);
-			case TIf(c, a, b) if (b != null):
-				// Condition, then, else.
-				var cond = m(c);
-				var thenExpr = terminal(a);
-				var elseExpr = terminal(b);
-				return TypeFunctions.mk(TIf(cond, thenExpr, elseExpr), sharedType([thenExpr, elseExpr]), keepPositions ? e.pos : inlinePos);
-			case TSwitch(c, cases, def):
-				var mappedCases = [for (caseDef in cases) {values: [for (v in caseDef.values) m(v)], expr: terminal(caseDef.expr)}];
-				var mappedDefault = def == null ? null : terminal(def);
-				var values = [for (caseDef in mappedCases) caseDef.expr];
-				if (mappedDefault != null) values.push(mappedDefault);
-				return TypeFunctions.mk(TSwitch(m(c), mappedCases, mappedDefault), sharedType(values), keepPositions ? e.pos : inlinePos);
+				out.push(last.value);
+				var value = TypeFunctions.mk(TBlock(out), last.typed.type, pos);
+				{value: value, typed: last.typed == last.value ? value : TypeFunctions.mk(TBlock([last.typed]), value.type, pos)};
+			case TIf(econd, eif, eelse) if (eelse != null):
+				var cond = m(econd);
+				var a = terminal(eif);
+				var b = terminal(eelse);
+				same(TypeFunctions.mk(TIf(cond, a.value, b.value), returnType(e.type, [a.typed, b.typed]), pos));
+			case TSwitch(subject, cases, def):
+				// Only a switch that covers every value ends the body.
+				var branch = TexprTools.isExhaustiveSwitch(subject, def) ? terminal : leaf;
+				var branches:Array<TExpr> = [];
+				var mappedCases = [for (c in cases) {
+					var values = [for (v in c.values) m(v)];
+					var r = branch(c.expr);
+					branches.push(r.typed);
+					{values: values, expr: r.value};
+				}];
+				var mappedDefault = def == null ? null : branch(def);
+				if (mappedDefault != null) branches.push(mappedDefault.typed);
+				var t = returnType(e.type, branches);
+				same(TypeFunctions.mk(TSwitch(m(subject), mappedCases, mappedDefault == null ? null : mappedDefault.value), t, pos));
 			case TTry(e1, catches):
-				// A terminal try maps its body and catch branches as terminal; the node takes the branches'
-				// shared type.
+				// The type comes from the branches as they were before the map.
+				var t = returnType(e.type, [e1].concat([for (c in catches) c.expr]));
 				// The catches (each declared, then mapped) map before the body.
 				var mappedCatches = [for (c in catches) {
 					var nv = declareVar(c.v);
 					subst.set(c.v.id, substLocal(nv, c.v.pos));
-					{v: nv, expr: terminal(c.expr)};
+					{v: nv, expr: terminal(c.expr).value};
 				}];
-				var body = terminal(e1);
-				var values = [body].concat([for (c in mappedCatches) c.expr]);
-				return TypeFunctions.mk(TTry(body, mappedCatches), sharedType(values), keepPositions ? e.pos : inlinePos);
+				same(TypeFunctions.mk(TTry(terminal(e1).value, mappedCatches), t, pos));
 			case TParenthesis(e1):
-				// Parentheses forward the term flag.
-				var inner = terminal(e1);
-				return TypeFunctions.mk(TParenthesis(inner), inner.type, keepPositions ? e.pos : inlinePos);
+				var r = terminal(e1);
+				var value = TypeFunctions.mk(TParenthesis(r.value), r.typed.type, pos);
+				{value: value, typed: r.typed == r.value ? value : TypeFunctions.mk(TParenthesis(r.typed), value.type, pos)};
 			case TMeta(entry, e1):
-				// Metadata forwards the term flag and takes the
-				// mapped expression's type.
-				var inner = terminal(e1);
-				return TypeFunctions.mk(TMeta(entry, inner), inner.type, keepPositions ? e.pos : inlinePos);
+				// Only a switch's @:ast takes the mapped expression's type.
+				var r = terminal(e1);
+				var value = TypeFunctions.mk(TMeta(entry, r.value), entry.name == ":ast" ? r.typed.type : e.type, pos);
+				{value: value, typed: r.typed == r.value ? value : TypeFunctions.mk(TMeta(entry, r.typed), value.type, pos)};
 			case _:
-				return m(e);
-		}
+				leaf(e);
+		};
 	}
 
 	// A body-declared local re-declared while inlining keeps its original kind, except a user
@@ -1292,6 +1266,12 @@ class Inline {
 					return TypeFunctions.hasMeta(":this", v.meta)
 						? TypeFunctions.mk(TCast(read, null), v.type, keepPositions ? e.pos : inlinePos) : read;
 				}
+				// A local from outside the inlined body reads as itself, and an abstract `this` a closure
+				// captured takes the same cast.
+				if (TypeFunctions.hasMeta(":this", v.meta)) {
+					var at = keepPositions ? e.pos : inlinePos;
+					return TypeFunctions.mk(TCast(TypeFunctions.mk(e.expr, e.type, at), null), v.type, at);
+				}
 				e.expr;
 			case TArray(e1, e2): TArray(m(e1), m(e2));
 			case TBinop(op = OpAssign | OpAssignOp(_), e1, e2):
@@ -1387,7 +1367,7 @@ class Inline {
 			case TReturn(eo):
 				// A return inside a local function belongs to the closure and maps through;
 				// anywhere else in non-terminal position the inline gives up.
-				if (!inLocalFun) throw new InlineBail(true);
+				if (!inLocalFun) throw new NotFinalReturn(e.pos);
 				TReturn(eo == null ? null : m(eo));
 			case TSwitch(subject, cases, def):
 				// A non-terminal switch maps structurally; only a return inside one still

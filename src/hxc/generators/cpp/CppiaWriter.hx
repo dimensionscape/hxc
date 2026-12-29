@@ -129,7 +129,7 @@ class CppiaWriter {
 		this.debug = asciiOut;
 		this.doComment = asciiOut && com.defines.rawDefined("annotate_source");
 		this.indentStr = asciiOut ? "\t" : "";
-		this.cppiaAst = !com.defines.rawDefined("no_cppia_ast");
+		this.cppiaAst = !com.defines.rawDefined("nocppiaast");
 		this.returnType = TypeFunctions.mkMono();
 		this.callTypes = com.defines.rawDefined("no_cppia_call_types") ? null : [];
 	}
@@ -466,7 +466,7 @@ class CppiaWriter {
 	}
 
 	public function getArrayType(t:T):CppiaArrayOf {
-		return switch (TypeFunctions.follow(t)) {
+		return switch (TypeFunctions.followWithAbstracts(t)) {
 			case TInst(k, [param]) if (k.path.pack.length == 0 && k.path.name == "Array"):
 				var typeName = CppiaGen.typeStringSuff("", param, false);
 				switch (typeName) {
@@ -476,8 +476,8 @@ class CppiaWriter {
 					case _ if (CppiaGen.isInterfaceType(param)): ArrayInterface(typeId(CppiaGen.scriptTypeString(param)));
 					case _: ArrayObject;
 				}
-			case TAbstract(abs, pl) if (abs.impl != null && !TypeFunctions.hasMeta(":coreType", abs.meta)):
-				getArrayType(CppTypeOf.cppGetUnderlyingType(abs, pl));
+			case TAbstract(abs, pl) if (abs.impl != null):
+				getArrayType(TypeFunctions.getUnderlyingType(abs, pl));
 			case _: ArrayNone;
 		}
 	}
@@ -608,9 +608,12 @@ class CppiaWriter {
 		}
 		var wasCast = if (CppiaGen.isInterfaceType(toType)) {
 			if (CppiaGen.isDynamicInCppia(com, expr)) {
-				writeCast(op(IaToInterface) + typeText(toType) + " " + typeTextString("Dynamic"));
+				// The type cast from is numbered before the type cast to.
+				var from = typeTextString("Dynamic");
+				writeCast(op(IaToInterface) + typeText(toType) + " " + from);
 			} else if (!CppiaGen.isMatchingInterfaceType(toType, expr.type)) {
-				writeCast(op(IaToInterface) + typeText(toType) + " " + typeText(expr.type));
+				var from = typeText(expr.type);
+				writeCast(op(IaToInterface) + typeText(toType) + " " + from);
 			} else {
 				false;
 			}
@@ -863,7 +866,7 @@ class CppiaWriter {
 				genExpression(init);
 				genExpression(loop);
 			case TEnumParameter(e, ef, i):
-				var en = switch (TypeFunctions.follow(ef.type)) {
+				var en = switch (TypeFunctions.followWithAbstracts(ef.type)) {
 					case TEnum(en, _): en;
 					case TFun({ret: TEnum(en, _)}): en;
 					case _: throw new TypingError("Bad enum parameter", expression.pos);

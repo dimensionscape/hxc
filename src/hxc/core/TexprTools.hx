@@ -140,7 +140,7 @@ class TexprTools {
 		};
 	}
 
-	static function isExhaustiveSwitch(e:TExpr, def:Null<TExpr>):Bool {
+	public static function isExhaustiveSwitch(e:TExpr, def:Null<TExpr>):Bool {
 		if (def != null) return true;
 		return switch (e.expr) {
 			case TMeta(m, e1):

@@ -27,7 +27,7 @@ typedef ThreadConditionState = {
 // Native builtins for extern standard-library types. Each entry maps a type and field name to a
 // value (a function or a constant) that the prototype builder installs on the type's prototype.
 #if cpp
-@:cppFileCode('#include <stdio.h>\n#include <string.h>\n#include <time.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n#ifdef _WIN32\n#include <direct.h>\n#include <io.h>\n#include <wchar.h>\n#include <windows.h>\n#else\n#include <unistd.h>\n#endif\n// Return null on success or strerror(errno) on failure. Operations: 0 unlink, 1 rmdir, 2 mkdir, 3\n// rename, 4 chdir, 5 stat, 6 open for reading, 7 open for writing. Windows rename uses MoveFileEx\n// and maps its error to errno.\nstatic ::String hxc_fs_call(int op, ::String a, ::String b) {\n	int r = 0;\n#ifdef _WIN32\n	const wchar_t *wa = a.wchar_str();\n	switch (op) {\n		case 0: r = _wunlink(wa); break;\n		case 1: r = _wrmdir(wa); break;\n		case 2: r = _wmkdir(wa); break;\n		case 3: {\n			if (MoveFileExW(wa, b.wchar_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH | MOVEFILE_COPY_ALLOWED)) return ::String();\n			switch (GetLastError()) {\n				case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: case ERROR_INVALID_DRIVE: case ERROR_BAD_NETPATH: case ERROR_BAD_NET_NAME: case ERROR_BAD_PATHNAME: case ERROR_FILENAME_EXCED_RANGE: errno = ENOENT; break;\n				case ERROR_FILE_EXISTS: case ERROR_ALREADY_EXISTS: errno = EEXIST; break;\n				case ERROR_NOT_SAME_DEVICE: errno = EXDEV; break;\n				case ERROR_DIR_NOT_EMPTY: errno = ENOTEMPTY; break;\n				case ERROR_NOT_ENOUGH_MEMORY: errno = ENOMEM; break;\n				case ERROR_INVALID_HANDLE: errno = EBADF; break;\n				default: errno = EACCES; break;\n			}\n			r = -1;\n			break;\n		}\n		case 4: r = _wchdir(wa); break;\n		case 5: { struct _stat64 st; r = _wstat64(wa, &st); break; }\n		case 6: { int fd = _wopen(wa, _O_RDONLY | _O_BINARY, 0); if (fd >= 0) { _close(fd); return ::String(); } r = -1; break; }\n		case 7: { int fd = _wopen(wa, _O_WRONLY | _O_BINARY, 0); if (fd >= 0) { _close(fd); return ::String(); } r = -1; break; }\n	}\n#else\n	const char *ca = a.utf8_str();\n	switch (op) {\n		case 0: r = unlink(ca); break;\n		case 1: r = rmdir(ca); break;\n		case 2: r = mkdir(ca, 0755); break;\n		case 3: r = rename(ca, b.utf8_str()); break;\n		case 4: r = chdir(ca); break;\n		case 5: { struct stat st; r = stat(ca, &st); break; }\n		case 6: { int fd = open(ca, O_RDONLY); if (fd >= 0) { close(fd); return ::String(); } r = -1; break; }\n		case 7: { int fd = open(ca, O_WRONLY); if (fd >= 0) { close(fd); return ::String(); } r = -1; break; }\n	}\n#endif\n	if (r == 0) return ::String();\n	return ::String(strerror(errno));\n}\n// On Windows, read the process environment block used by libuv and chdir, including drive entries\n// such as "=C:". The C library copy used by hxcpp getenv can be stale. Elsewhere they are the same.\nstatic ::String hxc_env_get(::String name) {\n#ifdef _WIN32\n\tconst wchar_t *wn = name.wchar_str();\n\tDWORD n = GetEnvironmentVariableW(wn, NULL, 0);\n\tif (n == 0) return ::String();\n\twchar_t *buf = (wchar_t*)malloc(n * sizeof(wchar_t));\n\tDWORD m = GetEnvironmentVariableW(wn, buf, n);\n\t::String r = ::String::create(buf, (int)m);\n\tfree(buf);\n\treturn r;\n#else\n\tconst char *v = getenv(name.utf8_str());\n\treturn v ? ::String(v) : ::String();\n#endif\n}\n#ifndef _WIN32\nextern char **environ;\n#endif\nstatic Array< ::String> hxc_env_list() {\n\tArray< ::String> out = Array_obj< ::String>::__new(0, 0);\n#ifdef _WIN32\n\twchar_t *block = GetEnvironmentStringsW();\n\tif (!block) return out;\n\tfor (wchar_t *e = block; *e; e += wcslen(e) + 1) out->push(::String::create(e, (int)wcslen(e)));\n\tFreeEnvironmentStringsW(block);\n#else\n\tfor (char **e = environ; *e; e++) out->push(::String(*e));\n#endif\n\treturn out;\n}\n// The float to 64-bit integer conversion of arm64 saturates.\n#if defined(__aarch64__) || defined(_M_ARM64)\n#define HXC_FLOAT_TO_INT_SATURATES 1\n#else\n#define HXC_FLOAT_TO_INT_SATURATES 0\n#endif')
+@:cppFileCode('#include <stdio.h>\n#include <string.h>\n#include <time.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n#ifdef _WIN32\n#include <direct.h>\n#include <io.h>\n#include <wchar.h>\n#include <windows.h>\n#else\n#include <unistd.h>\n#endif\n// msvcrt.dll\'s clock ends about a week before the one of the C library this program is built with.\n#ifdef _WIN32\nstatic void *hxc_msvcrt_time(const char *name, void *other) {\n	HMODULE lib = LoadLibraryW(L"msvcrt.dll");\n	void *f = lib ? (void*)GetProcAddress(lib, name) : 0;\n	return f ? f : other;\n}\ntypedef struct tm *(__cdecl *hxc_tm_of_time)(const time_t *);\ntypedef time_t (__cdecl *hxc_time_of_tm)(struct tm *);\nstatic struct tm *hxc_localtime(const time_t *c) {\n	static hxc_tm_of_time f = (hxc_tm_of_time)hxc_msvcrt_time("_localtime64", (void*)&_localtime64);\n	return f(c);\n}\nstatic struct tm *hxc_gmtime(const time_t *c) {\n	static hxc_tm_of_time f = (hxc_tm_of_time)hxc_msvcrt_time("_gmtime64", (void*)&_gmtime64);\n	return f(c);\n}\nstatic time_t hxc_mktime(struct tm *t) {\n	static hxc_time_of_tm f = (hxc_time_of_tm)hxc_msvcrt_time("_mktime64", (void*)&_mktime64);\n	return f(t);\n}\n#else\n#define hxc_localtime localtime\n#define hxc_gmtime gmtime\n#define hxc_mktime mktime\n#endif\n// Return null on success or strerror(errno) on failure. Operations: 0 unlink, 1 rmdir, 2 mkdir, 3\n// rename, 4 chdir, 5 stat, 6 open for reading, 7 open for writing. Windows rename uses MoveFileEx\n// and maps its error to errno.\nstatic ::String hxc_fs_call(int op, ::String a, ::String b) {\n	int r = 0;\n#ifdef _WIN32\n	const wchar_t *wa = a.wchar_str();\n	switch (op) {\n		case 0: r = _wunlink(wa); break;\n		case 1: r = _wrmdir(wa); break;\n		case 2: r = _wmkdir(wa); break;\n		case 3: {\n			if (MoveFileExW(wa, b.wchar_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH | MOVEFILE_COPY_ALLOWED)) return ::String();\n			switch (GetLastError()) {\n				case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: case ERROR_INVALID_DRIVE: case ERROR_BAD_NETPATH: case ERROR_BAD_NET_NAME: case ERROR_BAD_PATHNAME: case ERROR_FILENAME_EXCED_RANGE: errno = ENOENT; break;\n				case ERROR_FILE_EXISTS: case ERROR_ALREADY_EXISTS: errno = EEXIST; break;\n				case ERROR_NOT_SAME_DEVICE: errno = EXDEV; break;\n				case ERROR_DIR_NOT_EMPTY: errno = ENOTEMPTY; break;\n				case ERROR_NOT_ENOUGH_MEMORY: errno = ENOMEM; break;\n				case ERROR_INVALID_HANDLE: errno = EBADF; break;\n				default: errno = EACCES; break;\n			}\n			r = -1;\n			break;\n		}\n		case 4: r = _wchdir(wa); break;\n		case 5: { struct _stat64 st; r = _wstat64(wa, &st); break; }\n		case 6: { int fd = _wopen(wa, _O_RDONLY | _O_BINARY, 0); if (fd >= 0) { _close(fd); return ::String(); } r = -1; break; }\n		case 7: { int fd = _wopen(wa, _O_WRONLY | _O_BINARY, 0); if (fd >= 0) { _close(fd); return ::String(); } r = -1; break; }\n	}\n#else\n	const char *ca = a.utf8_str();\n	switch (op) {\n		case 0: r = unlink(ca); break;\n		case 1: r = rmdir(ca); break;\n		case 2: r = mkdir(ca, 0755); break;\n		case 3: r = rename(ca, b.utf8_str()); break;\n		case 4: r = chdir(ca); break;\n		case 5: { struct stat st; r = stat(ca, &st); break; }\n		case 6: { int fd = open(ca, O_RDONLY); if (fd >= 0) { close(fd); return ::String(); } r = -1; break; }\n		case 7: { int fd = open(ca, O_WRONLY); if (fd >= 0) { close(fd); return ::String(); } r = -1; break; }\n	}\n#endif\n	if (r == 0) return ::String();\n	return ::String(strerror(errno));\n}\n// On Windows, read the process environment block used by libuv and chdir, including drive entries\n// such as "=C:". The C library copy used by hxcpp getenv can be stale. Elsewhere they are the same.\nstatic ::String hxc_env_get(::String name) {\n#ifdef _WIN32\n\tconst wchar_t *wn = name.wchar_str();\n\tDWORD n = GetEnvironmentVariableW(wn, NULL, 0);\n\tif (n == 0) return ::String();\n\twchar_t *buf = (wchar_t*)malloc(n * sizeof(wchar_t));\n\tDWORD m = GetEnvironmentVariableW(wn, buf, n);\n\t::String r = ::String::create(buf, (int)m);\n\tfree(buf);\n\treturn r;\n#else\n\tconst char *v = getenv(name.utf8_str());\n\treturn v ? ::String(v) : ::String();\n#endif\n}\n#ifndef _WIN32\nextern char **environ;\n#endif\nstatic Array< ::String> hxc_env_list() {\n\tArray< ::String> out = Array_obj< ::String>::__new(0, 0);\n#ifdef _WIN32\n\twchar_t *block = GetEnvironmentStringsW();\n\tif (!block) return out;\n\tfor (wchar_t *e = block; *e; e += wcslen(e) + 1) out->push(::String::create(e, (int)wcslen(e)));\n\tFreeEnvironmentStringsW(block);\n#else\n\tfor (char **e = environ; *e; e++) out->push(::String(*e));\n#endif\n\treturn out;\n}\n// The float to 64-bit integer conversion of arm64 saturates.\n#if defined(__aarch64__) || defined(_M_ARM64)\n#define HXC_FLOAT_TO_INT_SATURATES 1\n#else\n#define HXC_FLOAT_TO_INT_SATURATES 0\n#endif')
 #end
 class EvalStdLib {
 	static function reg(map:Map<Int, Array<BuiltinField>>, typeName:String, fieldName:String, v:EvalValue):Void {
@@ -227,7 +227,7 @@ class EvalStdLib {
 	// the clock in seconds.
 	static function unixMktime(ctx:EvalContext, y:Int, mo:Int, d:Int, h:Int, mi:Int, s:Int):Float {
 		#if cpp
-		var clock:Float = untyped __cpp__('([](int y, int mo, int d, int h, int mi, int s) { struct tm t; memset(&t, 0, sizeof(t)); t.tm_year = y - 1900; t.tm_mon = mo; t.tm_mday = d; t.tm_hour = h; t.tm_min = mi; t.tm_sec = s; t.tm_isdst = -1; return (double)mktime(&t); })({0}, {1}, {2}, {3}, {4}, {5})', y, mo, d, h, mi, s);
+		var clock:Float = untyped __cpp__('([](int y, int mo, int d, int h, int mi, int s) { struct tm t; memset(&t, 0, sizeof(t)); t.tm_year = y - 1900; t.tm_mon = mo; t.tm_mday = d; t.tm_hour = h; t.tm_min = mi; t.tm_sec = s; t.tm_isdst = -1; return (double)hxc_mktime(&t); })({0}, {1}, {2}, {3}, {4}, {5})', y, mo, d, h, mi, s);
 		#else
 		var clock = new Date(y, mo, d, h, mi, s).getTime() / 1000;
 		#end
@@ -251,7 +251,7 @@ class EvalStdLib {
 	// before 1970), which is an EINVAL error.
 	static function unixTmField(seconds:Float, utc:Bool, field:Int):Int {
 		#if cpp
-		return untyped __cpp__('([](double s, bool utc, int f) { time_t c = (time_t)s; struct tm *t = utc ? gmtime(&c) : localtime(&c); if (!t) return (int)0x80000000; switch (f) { case 0: return t->tm_sec; case 1: return t->tm_min; case 2: return t->tm_hour; case 3: return t->tm_mday; case 4: return t->tm_mon; case 5: return t->tm_year; default: return t->tm_wday; } })({0}, {1}, {2})', seconds, utc, field);
+		return untyped __cpp__('([](double s, bool utc, int f) { time_t c = (time_t)s; struct tm *t = utc ? hxc_gmtime(&c) : hxc_localtime(&c); if (!t) return (int)0x80000000; switch (f) { case 0: return t->tm_sec; case 1: return t->tm_min; case 2: return t->tm_hour; case 3: return t->tm_mday; case 4: return t->tm_mon; case 5: return t->tm_year; default: return t->tm_wday; } })({0}, {1}, {2})', seconds, utc, field);
 		#else
 		var dt = Date.fromTime(seconds * 1000);
 		return switch (field) {
@@ -277,7 +277,7 @@ class EvalStdLib {
 	// difference in minutes.
 	static function dateTimezoneOffset(ctx:EvalContext, ms:Float):Int {
 		#if cpp
-		var r:Float = untyped __cpp__('([](double s) { time_t c = (time_t)s; struct tm *l = localtime(&c); if (!l) return 1e300; struct tm lt = *l; struct tm *g = gmtime(&c); if (!g) return 2e300; struct tm gt = *g; lt.tm_isdst = -1; gt.tm_isdst = -1; time_t a = mktime(&lt); if (a == (time_t)-1) return 3e300; time_t b = mktime(&gt); if (b == (time_t)-1) return 3e300; return ((double)b - (double)a) / 60.0; })({0})', ms / 1000);
+		var r:Float = untyped __cpp__('([](double s) { time_t c = (time_t)s; struct tm *l = hxc_localtime(&c); if (!l) return 1e300; struct tm lt = *l; struct tm *g = hxc_gmtime(&c); if (!g) return 2e300; struct tm gt = *g; lt.tm_isdst = -1; gt.tm_isdst = -1; time_t a = hxc_mktime(&lt); if (a == (time_t)-1) return 3e300; time_t b = hxc_mktime(&gt); if (b == (time_t)-1) return 3e300; return ((double)b - (double)a) / 60.0; })({0})', ms / 1000);
 		if (r == 1e300) EvalExceptions.excString(ctx, "Invalid argument(localtime, )");
 		if (r == 2e300) EvalExceptions.excString(ctx, "Invalid argument(gmtime, )");
 		if (r == 3e300) mktimeError(ctx);
@@ -811,7 +811,11 @@ class EvalStdLib {
 		return switch (EvalValueTools.vresolve(v)) {
 			case VNull: VNull;
 			case VObject(o):
-				var copy = new VObject(o.ofields.copy(), o.oproto);
+				// The fields are copied; a dictionary's are in its proto.
+				var copy = new VObject(o.ofields.copy(), switch (o.oproto) {
+					case ODictionary(m): ODictionary(m.copy());
+					case OProto(_): o.oproto;
+				});
 				var order = objectFieldOrders.get(o);
 				if (order != null) objectFieldOrders.set(copy, order.copy());
 				VObject(copy);
@@ -3082,9 +3086,11 @@ class EvalStdLib {
 			var v = num(ctx, arg(a, 0));
 			VFloat(v < 0 ? hostNan : Math.sqrt(v));
 		}));
+		var windows = Sys.systemName() == "Windows";
 		reg(s, "Math", "pow", vfn(a -> {
 			var y = num(ctx, arg(a, 1));
-			VFloat(Math.pow(num(ctx, arg(a, 0)), y));
+			var x = num(ctx, arg(a, 0));
+			VFloat(windows ? WindowsMath.pow(x, y) : Math.pow(x, y));
 		}));
 		reg(s, "Math", "min", vfn(a -> {
 			var x = num(ctx, arg(a, 0));
@@ -3096,14 +3102,14 @@ class EvalStdLib {
 			var y = num(ctx, arg(a, 1));
 			VFloat(x < y ? y : Math.isNaN(y) ? y : x);
 		}));
-		reg(s, "Math", "log", vfn(a -> VFloat(Math.log(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "exp", vfn(a -> VFloat(Math.exp(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "sin", vfn(a -> VFloat(Math.sin(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "cos", vfn(a -> VFloat(Math.cos(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "tan", vfn(a -> VFloat(Math.tan(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "asin", vfn(a -> VFloat(Math.asin(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "acos", vfn(a -> VFloat(Math.acos(num(ctx, arg(a, 0))))));
-		reg(s, "Math", "atan", vfn(a -> VFloat(Math.atan(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "log", vfn(a -> VFloat(windows ? WindowsMath.log(num(ctx, arg(a, 0))) : Math.log(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "exp", vfn(a -> VFloat(windows ? WindowsMath.exp(num(ctx, arg(a, 0))) : Math.exp(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "sin", vfn(a -> VFloat(windows ? WindowsMath.sin(num(ctx, arg(a, 0))) : Math.sin(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "cos", vfn(a -> VFloat(windows ? WindowsMath.cos(num(ctx, arg(a, 0))) : Math.cos(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "tan", vfn(a -> VFloat(windows ? WindowsMath.tan(num(ctx, arg(a, 0))) : Math.tan(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "asin", vfn(a -> VFloat(windows ? WindowsMath.asin(num(ctx, arg(a, 0))) : Math.asin(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "acos", vfn(a -> VFloat(windows ? WindowsMath.acos(num(ctx, arg(a, 0))) : Math.acos(num(ctx, arg(a, 0))))));
+		reg(s, "Math", "atan", vfn(a -> VFloat(windows ? WindowsMath.atan(num(ctx, arg(a, 0))) : Math.atan(num(ctx, arg(a, 0))))));
 		reg(s, "Math", "ffloor", vfn(a -> VFloat(Math.ffloor(num(ctx, arg(a, 0))))));
 		reg(s, "Math", "fceil", vfn(a -> VFloat(Math.fceil(num(ctx, arg(a, 0))))));
 		reg(s, "Math", "fround", vfn(a -> VFloat(Math.ffloor(num(ctx, arg(a, 0)) + 0.5))));
@@ -4523,7 +4529,8 @@ class EvalStdLib {
 			if (ctx.isMacro) return EvalExceptions.excString(ctx, "Creating threads in macros is not supported");
 			return spawnThread(ctx, arg(a, 0));
 		});
-		reg(s, "Date", "now", vfn(a -> mkDate(ctx, Date.now().getTime())));
+		// In whole seconds.
+		reg(s, "Date", "now", vfn(a -> mkDate(ctx, Math.ffloor(Date.now().getTime() / 1000) * 1000)));
 		// The time is num and the string decodeString.
 		reg(s, "Date", "fromTime", vfn(a -> mkDate(ctx, num(ctx, arg(a, 0)))));
 		reg(s, "Date", "fromString", vfn(a -> dateFromString(ctx, decodeText(ctx, arg(a, 0)))));

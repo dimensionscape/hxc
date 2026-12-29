@@ -12,14 +12,14 @@ import hxc.generators.cpp.CppType;
 import hxc.generators.cpp.CppExpr;
 import hxc.generators.cpp.CppiaWriter.CppiaOp;
 
-// hxc.generators.cpp.CppiaGen: the cppia bytecode target. The type
-// naming helpers, the per-class/per-enum script emitters and the driver; the
-// opcode stream itself is written by CppiaWriter.
+// hxc.generators.cpp.CppiaGen: the cppia bytecode target. The type naming helpers, the per-class/per-enum
+// script emitters and the driver; the opcode stream itself is written by CppiaWriter.
+// Following a type goes through abstracts everywhere in this file.
 class CppiaGen {
 	public static inline var CALL_TYPES_RESOURCE = "__cppia_call_types";
 
 	public static function cppEnumPathOf(en:TEnum):String {
-		var globalNamespace = Ast.getMetaString(en.meta, ":native") != "" ? "" : "::";
+		var globalNamespace = CppTypeOf.getMetaString(en.meta, ":native") != "" ? "" : "::";
 		return globalNamespace + CppTypeText.joinClassPathRemap(en.path, "::");
 	}
 
@@ -41,21 +41,21 @@ class CppiaGen {
 	}
 
 	public static function isInterfaceType(t:T):Bool {
-		return switch (TypeFunctions.follow(t)) {
+		return switch (TypeFunctions.followWithAbstracts(t)) {
 			case TInst(klass, _): TypeFunctions.hasClassFlag(klass, CInterface);
 			case _: false;
 		}
 	}
 
 	public static function isMatchingInterfaceType(t0:T, t1:T):Bool {
-		return switch [TypeFunctions.follow(t0), TypeFunctions.follow(t1)] {
+		return switch [TypeFunctions.followWithAbstracts(t0), TypeFunctions.followWithAbstracts(t1)] {
 			case [TInst(k0, _), TInst(k1, _)]: k0 == k1;
 			case _: false;
 		}
 	}
 
 	public static function isArrayOrDynArray(haxeType:T):Bool {
-		return switch (TypeFunctions.follow(haxeType)) {
+		return switch (TypeFunctions.followWithAbstracts(haxeType)) {
 			case TInst(klass, _): klass.path.pack.length == 0 && klass.path.name == "Array";
 			case TType(td, _): td.path.pack.length == 0 && td.path.name == "Array";
 			case _: false;
@@ -78,7 +78,7 @@ class CppiaGen {
 	}
 
 	public static function isArray(haxeType:T):Bool {
-		return switch (TypeFunctions.follow(haxeType)) {
+		return switch (TypeFunctions.followWithAbstracts(haxeType)) {
 			case TInst(klass, params) if (klass.path.pack.length == 0 && klass.path.name == "Array"):
 				!isDynamicArrayParam(params[0]);
 			case TType(td, params) if (td.path.pack.length == 0 && td.path.name == "Array"):
@@ -88,8 +88,8 @@ class CppiaGen {
 	}
 
 	static function isDynamicArrayParam(haxeType:T):Bool {
-		if (typeString(TypeFunctions.follow(haxeType)) == "Dynamic") return true;
-		return switch (TypeFunctions.follow(haxeType)) {
+		if (typeString(TypeFunctions.followWithAbstracts(haxeType)) == "Dynamic") return true;
+		return switch (TypeFunctions.followWithAbstracts(haxeType)) {
 			case TInst(klass, _):
 				switch [klass.path.pack, klass.path.name] {
 					case [[], "Array"] | [[], "Class"] | [["cpp"], "FastIterator"] | [["cpp"], "RawPointer"]
@@ -109,7 +109,7 @@ class CppiaGen {
 				case _: false;
 			}
 		}
-		return switch (TypeFunctions.follow(haxeType)) {
+		return switch (TypeFunctions.followWithAbstracts(haxeType)) {
 			case TInst(klass, _): pathIs(klass.path.pack, klass.path.name);
 			case TType(td, _): pathIs(td.path.pack, td.path.name);
 			case TAbstract(abs, _): pathIs(abs.path.pack, abs.path.name);
@@ -127,7 +127,7 @@ class CppiaGen {
 	}
 
 	static function isExternClassInstance(e:TExpr):Bool {
-		return switch (TypeFunctions.follow(e.type)) {
+		return switch (TypeFunctions.followWithAbstracts(e.type)) {
 			case TInst(klass, _): TypeFunctions.hasClassFlag(klass, CExtern);
 			case _: false;
 		}
@@ -161,7 +161,7 @@ class CppiaGen {
 			case TAbstract(a, []) if (a.path.pack.join(".") == "cpp" && a.path.name == "UInt8"): "unsigned char";
 			case TAbstract(a, _) if (a.path.pack.length == 0 && a.path.name == "EnumValue"): "Dynamic";
 			case TAbstract(a, [t]) if (a.path.pack.length == 0 && a.path.name == "Null"):
-				switch (TypeFunctions.follow(t)) {
+				switch (TypeFunctions.followWithAbstracts(t)) {
 					case TAbstract(a2, _) if (a2.path.pack.length == 0
 						&& (a2.path.name == "Int" || a2.path.name == "Float" || a2.path.name == "Bool")):
 						"Dynamic" + suffix;
@@ -174,14 +174,14 @@ class CppiaGen {
 				switch [td.path.pack, td.path.name] {
 					case [[], "Array"]:
 						switch (params) {
-							case [t] if (typeString(TypeFunctions.follow(t)) == "Dynamic"): "Dynamic";
-							case [t]: "Array< " + typeString(TypeFunctions.follow(t)) + " >";
+							case [t] if (typeString(TypeFunctions.followWithAbstracts(t)) == "Dynamic"): "Dynamic";
+							case [t]: "Array< " + typeString(TypeFunctions.followWithAbstracts(t)) + " >";
 							case _: throw new TypingError("Bad Array typedef", Position.nullPos);
 						}
-					case [["cpp"], "FastIterator"]: "::cpp::FastIterator< " + typeString(TypeFunctions.follow(params[0])) + " >";
-					case [["cpp"], "Pointer"] | [["cpp"], "ConstPointer"]: "::cpp::Pointer< " + typeString(TypeFunctions.follow(params[0])) + " >";
-					case [["cpp"], "RawPointer"]: " " + typeString(TypeFunctions.follow(params[0])) + " *";
-					case [["cpp"], "RawConstPointer"]: "const " + typeString(TypeFunctions.follow(params[0])) + " *";
+					case [["cpp"], "FastIterator"]: "::cpp::FastIterator< " + typeString(TypeFunctions.followWithAbstracts(params[0])) + " >";
+					case [["cpp"], "Pointer"] | [["cpp"], "ConstPointer"]: "::cpp::Pointer< " + typeString(TypeFunctions.followWithAbstracts(params[0])) + " >";
+					case [["cpp"], "RawPointer"]: " " + typeString(TypeFunctions.followWithAbstracts(params[0])) + " *";
+					case [["cpp"], "RawConstPointer"]: "const " + typeString(TypeFunctions.followWithAbstracts(params[0])) + " *";
 					case [["cpp"], "Function"]: throw new TypingError("cpp.Function in cppia", Position.nullPos);
 					case _: typeStringSuff(suffix, TypeFunctions.applyTypedef(td, params), remap);
 				}
@@ -189,11 +189,9 @@ class CppiaGen {
 			case TAnon(_): "Dynamic";
 			case TDynamic(_): "Dynamic" + suffix;
 			case TLazy(f): typeStringSuff(suffix, TypeFunctions.lazyType(f), remap);
-			// A core-type abstract underlies itself; hxc gives it an impl class,
-			// so exclude it here or the underlying recursion
-			// never terminates (cpp.Int64).
-			case TAbstract(abs, pl) if (abs.impl != null && !TypeFunctions.hasMeta(":coreType", abs.meta)):
-				typeStringSuff(suffix, CppTypeOf.cppGetUnderlyingType(abs, pl), remap);
+			// A core type with fields of its own (cpp.Int64) underlies Dynamic.
+			case TAbstract(abs, pl) if (abs.impl != null):
+				typeStringSuff(suffix, TypeFunctions.getUnderlyingType(abs, pl), remap);
 			case TAbstract(abs, _): "::" + joinPath(abs.path) + suffix;
 		}
 	}
@@ -225,7 +223,7 @@ class CppiaGen {
 			case [[], "Null"]:
 				switch (params) {
 					case [t]:
-						switch (TypeFunctions.follow(t)) {
+						switch (TypeFunctions.followWithAbstracts(t)) {
 							case TAbstract(a2, _) if (a2.path.pack.length == 0
 								&& (a2.path.name == "Int" || a2.path.name == "Float" || a2.path.name == "Bool")): "Dynamic";
 							case TAbstract(a2, _) if (a2.path.pack.join(".") == "cpp" && a2.path.name == "UInt8"): "Dynamic";
@@ -241,7 +239,7 @@ class CppiaGen {
 				var classParams = params.length == 0 ? "" : "< " + [for (p in params) typeString(p)].join(",") + " >";
 				joinPath(klass.path) + classParams;
 			case _:
-				var globalNamespace = Ast.getMetaString(klass.meta, ":native") != "" ? "" : "::";
+				var globalNamespace = CppTypeOf.getMetaString(klass.meta, ":native") != "" ? "" : "::";
 				globalNamespace + joinPath(klass.path) + suffix;
 		}
 	}
@@ -249,7 +247,7 @@ class CppiaGen {
 	static function arrayElementType(haxeType:T):String {
 		var x = typeString(haxeType);
 		if (cantBeNull(haxeType)) return x;
-		if (isInterfaceType(TypeFunctions.follow(haxeType))) return x;
+		if (isInterfaceType(TypeFunctions.followWithAbstracts(haxeType))) return x;
 		if (x == "::String") return "::String";
 		return "::Dynamic";
 	}
@@ -270,7 +268,7 @@ class CppiaGen {
 
 	static function isDynamicTypeParam(kind:TClassKind):Bool {
 		return switch (kind) {
-			case KTypeParameter(constraints): constraints.length == 0;
+			case KTypeParameter(_): true;
 			case _: false;
 		}
 	}
@@ -278,19 +276,19 @@ class CppiaGen {
 	public static function scriptTypeString(haxeType:T):String {
 		return switch (haxeType) {
 			case TAbstract(a, [t]) if (a.path.pack.length == 0 && a.path.name == "Null"):
-				switch (TypeFunctions.follow(t)) {
+				switch (TypeFunctions.followWithAbstracts(t)) {
 					case TAbstract(a2, _) if (a2.path.pack.length == 0
 						&& (a2.path.name == "Int" || a2.path.name == "Float" || a2.path.name == "Bool")): "Dynamic";
 					case _: scriptTypeString(t);
 				}
 			case TInst(k, [t]) if (k.path.pack.length == 0 && k.path.name == "Null"):
-				switch (TypeFunctions.follow(t)) {
+				switch (TypeFunctions.followWithAbstracts(t)) {
 					case TAbstract(a2, _) if (a2.path.pack.length == 0
 						&& (a2.path.name == "Int" || a2.path.name == "Float" || a2.path.name == "Bool")): "Dynamic";
 					case _: scriptTypeString(t);
 				}
 			case _:
-				switch (TypeFunctions.follow(haxeType)) {
+				switch (TypeFunctions.followWithAbstracts(haxeType)) {
 					case TType(td, _) if (td.path.pack.length == 0 && td.path.name == "Array"): "Array";
 					case TInst(klass, params) if (klass.path.pack.length == 0 && klass.path.name == "Array"):
 						switch (params) {
@@ -307,9 +305,10 @@ class CppiaGen {
 								}
 							case _: "Array.Object";
 						}
-					case TAbstract(abs, pl) if (abs.impl != null && !TypeFunctions.hasMeta(":coreType", abs.meta)):
-						scriptTypeString(CppTypeOf.cppGetUnderlyingType(abs, pl));
-					case ft: typeStringSuff("", ft, false);
+					case TAbstract(abs, pl) if (abs.impl != null):
+						scriptTypeString(TypeFunctions.getUnderlyingType(abs, pl));
+					// The type itself, not the followed one, which has lost its Null.
+					case _: typeStringSuff("", haxeType, false);
 				}
 		}
 	}
@@ -362,7 +361,7 @@ class CppiaGen {
 	}
 
 	static function isDynamicInCpp(com:Context, expr:TExpr):Bool {
-		var exprType = typeString(switch (TypeFunctions.follow(expr.type)) {
+		var exprType = typeString(switch (TypeFunctions.followWithAbstracts(expr.type)) {
 			case TFun(sig): sig.ret;
 			case _: expr.type;
 		});
@@ -389,7 +388,7 @@ class CppiaGen {
 					case _: true;
 				}
 				if (isIaCall) true
-				else switch (TypeFunctions.follow(func.type)) {
+				else switch (TypeFunctions.followWithAbstracts(func.type)) {
 					case TFun(_): isDynamicInCpp(com, func);
 					case _: true;
 				}
@@ -471,7 +470,7 @@ class CppiaGen {
 			+ (classDef.init != null ? 1 : 0)) + "\n");
 
 		function generateField(isStatic:Bool, field:TClassField):Void {
-			switch [field.kind, TypeFunctions.follow(field.type)] {
+			switch [field.kind, TypeFunctions.followWithAbstracts(field.type)] {
 				case [Var({read: AccInline, write: AccNever}), _]:
 					script.writeOpLine(IaInline);
 				case [Var(v), _]:
@@ -528,9 +527,9 @@ class CppiaGen {
 			script.write("1\n");
 			script.genExpression(meta);
 		} else {
-			script.write("0\n");
+			// Only an enum without metadata ends with a blank line.
+			script.write("0\n\n");
 		}
-		script.write("\n");
 	}
 
 	public static function generate(com:Context):Void {

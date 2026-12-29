@@ -473,7 +473,7 @@ class Dce {
 						case _: throw new DceNotFound();
 					}
 				} catch (_:DceNotFound) {
-					if (debug) com.print("[DCE] Field " + n + " not found on " + Context.sTypePath(c.path) + "\n");
+					if (debug) Sys.stderr().writeString("[DCE] Field " + n + " not found on " + Context.sTypePath(c.path) + "\n");
 				}
 			}
 		}
@@ -1065,7 +1065,7 @@ class Dce {
 					c.orderedStatics = filterFields(c.orderedStatics, function(cf) {
 						var b = keepField(cf, c, true);
 						if (!b) {
-							if (debug) com.print("[DCE] Removed field " + Context.sTypePath(c.path) + "." + cf.name + "\n");
+							if (debug) Sys.println("[DCE] Removed field " + Context.sTypePath(c.path) + "." + cf.name);
 							checkProperty(cf, true);
 							c.statics.remove(cf.name);
 						}
@@ -1074,7 +1074,7 @@ class Dce {
 					c.orderedFields = filterFields(c.orderedFields, function(cf) {
 						var b = keepField(cf, c, false);
 						if (!b) {
-							if (debug) com.print("[DCE] Removed field " + Context.sTypePath(c.path) + "." + cf.name + "\n");
+							if (debug) Sys.println("[DCE] Removed field " + Context.sTypePath(c.path) + "." + cf.name);
 							checkProperty(cf, false);
 							c.fields.remove(cf.name);
 						}
@@ -1096,12 +1096,12 @@ class Dce {
 						TypeFunctions.addClassFlag(c, CExtern);
 						acc.unshift(mt);
 					} else {
-						if (debug) com.print("[DCE] Removed class " + Context.sTypePath(c.path) + "\n");
+						if (debug) Sys.println("[DCE] Removed class " + Context.sTypePath(c.path));
 					}
 				case TEnumDecl(en) if (hasMeta(DceMeta.Used, en.meta) || en.isExtern || keepWholeEnum(en)):
 					acc.unshift(mt);
 				case TEnumDecl(e):
-					if (debug) com.print("[DCE] Removed enum " + Context.sTypePath(e.path) + "\n");
+					if (debug) Sys.println("[DCE] Removed enum " + Context.sTypePath(e.path));
 				case _:
 					acc.unshift(mt);
 			}
@@ -1175,6 +1175,8 @@ class Dce {
 
 		// 1) entry points (com.main + @:keep/@:keepSub/@:expose + used types/fields).
 		dce.collectEntryPoints();
+		if (debug) for (e in dce.addedFields) if (e.cf.expr != null)
+			Sys.println("[DCE] Entry point: " + Context.sTypePath(e.c.path) + "." + e.cf.name);
 		dce.keepCppInterfaceSlots();
 		// 2) mark, keep going until no new fields are added.
 		dce.mark();

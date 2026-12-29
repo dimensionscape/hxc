@@ -68,8 +68,10 @@ class CppEmit {
 	// The setvar: a literal prefix (e.g. `origin = ` or `_hx_result = `) emitted just before the last
 	// statement of the top block
 	var topSetvar:String = "";
+	// Code written after the last statement of the top block.
+	var topTail:String = "";
 
-	public function genExpressionTree(functionArgs:Array<TVar>, functionType:T, bodyExpr:TExpr, ?prologue:Bool->Void, ?setvar:String, ?className:String, ?funcName:String):Void {
+	public function genExpressionTree(functionArgs:Array<TVar>, functionType:T, bodyExpr:TExpr, ?prologue:Bool->Void, ?setvar:String, ?className:String, ?funcName:String, tail:String = ""):Void {
 		rootPos = bodyExpr.pos;
 		emitClassName = className == null ? "" : className;
 		emitFuncName = funcName == null ? "" : funcName;
@@ -82,6 +84,7 @@ class CppEmit {
 		lastLine = -1;
 		topPrologue = prologue;
 		topSetvar = setvar == null ? "" : setvar;
+		topTail = tail;
 		genWithInjection(cppTree, true);
 	}
 
@@ -129,6 +132,8 @@ class CppEmit {
 		switch (expr.expr) {
 			case CppBlock(exprs, closures, gc):
 				writer.beginBlock();
+				var tail = topTail;
+				topTail = "";
 				// Local closures are defined at the block start
 				for (c in closures) genClosure(c);
 				// The injection prologue (stack frame etc.) is emitted once, for the top block
@@ -143,6 +148,7 @@ class CppEmit {
 					writer.terminateLine();
 					remaining--;
 				}
+				if (tail != "") out(tail);
 				out(spacer());
 				if (newLine) writer.endBlock() else writer.endBlockLine();
 			case CppInt(i):

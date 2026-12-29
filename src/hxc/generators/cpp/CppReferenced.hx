@@ -83,12 +83,15 @@ class CppReferenced {
 	// directory. A bare header name (e.g. "vector") is left as is. The meta position's file is relative to
 	// the invocation cwd, which still holds during codegen (the build step's chdir runs later).
 	static function makePathAbsolute(path:String, pos:hxc.ast.Position):String {
-		if (path.length >= 2 && path.substr(0, 2) == "./") {
-			var base = haxe.io.Path.isAbsolute(pos.file) ? pos.file : haxe.io.Path.join([Sys.getCwd(), pos.file]);
-			var joined = haxe.io.Path.join([haxe.io.Path.directory(base), path.substr(2)]);
-			return StringTools.replace(haxe.io.Path.normalize(joined), "\\", "/");
-		}
+		if (path.length >= 2 && path.substr(0, 2) == "./")
+			return StringTools.replace(haxe.io.Path.normalize(haxe.io.Path.join([metaDirectory(pos), path.substr(2)])), "\\", "/");
 		return path;
+	}
+
+	// The absolute directory of the source file a meta sits in.
+	public static function metaDirectory(pos:hxc.ast.Position):String {
+		var base = haxe.io.Path.isAbsolute(pos.file) ? pos.file : haxe.io.Path.join([Sys.getCwd(), pos.file]);
+		return StringTools.replace(haxe.io.Path.normalize(haxe.io.Path.directory(base)), "\\", "/");
 	}
 
 	// Every string parameter of the given meta key, as a path.

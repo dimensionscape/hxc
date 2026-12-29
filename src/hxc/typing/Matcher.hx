@@ -454,17 +454,23 @@ class PatternMaker {
 	}
 
 	static function reportPatternTypo(t:T, field:String, pctx:PatternContext, p:Position):Void {
-		var path = "", names:Array<String> = [];
-		switch (TypeFunctions.follow(t)) {
-			case TEnum(en, _): path = hxc.core.Globals.sTypePath(en.path); names = en.names;
-			case TAbstract(a, _) if (a.isEnum && a.impl != null):
-				path = hxc.core.Globals.sTypePath(a.path);
-				names = [for (cf in a.impl.orderedStatics) if (TypeFunctions.hasClassFieldFlag(cf, CfImpl) && TypeFunctions.hasClassFieldFlag(cf, CfEnum)) cf.name];
-			case _:
+		var path = switch (TypeFunctions.follow(t)) {
+			case TEnum(en, _): hxc.core.Globals.sTypePath(en.path) + ".";
+			case TAbstract(a, _): hxc.core.Globals.sTypePath(a.path) + ".";
+			case _: "";
 		}
-		var similar = hxc.core.StringError.getSimilar(field, names);
+		var similar = hxc.core.StringError.getSimilar(field, enumerableIdents(t));
 		if (similar.length > 0)
-			pctx.ctx.com.warning(hxc.core.WarningList.Warning.WTyper, [], "Potential typo detected (expected similar values are " + [for (s in similar) path + "." + s].join(", ") + ")", p);
+			pctx.ctx.com.warning(hxc.core.WarningList.Warning.WTyper, [], "Potential typo detected (expected similar values are " + [for (s in similar) path + s].join(", ") + ")", p);
+	}
+
+	static function enumerableIdents(t:T):Array<String> {
+		return switch (TypeFunctions.follow(t)) {
+			case TEnum(en, _): en.names;
+			case TAbstract(a, _) if (a.isEnum && a.impl != null):
+				[for (cf in a.impl.orderedStatics) if (TypeFunctions.hasClassFieldFlag(cf, CfImpl) && TypeFunctions.hasClassFieldFlag(cf, CfEnum)) cf.name];
+			case _: [];
+		};
 	}
 
 	static function getGeneralModuleType(ctx:TyperContext, mt:ModuleType, p:Position):T {
@@ -492,7 +498,7 @@ class PatternMaker {
 			case TAbstract(a, _): TAbstract(a, [TypeFunctions.mkMono()]);
 			case other: other;
 		};
-		unify(ctx, tcl, t, p);
+		unifyRecord(ctx, tcl, t, p);
 	}
 
 	// A typed value pattern may be wrapped by an implicit abstract cast (e.g. an enum-abstract value whose
@@ -512,7 +518,9 @@ class PatternMaker {
 	static function handleIdent(pctx:PatternContext, t:T, i:String, p:Position):PatKind {
 		function checkTyped(e:TExpr):Null<PatKind> {
 			return switch (skipValue(pctx.ctx, e).expr) {
-				case TConst(ct): unify(pctx.ctx, e.type, t, p); PatConstructor(Constructor.make(ConConst(ct), p), []);
+				// The mismatch is recorded, not raised, so the pattern stands and the next case is checked
+				// too.
+				case TConst(ct): unifyRecord(pctx.ctx, e.type, t, p); PatConstructor(Constructor.make(ConConst(ct), p), []);
 					case TField(_, FEnum(en, ef)):
 						hxc.filters.DeprecationCheck.checkEnumUse(pctx.ctx, en, ef, p);
 						switch (TypeFunctions.follow(e.type)) {
@@ -521,14 +529,14 @@ class PatternMaker {
 								throw new TypingError("Invalid match: Not enough patterns", matchSubjectPos == null ? ef.pos : matchSubjectPos);
 						case _:
 					}
-					unify(pctx.ctx, e.type, t, p); PatConstructor(Constructor.make(ConEnum(en, ef), p), []);
+					unifyRecord(pctx.ctx, e.type, t, p); PatConstructor(Constructor.make(ConEnum(en, ef), p), []);
 				// A static is a constant pattern only when it is a read-only VAR; any other field is a bad
 				// pattern ("Only inline or read-only (default, never) fields can be used as a pattern"), which
 				// handleIdent turns into a CAPTURE. Taking every static would make `case macro $i{foo}` match
 				// the enclosing macro method named foo instead of binding foo as the String the reified CIdent
 				// carries.
 				case TField(_, FStatic(c, cf)) if (cf.kind.match(Var({write: AccNever}))):
-					unify(pctx.ctx, e.type, t, p); PatConstructor(Constructor.make(ConStatic(c, cf), p), []);
+					unifyRecord(pctx.ctx, e.type, t, p); PatConstructor(Constructor.make(ConStatic(c, cf), p), []);
 				case TTypeExpr(mt): unifyTypePattern(pctx.ctx, mt, t, p); PatConstructor(Constructor.make(ConTypeExpr(mt), p), []);
 				case _: null;
 			};
@@ -595,27 +603,28 @@ class PatternMaker {
 		}
 		// An ident that typed to a non-pattern value (e.g. a same-named local) or failed to type is
 		// resolved as a field of the subject's module type (an enum-abstract constant), and only captures
-		// when that fails too. The probe is speculative: diagnostics it records roll back unless it yields
-		// a pattern.
-		var diagBefore = pctx.ctx.com.diagnostics.length;
+		// when that fails too. What this probe would report on the name raises instead, and leaves no trace
+		// of itself.
+		var oldSpan = pctx.ctx.com.catchErrorsSpan;
 		try {
 			var mt = TypeFunctions.moduleTypeOfType(t);
 			var emt = TexprTools.makeTypeExpr(mt, p);
-			// This probe runs with the report mode off, so a miss raises into the catch below rather than
-			// recording `Enum<E> has no field x` for every capture name.
-			var acc = Fields.typeField(pctx.ctx, emt, i, p, MGet, WithTypeTools.value, true, true);
-			var pat = checkTyped(Typer.accGet(pctx.ctx, acc));
+			pctx.ctx.com.catchErrorsSpan = p;
+			var e = Typer.accGet(pctx.ctx, Fields.typeField(pctx.ctx, emt, i, p, MGet, WithTypeTools.value, true, true));
+			pctx.ctx.com.catchErrorsSpan = oldSpan;
+			var pat = checkTyped(e);
 			if (pat != null) return answerDisplay(pat);
-		} catch (_:Dynamic) {}
+		} catch (_:Dynamic) pctx.ctx.com.catchErrorsSpan = oldSpan;
 		hxc.parser.Parser.displaySuppressed = savedSuppressed;
-		if (pctx.ctx.com.diagnostics.length > diagBefore) pctx.ctx.com.diagnostics.resize(diagBefore);
 		// Anything that is not a lower-case identifier (an uppercase name, a $-ident) is not a capture;
 		// generated-local and `_` prefixes are excluded.
 		if (i.length > 0 && !hxc.ast.Ast.isLowerIdent(i) && i.charCodeAt(0) != "`".code && i.charCodeAt(0) != "_".code) {
 			pctx.ctx.com.addDiagnostic("Unknown identifier : " + i + ", pattern variables must be lower-case or with `var ` prefix", p);
-			if (pctx.orLocals != null) return PatVariable(addLocal(pctx, false, i, t, p));
-			return PatAny;
 		}
+		var similar = hxc.core.StringError.getSimilar(i, enumerableIdents(t));
+		if (similar.length > 0)
+			pctx.ctx.com.warning(hxc.core.WarningList.Warning.WTyper, [], "Potential typo detected (expected similar values are " + similar.join(", ")
+				+ "). Consider using `var " + i + "` instead", p);
 		var v = addLocal(pctx, false, i, t, p);
 		return PatVariable(v);
 	}
@@ -2001,11 +2010,8 @@ class TexprConverter {
 				// Only a run-time-finite subject (a true enum or Bool) can drop its default branch; an enum
 				// abstract is compile-time finite, so a runtime value can be out of range and a user
 				// default must be kept.
-				var runtimeFinite = switch (TypeFunctions.follow(effT)) {
-					case TEnum(_, _): true;
-					case TAbstract(a, _) if (a.path.pack.length == 0 && a.path.name == "Bool"): true;
-					case _: false;
-				};
+				var finiteness = finitenessOf(effT);
+				var runtimeFinite = finiteness == FRunTimeFinite;
 				function reportUnmatched():Void {
 					var s = if (unmatched == null || unmatched.length == 0) "_" else {
 						hxc.core.StringSort.sort(unmatched);
@@ -2029,11 +2035,7 @@ class TexprConverter {
 						// C(Postfix): ..;` would read as leaving C(_) unmatched even though {Prefix,
 						// Postfix} exhausts the argument.
 						var subT = effectiveSubjectType(sub, subCases);
-						var subRuntimeFinite = switch (TypeFunctions.follow(subT)) {
-							case TEnum(_, _): true;
-							case TAbstract(a, _) if (a.path.pack.length == 0 && a.path.name == "Bool"): true;
-							case _: false;
-						};
+						var subRuntimeFinite = finitenessOf(subT) == FRunTimeFinite;
 						// Coverage is asked only where the answer counts. For an enum abstract it would force
 						// the implementation's statics here, before the conversion reaches that switch.
 						var subComplete = subRuntimeFinite && {
@@ -2081,7 +2083,6 @@ class TexprConverter {
 				// (Int, String, Array, anons, instances, type parameters) is Infinite. Keying on a missing
 				// NULLARY constructor instead would let a statement `switch(e) { case A: }` whose unmatched
 				// constructors all carry arguments compile clean.
-				var finiteness = finitenessOf(effT);
 				var unmatchedEmpty = unmatched == null || unmatched.length == 0;
 				// An Infinite subject in statement position is silent, so any finite one with something
 				// unmatched reports. The finiteness is the SUBJECT's, not whether a NULLARY constructor is
@@ -2172,10 +2173,7 @@ class TexprConverter {
 					// drops the same way). A merely default-less switch (a String subject falling through) must
 					// not be marked: downstream analysis would treat it as always-terminating and drop the
 					// fall-through code.
-					var compileTimeFinite = complete && switch (TypeFunctions.follow(effT)) {
-						case TAbstract(a, _): a.impl != null && a.isEnum;
-						case _: false;
-					};
+					var compileTimeFinite = complete && finiteness == FCompileTimeFinite;
 					if ((droppedCompleteDefault || compileTimeFinite) && defE == null)
 						swSubject = TypeFunctions.mk(TMeta({name: ":exhaustive", params: [], pos: dt.pos}, swSubject), swSubject.type, swSubject.pos);
 					TypeFunctions.mk(TSwitch(swSubject, swCases, defE), tSwitch, dt.pos);

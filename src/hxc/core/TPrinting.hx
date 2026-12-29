@@ -195,11 +195,35 @@ class TPrinting {
 		}
 	}
 
+	/** The names a missing one is compared to. A map's come last name first. **/
+	public static function stringSource(t:T):Array<String> {
+		return switch (TypeFunctions.follow(t)) {
+			case TInst(c, _):
+				// An interface's own supers, a class's super.
+				var names = new haxe.ds.StringMap<Bool>();
+				function add(c:TClass):Void {
+					for (cf in c.orderedFields) names.set(cf.name, true);
+					if (TypeFunctions.hasClassFlag(c, CInterface)) for (i in c.interfaces) add(i.c)
+					else if (c.superClass != null) add(c.superClass.c);
+				}
+				add(c);
+				var l = [for (n in names.keys()) n];
+				StringSort.sortDescending(l);
+				l;
+			case TAnon(an):
+				var l = [for (cf in an.fields) cf.name];
+				StringSort.sortDescending(l);
+				l;
+			case TAbstract(a, _) if (a.impl != null): [for (cf in a.impl.orderedStatics) cf.name];
+			case _: [];
+		};
+	}
+
 	static function unifyErrorMsgOne(ctx:Ref<Array<{m:TMono, id:Int}>>, err:UnifyErrorKind):String {
 		return switch (err) {
 			case Cannot_unify(t1, t2): sType(ctx, t1) + " should be " + sType(ctx, t2);
 			case Invalid_field_type(s): "Invalid type for field " + s + " :";
-			case Has_no_field(t, n): shortType(ctx, t) + " has no field " + n;
+			case Has_no_field(t, n): StringError.stringError(n, stringSource(t), shortType(ctx, t) + " has no field " + n);
 			case Has_no_runtime_field(t, n): sType(ctx, t) + "." + n + " is not accessible at runtime";
 			case Has_extra_field(t, n): shortType(ctx, t) + " has extra field " + n;
 			case Invalid_kind(f, a, b):

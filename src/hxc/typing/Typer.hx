@@ -294,14 +294,15 @@ class Typer {
 	// Implicit abstract conversion. The search is recursive: a declarative from/to type can expose a nested
 	// runtime cast field.
 	static function tryAbstractCast(ctx:TyperContext, e:TExpr, t:T, p:Position):Null<TExpr> {
-		try return abstractCastLoop(ctx, e, t, e.type, [], p) catch (_:NotFound) return null;
+		try return abstractCastLoop(ctx, e, t, t, e.type, [], p) catch (_:NotFound) return null;
 	}
 
 	// Null protocol: null means "no implicit cast applies", exactly what the NotFound throws meant.
 	// makeAbstractCast can still raise NotFound (impl-less abstract, macro recursion probe), so the
 	// try/catch stays around it and around the whole loop at the caller; only the finder misses and
 	// the fall-throughs stop throwing.
-	static function abstractCastLoop(ctx:TyperContext, e:TExpr, tleft:T, tright:T, stack:Array<{l:T, r:T}>, p:Position):Null<TExpr> {
+	// `t` is the type asked for. The converted value has that type however deep the search went.
+	static function abstractCastLoop(ctx:TyperContext, e:TExpr, t:T, tleft:T, tright:T, stack:Array<{l:T, r:T}>, p:Position):Null<TExpr> {
 		for (s in stack)
 			if (TypeUnification.fastEq(tleft, s.l) && TypeUnification.fastEq(tright, s.r))
 				return null;
@@ -311,25 +312,25 @@ class Typer {
 			case [TAbstract(a1, tl1), TAbstract(a2, tl2)]:
 				var found = TypeUnification.findToFrom(uctx, e.type, tleft, a2, tl2, a1, tl1);
 				if (found == null) return null;
-				return makeAbstractCast(ctx, found.a, found.tl, found.castField, e, tleft, p);
+				return makeAbstractCast(ctx, found.a, found.tl, found.castField, e, t, p);
 			case [TAbstract(a, tl), _]:
 				var ff = TypeUnification.findFromOpt(uctx, e.type, a, tl);
 				if (ff != null)
-					try return makeAbstractCast(ctx, a, tl, ff, e, tleft, p) catch (_:NotFound) {}
+					try return makeAbstractCast(ctx, a, tl, ff, e, t, p) catch (_:NotFound) {}
 				for (tc in a.from) {
 					var tnext = TypeFunctions.applyParams(a.params, tl, tc);
 					if (!TypeUnification.typeIseqDefault(tnext, tleft))
-						return abstractCastLoop(ctx, e, tnext, tright, stack2, p);
+						return abstractCastLoop(ctx, e, t, tnext, tright, stack2, p);
 				}
 				return null;
 			case [_, TAbstract(a, tl)]:
 				var ft = TypeUnification.findToOpt(uctx, tleft, a, tl);
 				if (ft != null)
-					try return makeAbstractCast(ctx, a, tl, ft, e, tleft, p) catch (_:NotFound) {}
+					try return makeAbstractCast(ctx, a, tl, ft, e, t, p) catch (_:NotFound) {}
 				for (tc in a.to) {
 					var tnext = TypeFunctions.applyParams(a.params, tl, tc);
 					if (!TypeUnification.typeIseqDefault(tnext, tright))
-						return abstractCastLoop(ctx, e, tleft, tnext, stack2, p);
+						return abstractCastLoop(ctx, e, t, tleft, tnext, stack2, p);
 				}
 				return null;
 			case _:
@@ -357,7 +358,7 @@ class Typer {
 		abstractCastStack.push(castField.cf);
 		var result:TExpr;
 		try {
-			result = callImplCast(ctx, a.impl, castField.cf, e, t, p);
+			result = callImplCast(ctx, a, tl, castField.cf, e, t, p);
 		} catch (err:Dynamic) {
 			abstractCastStack.pop();
 			throw err;
@@ -375,7 +376,8 @@ class Typer {
 		};
 	}
 
-	static function callImplCast(ctx:TyperContext, implC:TClass, cf:TClassField, e:TExpr, t:T, p:Position):TExpr {
+	static function callImplCast(ctx:TyperContext, a:TAbstract, tl:Array<T>, cf:TClassField, e:TExpr, t:T, p:Position):TExpr {
+		var implC = a.impl;
 		if (hxc.eval.EvalMacro.isMacroField(cf)) return callMacroCast(ctx, implC, cf, e, t, p);
 		// The from/to entry may be the synthetic selection field; the call goes to the impl class's real
 		// static, whose body must be forced before makeCall consumes expr, or an inline cast survives to
@@ -383,9 +385,8 @@ class Typer {
 		var realCf = implC.statics.get(cf.name);
 		if (realCf != null) cf = realCf;
 		TypeFields.forceFieldBody(ctx.com, implC, cf);
-		var implExpr = TexprTools.makeTypeExpr(TClassDecl(implC), p);
-		var staticExpr = FieldAccessTools.getFieldExpr(FieldAccessTools.create(implExpr, cf, FHStatic(implC), false, p), FCall);
-		return Calls.makeCall(ctx, staticExpr, castArgs(ctx, cf, e, p), t, p);
+		// The function called has the abstract's arguments in place of its parameters.
+		return Operators.makeStaticCall(ctx, implC, cf, function(ct) return TypeFunctions.applyParams(a.params, tl, ct), [e], t, p);
 	}
 
 	static function callImplCastDirect(ctx:TyperContext, implC:TClass, cf:TClassField, e:TExpr, t:T, p:Position):TExpr {
@@ -1124,10 +1125,10 @@ class Typer {
 				if (!ctx.inFunction) return typeReturnOutsideFunction(ctx, withType, p, re);
 				typeReturn(ctx, re, withType, p);
 			case EBreak:
-				if (!ctx.inLoop) throw new TypingError("Break outside loop", p);
+				if (!ctx.inLoop) ctx.com.addDiagnostic("Break outside loop", p);
 				TypeFunctions.mk(TBreak, monoOrDynamic(ctx, withType, p), p);
 			case EContinue:
-				if (!ctx.inLoop) throw new TypingError("Continue outside loop", p);
+				if (!ctx.inLoop) ctx.com.addDiagnostic("Continue outside loop", p);
 				TypeFunctions.mk(TContinue, monoOrDynamic(ctx, withType, p), p);
 			case EThrow(e1):
 				typeThrowExpr(ctx, withType, p, e1);
@@ -1465,11 +1466,12 @@ class Typer {
 			}
 			// A `{...}` literal against a @:structInit class types as a call to that class's constructor,
 			// matching fields to constructor arguments by name.
-			var scHit = switch (withType) {
-				case WithType(wt, _): switch (TypeFunctions.follow(wt)) {
-					case TInst(c, tl) if (TypeFunctions.hasMeta(":structInit", c.meta)): {c: c, tl: tl, t: TypeFunctions.follow(wt)};
-					case _: null;
-				};
+			var kind = switch (withType) {
+				case WithType(wt, _): expectedAnonFromType(ctx, wt, []);
+				case _: ODKPlain;
+			};
+			var scHit = switch (kind) {
+				case ODKClass(c, tl): {c: c, tl: tl, t: TInst(c, tl)};
 				case _: null;
 			};
 			var scSig = scHit == null ? null : switch (try findConstructorType(ctx, scHit.c, scHit.tl) catch (_:Dynamic) null) {
@@ -1602,13 +1604,14 @@ class Typer {
 			} else {
 				var tfields:Array<TObjectField> = [];
 				var anonFields = new haxe.ds.StringMap<TClassField>();
-				var expected = expectedAnonFromWithType(ctx, withType);
+				// An empty structure imposes no field requirements.
+				var expected = switch (kind) {
+					case ODKStructure(a) if (a.fields.keys().hasNext()): a;
+					case _: null;
+				};
 				// A Dynamic<T> expectation types every field at T instead of a per-field lookup.
-				var dynParam:Null<T> = switch (withType) {
-					case WithType(wt, _): switch (expectedAnonFromType(ctx, wt, [])) {
-						case ODKDynamic(dt): dt;
-						case _: null;
-					};
+				var dynParam:Null<T> = switch (kind) {
+					case ODKDynamic(dt): dt;
 					case _: null;
 				};
 				for (f in fields) {
@@ -1722,6 +1725,8 @@ class Typer {
 			var args:Array<TFuncArg> = [];
 			for (fa in f.fArgs) {
 				var at = Typeload.loadTypeHint(ctx.com, ctx.typeParams, fa.type, fa.opt);
+				// A literal `null` default makes the type nullable.
+				if (!fa.opt && fa.value != null && fa.value.expr.match(EConst(CIdent("null")))) at = ctx.com.basic.tnull(at);
 				// Every function argument, local functions included, is allocated as VUser(TVOArgument).
 				// Tail-recursion elimination keys all three of its checks off that kind (captured
 				// arguments, the tail-recursion assign arm, the argument-local test), so treating a local
@@ -4874,6 +4879,8 @@ class Typer {
 			// Dynamic<T> types every field at T (an empty structure expectation with a dynamic parameter).
 			case TDynamic(dt) if (dt != null):
 				ODKDynamic(dt);
+			case TInst(c, tl) if (TypeFunctions.hasMeta(":structInit", c.meta)):
+				ODKClass(c, tl);
 			case TAbstract(a, params) if (!TypeFunctions.hasMeta(":coreType", a.meta)):
 				for (old in seen) if (TypeUnification.shallowEq(t, old)) return ODKPlain;
 				// Every non-plain candidate counts, INCLUDING a nested ambiguity: a from-type that is
@@ -6792,18 +6799,13 @@ class Typer {
 			}
 		}
 		for (ve in out) {
+			// An open type is looked at once this body is done, before the next one, and the error ends the
+			// compilation.
+			function check():Void
+				if (isVoid(TypeFunctions.follow(ve.v.type))) throw new TypingError("Variables of type Void are not allowed", ve.v.pos);
 			switch (TypeFunctions.follow(ve.v.type)) {
-				case TMono(_):
-					// A still-open var type re-checks once inference settles; a later binding to Void (e.g.
-					// through an assignment) still reports.
-					var v = ve.v;
-					ctx.com.pendingConstraintChecks.push(function() {
-						if (isVoid(TypeFunctions.follow(v.type)))
-							ctx.com.addDiagnostic("Variables of type Void are not allowed", v.pos);
-					});
-				case ft:
-					if (isVoid(ft))
-						throw new TypingError("Variables of type Void are not allowed", ve.v.pos);
+				case TMono(_): ctx.com.delay(hxc.context.Context.PTypeField, check);
+				case _: check();
 			}
 		}
 		if (out.length == 1) {
@@ -6894,18 +6896,11 @@ class Typer {
 				// expression, with no return statement: `() -> {}` and `() -> voidCall()` produce an
 				// empty/plain body, not a trailing `return;`.
 				if (implicit && isVoid(TypeFunctions.follow(ctx.ret))) return teRaw;
-				// Returning a value from a Void function discards the value rather than unifying it.
-				// ctx.ret may only just have settled to Void while typing teRaw (an inner `return` in an
-				// unannotated arrow whose return mono that branch binds), so re-check here, not only up
-				// front. `return null` is exempt: it stays a type error ("Cannot return null from
-				// Void-function"), handled by the value path below.
-				if (isVoid(TypeFunctions.follow(ctx.ret)) && !isVoid(TypeFunctions.follow(teRaw.type)) && !teRaw.expr.match(TConst(TNull))) {
-					var vt = monoOrDynamic(ctx, withType, p);
-					return TypeFunctions.mk(TBlock([teRaw, TypeFunctions.mk(TReturn(null), vt, p)]), vt, teRaw.pos);
-				}
 				var te = castOrUnify(ctx, ctx.ret, teRaw, p);
+				// A value return in a Void function has unified with Void by now. A call or an untyped
+				// expression becomes a statement before a plain `return`.
 				if (isVoid(TypeFunctions.follow(te.type))) {
-					switch (te.expr) {
+					switch (TexprTools.skip(te).expr) {
 						case TConst(TNull): throw new TypingError("Cannot return `null` from Void-function", p);
 						case _:
 					}
@@ -7054,15 +7049,20 @@ class Typer {
 			ctx.com.delay(hxc.context.Context.PForce, function() TypeloadCheck.checkFinalVars(ctx.com, cls, body));
 		}
 		// A constructor whose class inherits a constructor has to call super(). When the inherited one is
-		// @:compilerGenerated the call is SYNTHESIZED instead of complaining (Filters.insertMissingSuper
-		// does that), so only a user-written inherited constructor makes the omission an error - and it
-		// is recorded, leaving the constructor otherwise typed.
+		// @:compilerGenerated the call is put in front of the body here, before the filters put the field
+		// initializers in front of that. Only a user-written inherited constructor makes the omission an
+		// error - and it is RECORDED, leaving the constructor otherwise typed.
 		if (fmode.match(FunConstructor) && ctx.curclass != null && ctx.curclass.superClass != null) {
 			var sup = try TypeFunctions.getConstructorClass(ctx.curclass.superClass.c, ctx.curclass.superClass.params)
 				catch (_:hxc.core.NotFound) null;
-			if (sup != null && !TypeFunctions.hasMeta(":compilerGenerated", sup.cf.meta)
-				&& !hxc.filters.Filters.bodyCallsSuper(te))
-				ctx.com.addDiagnostic("Missing super constructor call", p);
+			if (sup != null && !bodyCallsSuper(te)) {
+				if (TypeFunctions.hasMeta(":compilerGenerated", sup.cf.meta)) {
+					var superType = TInst(ctx.curclass.superClass.c, ctx.curclass.superClass.params);
+					var superCall = TCall(TypeFunctions.mk(TConst(TSuper), superType, te.pos), []);
+					te = TypeFunctions.concat(TypeFunctions.mk(superCall, ctx.com.basic.tvoid, te.pos), te);
+				} else
+					ctx.com.addDiagnostic("Missing super constructor call", p);
+			}
 		}
 		// A member whose local functions captured `this` declares the `this local, inserted before its
 		// first use so a constructor's super() call stays first when possible.
@@ -7161,6 +7161,19 @@ class Typer {
 		var cf = mkForwardingCtorField(c, found.cf);
 		cf.type = buildForwardingCtor(ctx, c, cf, found);
 		c.constructor = cf;
+	}
+
+	// The walk does NOT descend into a nested TFunction, so a super call made from a closure does not
+	// satisfy the constructor.
+	static function bodyCallsSuper(e:TExpr):Bool {
+		return switch (e.expr) {
+			case TCall({expr: TConst(TSuper)}, _): true;
+			case TFunction(_): false;
+			case _:
+				var found = false;
+				TexprTools.iter(function(x) if (!found && bodyCallsSuper(x)) found = true, e);
+				found;
+		}
 	}
 
 	static function mkForcedCtor(ctx:TyperContext, c:TClass):TClassField {
@@ -7276,6 +7289,8 @@ class Typer {
 	static function ensureStructInitCtor(ctx:TyperContext, c:TClass):Void {
 		if (c.constructor != null) return;
 		if (!TypeFunctions.hasMeta(":structInit", c.meta)) return;
+		// Its build raised before it could get one.
+		if (c.hxcBuildRaised) return;
 		// An interface never gets the synthesized constructor (it already reported); the struct literal
 		// then reports the missing constructor.
 		if (TypeFunctions.hasClassFlag(c, CInterface)) return;
@@ -7371,36 +7386,37 @@ class Typer {
 	// The primary constructor type plus its @:overload variants, class params applied (overloads are
 	// expanded for the call-site retry).
 	public static function findConstructorTypes(ctx:TyperContext, c:TClass, tl:TParams):Array<T> {
-		var cur = c;
-		var curTl = tl;
-		while (cur != null) {
-			ensureStructInitCtor(ctx, cur);
-			if (cur.constructor != null) {
-				var cf = cur.constructor;
-				// Mapped with the class map function of the class being constructed: a @:structInit
-				// constructor's forwarded arguments keep their superclass's parameters, which only the
-				// whole-chain map specializes.
-				var apply = TypeFunctions.classMapFunction(c, tl);
-				// The constructor's own type params instantiate as constrained monomorphs, the same way a field
-				// call treats method params; a constraint naming a still open class param defers through the
-				// mono up-constraints.
-				function instantiate(cfi:TClassField):T {
-					var t = cfi.type;
-					if (cfi.params.length > 0) {
-						var monos = TypeUnification.spawnConstrainedMonos(apply, cfi.params);
-						t = TypeFunctions.applyParams(cfi.params, monos, t);
-					}
-					return apply(t);
-				}
-				return [instantiate(cf)].concat([for (o in cf.overloads) instantiate(o)]);
+		var cf = constructorField(ctx, c);
+		if (cf == null) return [];
+		// Mapped with the class map function of the class being constructed: a @:structInit constructor's
+		// forwarded arguments keep their superclass's parameters, which only the whole-chain map
+		// specializes.
+		var apply = TypeFunctions.classMapFunction(c, tl);
+		// The constructor's OWN type params instantiate as constrained monomorphs, the same way a field
+		// call treats method params; a constraint naming a still open class param defers through the mono
+		// up-constraints.
+		function instantiate(cfi:TClassField):T {
+			var t = cfi.type;
+			if (cfi.params.length > 0) {
+				var monos = TypeUnification.spawnConstrainedMonos(apply, cfi.params);
+				t = TypeFunctions.applyParams(cfi.params, monos, t);
 			}
-			if (cur.superClass == null) return [];
-			forceBuild(ctx, cur.superClass.c);
-			var superTl = [for (sp in cur.superClass.params) TypeFunctions.applyParams(cur.params, curTl, sp)];
-			cur = cur.superClass.c;
-			curTl = superTl;
+			return apply(t);
 		}
-		return [];
+		return [instantiate(cf)].concat([for (o in cf.overloads) instantiate(o)]);
+	}
+
+	// The class's own constructor, else the nearest superclass's. A class on the way that has not been
+	// installed yet is, and gets the constructor @:structInit gives it.
+	public static function constructorField(ctx:TyperContext, c:TClass):Null<TClassField> {
+		var cur = c;
+		while (true) {
+			ensureStructInitCtor(ctx, cur);
+			if (cur.constructor != null) return cur.constructor;
+			if (cur.superClass == null) return null;
+			cur = cur.superClass.c;
+			forceBuild(ctx, cur);
+		}
 	}
 
 	static function hasTypeParameter(t:T):Bool {
@@ -7440,67 +7456,23 @@ class Typer {
 	// userWritten: a construction the user actually spelled. A desugaring that BUILDS one (a regex literal,
 	// an int range, an empty map) hands a type path it synthesized at the literal's own position; those are
 	// not constructions the user wrote, so they must not report their type path the way a real one does.
-	// The arguments against the constructor the class has, and its access once they have unified.
-	static function unifyConstructorCall(ctx:TyperContext, c:TClass, tl:TParams, el:Array<Expr>, p:Position):{r:Dynamic, chosenArgs:Null<Array<hxc.core.Type.TSignatureArg>>} {
+	// What goes wrong is raised again by its text, so an argument that is a construction gets the name of
+	// the parameter it is for as well.
+	static function constructorCall<R>(f:Void->R):R
+		return try f() catch (e:TypingError) throw e.located();
+
+	// The constructor is called like any other field, and the one the call resolved to is checked once the
+	// arguments have unified.
+	static function unifyConstructorCall(ctx:TyperContext, c:TClass, tl:TParams, el:Array<Expr>, p:Position):Calls.FieldCall {
 		forceBuild(ctx, c);
-		// An unannotated argument (`new(x) this.x = x`) leaves the signature open, so the body sits behind
-		// the constructor's lazy type and following its type types the body before any argument unifies. A
-		// full signature is never typed here: under a display request only the cursor's field has its body
-		// typed.
-		var ctorTypes = findConstructorTypes(ctx, c, tl);
-		if (ctorTypes.length == 0) throw new TypingError(hxc.core.Globals.sTypePath(noConstructorPath(c)) + " does not have a constructor", p);
-		// Try each constructor signature, first success wins (overload retry).
-		var r:Dynamic = null;
-		var firstError:Null<Dynamic> = null;
-		var chosenArgs:Null<Array<hxc.core.Type.TSignatureArg>> = null;
-		var chosenIdx = -1;
-		// A constructor call resolves like a field call, so a hover answered from the arguments is
-		// augmented with the constructor candidate's @param doc.
-		var ctorField = superConstructor(c);
-		inline function candidate(i:Int):Null<TClassField>
-			return ctorField == null ? null : i == 0 ? ctorField : ctorField.overloads[i - 1];
-		var outerHover = hoverFound;
-		var firstFailCf:Null<TClassField> = null;
-		for (ctorType in ctorTypes) {
-			chosenIdx++;
-			var sig = switch (TypeFunctions.follow(ctorType)) {
-				case TFun(s): s;
-				case _: {args: [], ret: ctx.com.basic.tvoid};
-			};
-			try {
-				// The constructor retry is a field-call overload attempt, so a failure restores only the
-				// registered monomorphs, not a full journal.
-				r = TypeUnification.withRegisteredMonoRollback(ctx.monomorphs, function() return Calls.unifyCallArgs(ctx, el, sig.args, sig.ret, p));
-				chosenArgs = sig.args;
-				augmentHoverArgDoc(candidate(chosenIdx), outerHover);
-				break;
-			} catch (dr:hxc.compiler.DisplayXml.DisplayRaised) {
-				augmentHoverArgDoc(candidate(chosenIdx), outerHover);
-				throw dr;
-			} catch (e:hxc.core.TypeUnification.UnifyError) {
-				if (firstFailCf == null && hoverFound != outerHover) firstFailCf = candidate(chosenIdx);
-				if (firstError == null) firstError = e;
-			} catch (e:TypingError) {
-				if (firstFailCf == null && hoverFound != outerHover) firstFailCf = candidate(chosenIdx);
-				// A constructor resolves like a field call, whose overload attempts raise a candidate's
-				// unknown identifier alone.
-				if (ctorTypes.length > 1 && Std.isOfType(e, hxc.core.TypingError.CallError)) {
-					var u = (cast e : hxc.core.TypingError.CallError).unknownIdent;
-					if (u != null) throw new TypingError(u.message, u.pos, u.depth);
-				}
-				var prevError:Null<TypingError> = firstError == null ? null : try cast(firstError, TypingError) catch (_:Dynamic) null;
-				var prevMsg = prevError == null ? "" : prevError.message;
-				if (firstError == null || StringTools.startsWith(prevMsg, "Too many arguments") || StringTools.startsWith(prevMsg, "Not enough arguments")) firstError = e;
-			}
-		}
-		if (r == null) {
-			if (firstFailCf != null) augmentHoverArgDoc(firstFailCf, outerHover);
-			throw (firstError != null ? firstError : new TypingError("No matching overload", p));
-		}
-		// Check the constructor the call resolved to, and only once the arguments have unified.
-		if (c.constructor != null)
-			Fields.checkConstructorAccess(ctx, c, chosenIdx <= 0 ? c.constructor : c.constructor.overloads[chosenIdx - 1], p);
-		return {r: r, chosenArgs: chosenArgs};
+		var cf = constructorField(ctx, c);
+		if (cf == null) throw new TypingError(hxc.core.Globals.sTypePath(noConstructorPath(c)) + " does not have a constructor", p);
+		var fa = hxc.typing.FieldAccess.FieldAccessTools.create(TexprTools.makeStaticThis(c, p), cf, FHInstance(c, tl), false, p);
+		return constructorCall(function() {
+			var fcc = Calls.unifyFieldCall(ctx, fa, el, p);
+			Fields.checkConstructorAccess(ctx, c, fcc.cf, p);
+			return fcc;
+		});
 	}
 
 	// The generic-class fallback: the class's own constructor is called over fresh monomorphs, which the
@@ -7609,15 +7581,14 @@ class Typer {
 				if (TypeFunctions.hasClassFlag(c, CAbstract))
 					throw new TypingError(hxc.core.Globals.sTypePath(c.path) + " is abstract and cannot be constructed", p);
 				var call = unifyConstructorCall(ctx, c, tl, el, p);
-				var r:Dynamic = call.r;
-				var chosenArgs = call.chosenArgs;
+				var chosenArgs = switch (TypeFunctions.follow(call.tf)) { case TFun(s): s.args; case _: null; };
 				// A construction reports the constructor the call resolved to, as the function that produces
 				// the instance - not the instance type, which is all the typed node itself carries.
 				if ((displayHover || displayTypeDefinition) && chosenArgs != null && atExprHoverPos(p)
 						&& (hoverFound == null || (p.max - p.min) < (hoverFound.p.max - hoverFound.p.min)))
 					hoverFound = {t: TFun({args: chosenArgs, ret: t}), p: p, e: TypeFunctions.mk(TNew(c, tl, []), t, p), isQualified: true,
 						wt: withType};
-				TypeFunctions.mk(TNew(c, tl, r.el), t, p);
+				TypeFunctions.mk(TNew(c, tl, call.args), t, p);
 			case TAbstract(a, atl) if (TypeFunctions.hasMeta(":multiType", a.meta)):
 				// A @:multiType abstract (Map) picks a concrete implementation by unifying the key type
 				// against each @:to cast's key-parameter constraint, then constructs that type. The
@@ -7645,7 +7616,7 @@ class Typer {
 					case WithType(_, FunctionArgument(_)): true;
 					case _: false;
 				};
-				if (expectedOpen && TypeFunctions.hasMono(selector)) {
+				function checkKnown():Void if (expectedOpen && TypeFunctions.hasMono(selector)) {
 					var at = TypeFunctions.applyParams(a.params, usedAtl, a.thisType);
 					throw new TypingError("Type parameters of multi type abstracts must be known (for " + hxc.core.TPrinting.sTypeStr(at) + ")", p);
 				}
@@ -7665,9 +7636,11 @@ class Typer {
 								case _: {args: [], ret: ctx.com.basic.tvoid};
 							}
 					}
-					var r = Calls.unifyCallArgs(ctx, el, sig.args, sig.ret, p);
+					var r = constructorCall(function() return Calls.unifyCallArgs(ctx, el, sig.args, sig.ret, p));
+					checkKnown();
 					return TypeFunctions.mk(TNew(a.impl, usedAtl, r.el), TAbstract(a, usedAtl), p);
 				}
+				checkKnown();
 				var selection = resolveMultiType(ctx, a, usedAtl, p);
 				// The cast call takes the receiver plus the full constructor argument list: TNew is typed
 				// against _new (padding omitted optionals with nulls) and the abstract-cast filter appends
@@ -7692,7 +7665,7 @@ class Typer {
 				TypeFields.forceFieldBody(ctx.com, a.impl, newCf);
 				var implExpr = TexprTools.makeStaticThis(a.impl, p);
 				var fa = FieldAccessTools.create(implExpr, newCf, FHAbstract(a, atl, a.impl), false, p);
-				var call = Calls.buildCall(ctx, AKField(fa), el, withType, p, forceInline);
+				var call = constructorCall(function() return Calls.buildCall(ctx, AKField(fa), el, withType, p, forceInline));
 				// The access is checked once the arguments unify.
 				Fields.checkConstructorAccess(ctx, a.impl, newCf, p);
 				// The call, retyped as `t`.
@@ -8039,6 +8012,7 @@ class Typer {
 
 // Object-literal expected-type classification; the struct-init class case is handled separately.
 enum ObjectDeclKind {
+	ODKClass(c:TClass, tl:TParams);
 	ODKPlain;
 	ODKFailed;
 	ODKStructure(a:TAnon);

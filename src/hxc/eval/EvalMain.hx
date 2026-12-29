@@ -125,7 +125,9 @@ class EvalMain {
 					return false;
 			}
 			ctx.instancePrototypes.remove(key);
+			// With the prototype go the initializers that reuse would run again.
 			ctx.staticPrototypes.remove(key);
+			ctx.staticInits.remove(key);
 			ctx.constructors.remove(key);
 			ctx.typeCache.set(key, mt);
 			return true;

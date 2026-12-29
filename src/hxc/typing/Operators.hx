@@ -11,6 +11,7 @@ import hxc.core.TypingError;
 import hxc.core.NotFound;
 import hxc.core.WithType;
 import hxc.debug.DebugDump;
+import hxc.typing.AccessKind;
 import hxc.typing.FieldAccess;
 
 enum TypeClass {
@@ -408,9 +409,10 @@ class Operators {
 		};
 	}
 
-	// Emit the static impl-method call for a @:op field, preserving evaluation order when the operands were
-	// swapped for a @:commutative overload (bind both to temps so the original left is evaluated first).
-	static function makeStaticOpCall(ctx:TyperContext, implC:TClass, cf:TClassField, map:T->T, args:Array<TExpr>, tret:T, p:Position):TExpr {
+	// Emit the static call of an abstract's implementation method.
+	// For a @:op field, evaluation order is preserved when the operands were swapped for a @:commutative
+	// overload (bind both to temps so the original left is evaluated first).
+	public static function makeStaticCall(ctx:TyperContext, implC:TClass, cf:TClassField, map:T->T, args:Array<TExpr>, tret:T, p:Position):TExpr {
 		var implExpr = hxc.core.TexprTools.makeStaticThis(implC, p);
 		var fieldExpr = FieldAccessTools.getFieldExpr(FieldAccessTools.create(implExpr, cf, FHStatic(implC), false, p), FCall);
 		// The static call spawns fresh monomorphs for the field's own params and types the field
@@ -509,10 +511,10 @@ class Operators {
 				var vrVars:Array<TExpr> = [];
 				var elhs = vrAsVar(ctx, vrVars, "lhs", me2);
 				var erhs = vrAsVar(ctx, vrVars, "rhs", me1);
-				var call = makeStaticOpCall(ctx, implC, cf, map, [erhs, elhs], tret, p);
+				var call = makeStaticCall(ctx, implC, cf, map, [erhs, elhs], tret, p);
 				return BinopSpecial(vrToTexpr(vrVars, call), needsAssign);
 			} else {
-				return BinopSpecial(makeStaticOpCall(ctx, implC, cf, map, [me1, me2], tret, p), needsAssign);
+				return BinopSpecial(makeStaticCall(ctx, implC, cf, map, [me1, me2], tret, p), needsAssign);
 			}
 		}
 
@@ -1195,17 +1197,36 @@ class Operators {
 			case TAbstract(a, tl) if (a.impl != null):
 				for (au in a.unops) {
 					if (au.op != op || au.flag != flag) continue;
-					var sig = switch (TypeFunctions.follow(TypeFunctions.applyParams(a.params, tl, au.cf.type))) { case TFun(s): s; case _: null; };
-					var ret = sig != null ? sig.ret : e.type;
+					// An implementation method takes the abstract's own parameters from the receiver, a
+					// static one does not. The method's parameters are then opened and the receiver unified
+					// with the first argument; a candidate it does not fit is passed over.
+					var isImpl = TypeFunctions.hasClassFieldFlag(au.cf, CfImpl);
+					var host = isImpl ? FHAbstract(a, tl, a.impl) : FHStatic(a.impl);
+					var fa = FieldAccessTools.create(TexprTools.makeStaticThis(a.impl, p), au.cf, host, false, p);
+					var field:TExpr = null;
+					var args:Array<TExpr> = null;
+					var ret:T = null;
+					try {
+						Calls.forceFieldType(au.cf);
+						field = Calls.monomorphizeParamsWith(ctx, au.cf, FieldAccessTools.getFieldExpr(fa, FCall), fa).expr;
+						var sig = switch (TypeFunctions.follow(field.type)) {
+							case TFun(s): s;
+							case t: throw new TypingError(hxc.core.TPrinting.sTypeStr(t) + " cannot be called", p);
+						};
+						var tmap:Null<T->T> = isImpl ? function(_) return TypeFunctions.applyParams(a.params, tl, a.thisType) : null;
+						var rest = Calls.unifyTypedArgs(ctx, tmap, sig.args, [e], p).rest;
+						args = [e].concat(Calls.unifyCallArgs(ctx, [], rest, sig.ret, p).el);
+						ret = sig.ret;
+					} catch (_:TypingError) {
+						continue;
+					}
 					if (au.cf.expr == null) hxc.typing.TypeFields.forceFieldBody(ctx.com, a.impl, au.cf);
 					// Only an @:op with no body is the plain unop. One whose body a display request leaves untyped
 					// still has an expression there - an @:op field is given a stand-in body because its presence
 					// matters - so it is called like any other.
 					if (au.cf.expr == null && !hxc.typing.TypeFields.fieldHasSyntaxBody(ctx.com, a.impl, au.cf))
 						return TypeFunctions.mk(TUnop(op, flag, e), ret, p);
-					var implExpr = hxc.core.TexprTools.makeStaticThis(a.impl, p);
-					var fieldExpr = FieldAccessTools.getFieldExpr(FieldAccessTools.create(implExpr, au.cf, FHStatic(a.impl), false, p), FCall);
-					return Calls.makeCall(ctx, fieldExpr, [e], ret, p);
+					return Calls.makeCall(ctx, field, args, ret, p);
 				}
 			case _:
 		}
