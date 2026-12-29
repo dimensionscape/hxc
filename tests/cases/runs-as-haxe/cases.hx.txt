@@ -191,3 +191,32 @@ import Colors.Color as C;
 class P { static function main() trace(Red, C.Blue, Red == C.Red); }
 ===
 P.hx:2: Red,Blue,true
+
+# The last import that binds a name wins, whichever kind of import it is.
+--- static-import-after-a-wildcard
+import Math.*;
+import Numbers.min;
+class P { static function main() trace(min(3, 2), max(3, 2)); }
+===
+P.hx:3: mine,3
+
+--- wildcard-after-a-static-import
+import Numbers.min;
+import Math.*;
+class P { static function main() trace(min(3, 2), max(3, 2)); }
+===
+P.hx:3: 2,3
+
+--- module-function-after-a-static-import
+import Numbers.pick;
+import Picks;
+class P { static function main() trace(pick()); }
+===
+P.hx:3: module
+
+--- static-import-after-a-module-function
+import Picks;
+import Numbers.pick;
+class P { static function main() trace(pick()); }
+===
+P.hx:3: class

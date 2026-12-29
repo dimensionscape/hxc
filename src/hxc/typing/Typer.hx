@@ -2949,7 +2949,7 @@ class Typer {
 				hxc.core.StringSort.sort(gnames);
 				for (name in gnames) {
 					var g = imports.globals.get(name);
-					var mt = try hxc.context.ModuleLoader.importedTypeDef(ctx.com, g.ownerPath, Position.nullPos, g.ownerSub) catch (_:Dynamic) null;
+					var mt = hxc.context.ModuleLoader.importedGlobalOwner(ctx.com, g, Position.nullPos);
 					if (mt == null) continue;
 					var s = g.field != null ? g.field : name;
 					// classImport, over the typedef's resolved type.
@@ -3415,7 +3415,7 @@ class Typer {
 				}
 				for (name in imports.globals.keys()) {
 					var g = imports.globals.get(name);
-					var mt = try hxc.context.ModuleLoader.importedTypeDef(ctx.com, g.ownerPath, Position.nullPos, g.ownerSub) catch (_:Dynamic) null;
+					var mt = hxc.context.ModuleLoader.importedGlobalOwner(ctx.com, g, Position.nullPos);
 					var cl = mt == null ? null : staticsOf(mt);
 					if (cl == null) continue;
 					try TypeResolve.resolveModule(ctx.com, cl.module) catch (_:Dynamic) {}
@@ -5518,85 +5518,42 @@ class Typer {
 		return haxe.Int64.parseString(s);
 	}
 
-	// A bare identifier provided by an explicit static-field import (`import M.field`) or a static
-	// wildcard import (`import M.*` where M is a type): resolve it as that type's static field or
-	// enum constructor. Abstract members (CfImpl, which need `this`) are not importable unqualified.
+	// A bare identifier that an import binds to a static or to an enum constructor: the import of that field
+	// (`import M.field`), the wildcard over a type (`import M.*`) or the import of a module with statics of
+	// its own. ModuleLoader.bindImport fills the one table of them. Abstract members (CfImpl, which need
+	// `this`) are not importable unqualified.
 	static function resolveImportedStatic(ctx:TyperContext, i:String, p:Position, mode:AccessMode):Null<AccessKind> {
 		var m = ctx.com.currentModule;
 		if (m == null) return null;
 		var imports = ctx.com.moduleImports.get(hxc.context.Context.pathKey(m.path));
 		if (imports == null) return null;
-		// A wildcard `import Class.*` skips @:noImportGlobal fields and constructors; an explicit field
-		// import is not filtered.
-		function tryType(mt:ModuleType, lookupName:String, wildcard:Bool = false):Null<AccessKind> {
+		var g = imports.globals.get(i);
+		if (g == null) return null;
+		var mt = hxc.context.ModuleLoader.importedGlobalOwner(ctx.com, g, p);
+		if (mt == null) return null;
+		function resolve(mt:ModuleType):Null<AccessKind> {
 			try TypeResolve.resolveModule(ctx.com, TypeFunctions.tModule(mt)) catch (_:Dynamic) {}
 			switch (mt) {
 				case TClassDecl(c):
 					forceBuild(ctx, c);
-					var cf = c.statics.get(lookupName);
-					if (cf != null && wildcard && TypeFunctions.hasMeta(":noImportGlobal", cf.meta)) cf = null;
+					var cf = c.statics.get(g.field);
 					if (cf != null) return Fields.fieldAccess(ctx, mode, cf, FHStatic(c), TexprTools.makeTypeExpr(TClassDecl(c), p), p);
 				case TAbstractDecl(a) if (a.impl != null):
-					var cf = a.impl.statics.get(lookupName);
-					if (cf != null && wildcard && TypeFunctions.hasMeta(":noImportGlobal", cf.meta)) cf = null;
+					var cf = a.impl.statics.get(g.field);
 					if (cf != null && !TypeFunctions.hasClassFieldFlag(cf, CfImpl))
 						return Fields.fieldAccess(ctx, mode, cf, FHStatic(a.impl), TexprTools.makeTypeExpr(TClassDecl(a.impl), p), p);
-				case TEnumDecl(en) if (en.constrs.exists(lookupName)):
-					if (wildcard && TypeFunctions.hasMeta(":noImportGlobal", en.constrs.get(lookupName).meta)) return null;
-					return Fields.enumConstructor(ctx, en, TexprTools.makeTypeExpr(TEnumDecl(en), p), lookupName, p);
+				case TEnumDecl(en) if (en.constrs.exists(g.field)):
+					return Fields.enumConstructor(ctx, en, TexprTools.makeTypeExpr(TEnumDecl(en), p), g.field, p);
+				case TTypeDecl(td):
+					var target = try TypeFunctions.moduleTypeOfType(TypeFunctions.follow(td.type)) catch (_:Dynamic) null;
+					if (target != null) return resolve(target);
 				case _:
 			}
 			return null;
 		}
-		var g = imports.globals.get(i);
-		if (g != null) {
-			var mt = try hxc.context.ModuleLoader.importedTypeDef(ctx.com, g.ownerPath, p, g.ownerSub) catch (_:Dynamic) null;
-			if (mt != null) { var r = tryType(mt, g.field != null ? g.field : i); if (r != null) { imports.markImport(g.impIdx); return r; } }
-			// `import M.field` where field is a MODULE-LEVEL static: the module may have no main type at
-			// all; resolve against its statics holder.
-			var mod = try hxc.context.ModuleLoader.loadImportedModule(ctx.com, g.ownerPath, p) catch (_:Dynamic) null;
-			if (mod != null && mod.statics != null) {
-				try TypeResolve.resolveModule(ctx.com, mod) catch (_:Dynamic) {}
-				var sc = mod.statics;
-				var cf = sc.statics.get(g.field != null ? g.field : i);
-				if (cf != null) { imports.markImport(g.impIdx); return Fields.fieldAccess(ctx, mode, cf, FHStatic(sc), TexprTools.makeTypeExpr(TClassDecl(sc), p), p); }
-			}
-		}
-		// `import M.X` with an uppercase trailing X was recorded as a sub-type import; when M has no
-		// sub-type X, it falls back to a static field X of M's main type (an uppercase static).
-		var n = imports.names.get(i);
-		if (n != null && n.sub != null) {
-			var subMt = try hxc.context.ModuleLoader.importedTypeDef(ctx.com, n.modulePath, p, n.sub) catch (_:Dynamic) null;
-			if (subMt == null) {
-				var mainMt = try hxc.context.ModuleLoader.importedTypeDef(ctx.com, n.modulePath, p, null) catch (_:Dynamic) null;
-				if (mainMt != null) { var r = tryType(mainMt, n.sub); if (r != null) { imports.markImport(n.impIdx); return r; } }
-				// An uppercase module-level static (`import M.UpperCase [as X]`) is recorded as a sub-type
-				// import; when no such type exists it is a field of statics.
-				var mod = try hxc.context.ModuleLoader.loadImportedModule(ctx.com, n.modulePath, p) catch (_:Dynamic) null;
-				if (mod != null && mod.statics != null) {
-					try TypeResolve.resolveModule(ctx.com, mod) catch (_:Dynamic) {}
-					var sc = mod.statics;
-					var cf = sc.statics.get(n.sub);
-					if (cf != null) return Fields.fieldAccess(ctx, mode, cf, FHStatic(sc), TexprTools.makeTypeExpr(TClassDecl(sc), p), p);
-				}
-			}
-		}
-		// A plain module import (`import M;`) exposes every PUBLIC module-level static of M as a bare
-		// identifier. An aliased or sub-type import does not, and neither does a using. A later import
-		// OVERWRITES an earlier binding, so scan last import first.
-		var oi = imports.order.length - 1;
-		while (oi >= 0) {
-			var ni = imports.order[oi--];
-			if (ni.sub != null || ni.aliased == true || ni.fromUsing == true) continue;
-			var mod = try hxc.context.ModuleLoader.loadImportedModule(ctx.com, ni.modulePath, p) catch (_:Dynamic) continue;
-			if (mod.statics == null) continue;
-			try TypeResolve.resolveModule(ctx.com, mod) catch (_:Dynamic) {}
-			var sc = mod.statics;
-			var cf = sc.statics.get(i);
-			if (cf != null && TypeFunctions.hasClassFieldFlag(cf, CfPublic))
-				return Fields.fieldAccess(ctx, mode, cf, FHStatic(sc), TexprTools.makeTypeExpr(TClassDecl(sc), p), p);
-		}
-		return null;
+		var r = resolve(mt);
+		if (r != null) imports.markImport(g.impIdx);
+		return r;
 	}
 
 	// A bare identifier naming a module-level field (stored on the synthetic <Module>_Fields_ class).
