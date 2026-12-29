@@ -7547,23 +7547,11 @@ class Typer {
 						}
 					case _:
 				}
-				// An explicitly requested specialization whose selector is still an unresolved mono is
-				// rejected. Keep an untyped `new Map()` available for later inference, but report the
-				// diagnostic when the expected Map type supplied the open parameter (the generic empty-map
-				// case).
-				var selector = usedAtl.length > 0 ? TypeFunctions.followWithAbstracts(usedAtl[0]) : TypeFunctions.tDynamic;
-				var expectedOpen = switch (withType) {
-					case WithType(_, FunctionArgument(_)): true;
-					case _: false;
-				};
-				function checkKnown():Void if (expectedOpen && TypeFunctions.hasMono(selector)) {
-					var at = TypeFunctions.applyParams(a.params, usedAtl, a.thisType);
-					throw new TypingError("Type parameters of multi type abstracts must be known (for " + hxc.core.TPrinting.sTypeStr(at) + ")", p);
-				}
 				// Every multiType construction is typed as TNew of the impl; a later filter rewrites it to
-				// the @:to cast's static call. Resolving eagerly here would make typing-time inlines (an
-				// abstract member called on the fresh construction) see a concrete-typed receiver instead
-				// of the abstract.
+				// the @:to cast's static call, and reports a type parameter that is still open then. Until
+				// then anything can bind it: `f(new Map(), "x")` learns the key from the second argument.
+				// Resolving eagerly here would also make typing-time inlines (an abstract member called on
+				// the fresh construction) see a concrete-typed receiver instead of the abstract.
 				if (a.impl != null) {
 					var sig = switch (a.impl.statics.get("_new")) {
 						case null:
@@ -7577,10 +7565,8 @@ class Typer {
 							}
 					}
 					var r = constructorCall(function() return Calls.unifyCallArgs(ctx, el, sig.args, sig.ret, p));
-					checkKnown();
 					return TypeFunctions.mk(TNew(a.impl, usedAtl, r.el), TAbstract(a, usedAtl), p);
 				}
-				checkKnown();
 				var selection = resolveMultiType(ctx, a, usedAtl, p);
 				// The cast call takes the receiver plus the full constructor argument list: TNew is typed
 				// against _new (padding omitted optionals with nulls) and the abstract-cast filter appends

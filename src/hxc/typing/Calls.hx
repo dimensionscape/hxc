@@ -400,8 +400,6 @@ class Calls {
 				return te;
 			}
 			if (StringTools.startsWith(msg, "error: ")) return new TypingError(msg, pos, depth);
-			// Raised by the multi-type resolution, which hxc runs here rather than later.
-			if (StringTools.startsWith(msg, "Type parameters of multi type abstracts must be known")) return new TypingError(msg, pos, depth);
 			if (StringTools.startsWith(msg, "Cannot use null as ternary condition")) return new TypingError(msg, pos, depth);
 			return new hxc.core.TypingError.CallError(msg + "\nFor " + (opt ? "optional " : "") + "function argument '" + name + "'", pos, depth);
 		}
