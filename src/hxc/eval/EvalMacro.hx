@@ -1320,7 +1320,13 @@ class EvalMacro {
 		return buildMacroPendings.get(c);
 
 	static function runBuildEntries(com:Context, c:TClass, entries:Array<MetadataEntry>, fail:(String, Position, ?TypingError) -> Void):Void {
-		for (entry in entries) try runBuild(com, c, entry) catch (e:TypingError) {
+		// Each build gets the fields that the one before it left, and the class takes the last list: what a
+		// later build changes or removes is never read.
+		var returned = false;
+		for (i => entry in entries) try {
+			if (runBuild(com, c, entry)) returned = true;
+			if (returned && i == entries.length - 1) initBuiltFields(com, c);
+		} catch (e:TypingError) {
 			fail(e.message, e.pos != null && e.pos != Position.nullPos ? e.pos : entry.pos, e);
 		} catch (e:hxc.context.Context.ContextError) {
 			// What applying the macro raises - the macro module's missing-module error among it - is
@@ -1353,10 +1359,6 @@ class EvalMacro {
 	static function findMeta(meta:Metadata, name:String):Null<MetadataEntry> {
 		for (e in meta) if (e.name == name) return e;
 		return null;
-	}
-
-	static function runBuild(com:Context, c:TClass, entry:MetadataEntry):Void {
-		runBuildInner(com, c, entry);
 	}
 
 	// The part of a type's build that does not care what kind of type is being built: check the metadata
@@ -1542,13 +1544,15 @@ class EvalMacro {
 		return stack;
 	}
 
-	static function runBuildInner(com:Context, c:TClass, entry:MetadataEntry):Void {
+	// Runs one build macro and gives the class's declaration the fields it returned; false when it returned
+	// none.
+	static function runBuild(com:Context, c:TClass, entry:MetadataEntry):Bool {
 		var declEntry = com.declOfType.get(Context.pathKey(c.path));
-		if (declEntry == null) return;
-		var d = switch (declEntry.decl) { case EClass(dd): dd; case _: return; };
+		if (declEntry == null) return false;
+		var d = switch (declEntry.decl) { case EClass(dd): dd; case _: return false; };
 		var newFields = callBuildMacro(com, entry, c.module, c, TInst(c, TypeFunctions.extractParamTypes(c.params)),
 			TypeFunctions.extractParamTypes(c.params), c.params, d.dData, d.dName.pos);
-		if (newFields == null) return;
+		if (newFields == null) return false;
 		// Every field a class build returns is transformed again; for an abstract's implementation the
 		// header is resolved by now, so a constructor's `this` and return are written from it.
 		switch (c.kind) {
@@ -1563,10 +1567,17 @@ class EvalMacro {
 		}
 		var newDef:Definition<ClassFlag, Array<ClassField>> = {dName: d.dName, dDoc: d.dDoc, dParams: d.dParams, dMeta: d.dMeta, dFlags: d.dFlags, dData: newFields};
 		com.declOfType.set(Context.pathKey(c.path), {decl: EClass(newDef), pos: declEntry.pos});
+		return true;
+	}
+
+	// The fields that the last build macro left become the class's own.
+	static function initBuiltFields(com:Context, c:TClass):Void {
+		var declEntry = com.declOfType.get(Context.pathKey(c.path));
+		var d = switch (declEntry.decl) { case EClass(dd): dd; case _: return; };
 		// The FINAL field list is checked, the build's included (a duplicate name, a variable without hint
 		// or value, an accessor name, a modifier): with the com, the registration reports them for what the
 		// macro returned.
-		hxc.context.ModuleLoader.rebuildFields(c, newFields, com);
+		hxc.context.ModuleLoader.rebuildFields(c, d.dData, com);
 		// Resolve the rewritten fields in the class's own module so its private sibling types (e.g. a
 		// private typedef used in a field signature) resolve; a build triggered from another module's
 		// typing (new C() -> ensureBuilt) would otherwise carry the caller's currentModule.
@@ -1574,7 +1585,7 @@ class EvalMacro {
 		com.currentModule = c.module;
 		// The build macro rewrites fields only; the class heritage is already resolved, so re-resolve
 		// just the field signatures (resolveClass would re-process extends and reject the set super).
-		hxc.typing.TypeResolve.resolveClassFields(com, c, newDef, declEntry.pos);
+		hxc.typing.TypeResolve.resolveClassFields(com, c, d, declEntry.pos);
 		com.currentModule = savedResolveMod;
 	}
 

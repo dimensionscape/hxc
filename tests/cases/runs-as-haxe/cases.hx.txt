@@ -347,3 +347,11 @@ class P {
 P.hx:10: 1
 P.hx:10: 2
 P.hx:11: field foo
+
+# A class takes its fields once its last build macro has run: `add` gives x a type that does not exist, and
+# `mend` replaces it.
+--- second-build-macro-mends-a-field
+@:build(Builds.add()) @:build(Builds.mend()) class T {}
+class P { static function main() trace(T.x); }
+===
+P.hx:2: 2
