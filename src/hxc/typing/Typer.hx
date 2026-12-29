@@ -5661,37 +5661,25 @@ class Typer {
 		ownTypes.reverse();
 		var own = scan(ownTypes);
 		if (own != null) return own;
-		// A module import brings the constructors/members of that module's enums into scope.
+		// Then the types the imports bring, the last import first: every type of an imported module that is
+		// not private to it, or the one type an import names. An alias names an enum all the same.
 		var imports = ctx.com.moduleImports.get(hxc.context.Context.pathKey(m.path));
-		if (imports != null) {
-			function scanPath(path:hxc.core.Globals.Path):Null<ModuleType> {
-				var md = try hxc.context.ModuleLoader.loadImportedModule(ctx.com, path, Position.nullPos) catch (_:Dynamic) null;
-				if (md != null) try hxc.typing.TypeResolve.resolveModule(ctx.com, md) catch (_:Dynamic) {}
-				return md == null ? null : scan(md.types);
-			}
-			// Reversed declaration order: imports are prepended, so a name exposed by several imports
-			// resolves to the last-declared one.
-			var impIdx = imports.order.length - 1;
-			while (impIdx >= 0) {
-				var imp = imports.order[impIdx--];
-				if (imp.aliased == true) continue;
-				if (imp.sub != null) {
-					// A sub-type import (`import pack.Module.Sub`) exposes constructors/members only when the
-					// imported sub-type is ITSELF an enum or enum-abstract (`import haxe.CallStack.StackItem`
-					// brings FilePos/Method/...); it must not expose a sibling enum in the same module, or a
-					// member like haxe.display.Display.DisplayItemKind.Type would shadow the std Type class when
-					// only the sibling `Package` typedef was imported. Scan just the imported sub-type.
-					var md = try hxc.context.ModuleLoader.loadImportedModule(ctx.com, imp.modulePath, Position.nullPos) catch (_:Dynamic) null;
-					if (md != null) {
-						try hxc.typing.TypeResolve.resolveModule(ctx.com, md) catch (_:Dynamic) {}
-						for (mt in md.types) if (TypeFunctions.tPath(mt).name == imp.sub) {
-							var r = scan([mt]); if (r != null) return r;
-						}
-					}
-				} else {
-					// A whole-module import (`import pack.Module`) brings every enum's constructors into scope.
-					var r = scanPath(imp.modulePath); if (r != null) return r;
-				}
+		if (imports == null) return null;
+		var k = imports.order.length - 1;
+		while (k >= 0) {
+			var ni = imports.order[k--];
+			var md = try hxc.context.ModuleLoader.loadImportedModule(ctx.com, ni.modulePath, Position.nullPos) catch (_:Dynamic) null;
+			if (md == null) continue;
+			try hxc.typing.TypeResolve.resolveModule(ctx.com, md) catch (_:Dynamic) {}
+			// An import that names one type exposes no other: a member like
+			// haxe.display.Display.DisplayItemKind.Type would shadow the std Type class when only the
+			// sibling `Package` typedef was imported.
+			var one = ni.sub != null ? ni.sub : ni.aliased == true ? ni.modulePath.name : null;
+			var r = scan([for (mt in md.types)
+				if (!TypeFunctions.tPrivate(mt) && (one == null || TypeFunctions.tPath(mt).name == one)) mt]);
+			if (r != null) {
+				imports.markImport(ni.impIdx);
+				return r;
 			}
 		}
 		return null;

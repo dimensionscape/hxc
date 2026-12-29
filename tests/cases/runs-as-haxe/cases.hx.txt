@@ -166,3 +166,28 @@ class P {
 ===
 P.hx:12: true
 P.hx:13: Box_Int,Box_String
+
+# The constructors of a private enum stay in its module.
+--- private-enum-of-an-imported-module
+import Colors;
+import Shapes;
+class Sprite {
+	public function new() {}
+	public static function create() return new Sprite();
+}
+class P {
+	static function main() {
+		trace(Std.isOfType(new Sprite(), Sprite), Sprite.create() != null, Shapes.kind());
+		trace(Red == Color.Red);
+	}
+}
+===
+P.hx:9: true,true,Sprite
+P.hx:10: true
+
+# An alias names the enum all the same, so its constructors are in scope.
+--- enum-imported-under-an-alias
+import Colors.Color as C;
+class P { static function main() trace(Red, C.Blue, Red == C.Red); }
+===
+P.hx:2: Red,Blue,true
