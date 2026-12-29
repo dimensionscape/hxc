@@ -111,3 +111,36 @@ class P {
 }
 ===
 P.hx:9: int 1,float 1.5,string b,array b
+
+# The lookup of a field goes stage by stage over an abstract and the type it forwards to: members, the
+# types' own @:using, then the module's usings.
+--- using-on-the-abstract-before-the-type-underneath
+using StringTools;
+using P.HtmlTools;
+@:forward abstract Html(String) { public function new(s) this = s; }
+class HtmlTools { public static function trim(h:Html):String return "html"; }
+class P {
+	static function main() {
+		trace(new Html(" x ").trim(), " y ".trim());
+		trace(new Html("abc").length, new Html("abc").startsWith("a"));
+	}
+}
+===
+P.hx:7: html,y
+P.hx:8: 3,true
+
+--- forwarded-member-before-the-abstract-s-using
+class C {
+	public function new() {}
+	public function foo() return "member";
+}
+class Ext {
+	public static function foo(a:A) return "extension";
+	public static function baz(a:A) return "baz";
+}
+@:using(P.Ext) @:forward abstract A(C) { public function new(c) this = c; }
+class P {
+	static function main() trace(new A(new C()).foo(), new A(new C()).baz());
+}
+===
+P.hx:11: member,baz

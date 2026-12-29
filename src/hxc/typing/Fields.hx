@@ -484,28 +484,214 @@ class Fields {
 		}
 	}
 
-	// The type's own and forwarded members alone, for a type parameter's receiver cast to a constraint.
-	// Extensions, a resolve method and the dynamic fallback are tried afterwards, on the receiver itself.
-	static function typeFieldByType(ctx:TyperContext, e:TExpr, i:String, p:Position, pfield:Position, mode:AccessMode):AccessKind {
+	// `e` cast to the type its abstract stands for, or null when the abstract doesn't forward `i`. The cast
+	// is observable: it makes an inlined abstract member see a Cast rather than a plain local, so the
+	// receiver binds a temp instead of substituting. Only the cs target retypes the node in place.
+	static function forwardedReceiver(ctx:TyperContext, e:TExpr, a:TAbstract, tl:TParams, i:String):Null<TExpr> {
+		if (!forwardAllows(a, i)) return null;
+		// The guarded traversal raises "Abstract chain detected" on a recursive underlying chain.
+		var underlying = TypeFunctions.getUnderlyingTypeFirst(a, tl);
+		return TypeFunctions.mk(ctx.com.platform.match(Cs) ? e.expr : TCast(e, null), underlying, e.pos);
+	}
+
+	// The lookup goes through the whole chain of types a receiver stands for once for each stage: the
+	// members, the types' own @:using, the module's usings and what answers for any name. So a forwarded
+	// member comes before the abstract's own extension, and an extension of the abstract before one of the
+	// type underneath. Each stage answers null when it has nothing.
+
+	// The members of the receiver's type, then those of what it forwards to.
+	static function typeFieldByType(ctx:TyperContext, e:TExpr, i:String, p:Position, pfield:Position, mode:AccessMode):Null<AccessKind> {
 		switch (TypeFunctions.follow(e.type)) {
 			case TInst(c, tl):
 				try return classFieldWithAccess(ctx, mode, e, c, tl, i, pfield) catch (_:NotFound) {}
 				switch (c.kind) {
 					case KTypeParameter(constraints):
-						for (t in constraints) if (TypeFunctions.follow(t).match(TAbstract(_, _)))
-							try return typeFieldByType(ctx, TypeFunctions.mkCast(e, t, p), i, p, pfield, mode) catch (_:NotFound) {}
+						for (t in constraints) if (TypeFunctions.follow(t).match(TAbstract(_, _))) {
+							var r = typeFieldByType(ctx, TypeFunctions.mkCast(e, t, p), i, p, pfield, mode);
+							if (r != null) return r;
+						}
 					case _:
 				}
-			case TAnon({status: _.get() => Closed | Const | Extend(_), fields: fields}) if (fields.exists(i)):
-				return fieldAccess(ctx, mode, fields.get(i), FHAnon, e, pfield);
+				return null;
+			case TAnon(a):
+				var status = a.status.get();
+				switch (status) {
+					// An enum constructor access is built at `p`, the full field position,
+					// so it collapses with its own type expression into one source map segment.
+					case EnumStatics(en): return en.constrs.exists(i) ? enumConstructor(ctx, en, e, i, p) : null;
+					case _:
+				}
+				var f = a.fields.get(i);
+				if (f != null) {
+					// Recorded, not raised: resolution continues and the accessor call then
+					// reports its own missing-this error.
+					if (TypeFunctions.hasClassFieldFlag(f, CfImpl) && !TypeFunctions.hasClassFieldFlag(f, CfEnum))
+						ctx.com.addDiagnostic("Cannot access non-static abstract field statically", pfield);
+					return switch (status) {
+						case Statics(c):
+							// A field the compiler synthesized under a name of its own (a promoted
+							// static local) cannot be named in source.
+							if (TypeFunctions.hasClassFieldFlag(f, CfNoLookup))
+								ctx.com.addDiagnostic("This field cannot be accessed explicitly", pfield);
+							fieldAccess(ctx, mode, f, FHStatic(c), e, pfield);
+						case _: fieldAccess(ctx, mode, f, FHAnon, e, pfield);
+					}
+				}
+				return switch (status) {
+					// The implementation class's statics forward under @:forwardStatics.
+					case Statics({kind: KAbstractImpl(ab)}) if (forwardsStaticField(ab, i)):
+						var mt = try TypeFunctions.moduleTypeOfType(ab.thisType) catch (_:hxc.core.ExitException) null;
+						mt == null ? null : typeFieldByType(ctx, hxc.core.TexprTools.makeTypeExpr(mt, p), i, p, pfield, mode);
+					case _: null;
+				}
+			case TMono(r):
+				return typeFieldByConstraint(ctx, r, TypeUnification.classifyDownConstraints(r), e, i, p, pfield, mode);
 			case TAbstract(a, params):
 				var cf = a.impl == null ? null : a.impl.statics.get(i);
 				if (cf != null && TypeFunctions.hasClassFieldFlag(cf, CfImpl)) return abstractMember(ctx, mode, e, a, params, cf, pfield);
-				if (forwardsField(a, i))
-					return typeFieldByType(ctx, TypeFunctions.mk(TCast(e, null), TypeFunctions.getUnderlyingTypeFirst(a, params), e.pos), i, p, pfield, mode);
+				var fwd = forwardedReceiver(ctx, e, a, params, i);
+				return fwd == null ? null : typeFieldByType(ctx, fwd, i, p, pfield, mode);
+			case _:
+				return null;
+		}
+	}
+
+	// A field access on a monomorph adds a structural down-constraint (the receiver becomes an open anon
+	// with this field) unless its constraints already pin a concrete type or structure.
+	static function typeFieldByConstraint(ctx:TyperContext, r:TMono, kind:TMonoConstraintKind, e:TExpr, i:String, p:Position, pfield:Position, mode:AccessMode):Null<AccessKind> {
+		var isSet = mode.match(MSet(_));
+		function mkUnknownField():TClassField {
+			// This one is built at `p`, the whole field-access expression, not at the name: `untyped
+			// o.toString` records `o.toString`, which is what --json prints for the synthetic field a
+			// monomorph picks up.
+			var nf = TypeFunctions.mkField(i, TypeFunctions.mkMono(), p, Position.nullPos);
+			nf.kind = Var(new VarKind(AccNormal, isSet ? AccNormal : AccNo));
+			return nf;
+		}
+		switch (kind) {
+			case CStructural(fields, isOpen):
+				var f = fields.get(i);
+				if (f != null) {
+					// A field first seen by a READ carries AccNo write access; a later WRITE on
+					// an open structure promotes it to a normal write.
+					switch (f.kind) {
+						case Var(vk) if (isOpen && isSet && vk.write.match(AccNo)):
+							f.kind = Var(new VarKind(vk.read, AccNormal));
+						case _:
+					}
+					return fieldAccess(ctx, mode, f, FHAnon, e, pfield);
+				}
+				if (!isOpen) return null;
+				var nf = mkUnknownField();
+				TypeUnification.addDownConstraint(r, MField(nf));
+				return fieldAccess(ctx, mode, nf, FHAnon, e, pfield);
+			case CTypes(tl):
+				// The receiver is cast to the constraint.
+				for (tc in tl) {
+					var res = typeFieldByType(ctx, TypeFunctions.mk(TCast(e, null), tc.t, e.pos), i, p, pfield, mode);
+					if (res != null) return res;
+				}
+				return null;
+			case CUnknown:
+				// Only the current function's monomorph list is asked: a monomorph an enclosing function
+				// registered is registered again here, and closes when this function ends.
+				var seen = false;
+				for (i in 0...ctx.monomorphs.length - ctx.monoFunctionStart) if (ctx.monomorphs[i].m == r) { seen = true; break; }
+				if (!seen) ctx.monomorphs.unshift({m: r, p: p});
+				var nf = mkUnknownField();
+				TypeUnification.addDownConstraint(r, MField(nf));
+				TypeUnification.addDownConstraint(r, MOpenStructure);
+				return fieldAccess(ctx, mode, nf, FHAnon, e, pfield);
+			case CMixed(kinds):
+				for (k in kinds) {
+					var res = typeFieldByConstraint(ctx, r, k, e, i, p, pfield, mode);
+					if (res != null) return res;
+				}
+				return null;
+		}
+	}
+
+	// The extensions a type names itself with @:using. The type is walked UNFOLLOWED: a typedef offers its
+	// own before those of the type it aliases, and an abstract before those of what it forwards to.
+	static function typeFieldByTypeExtension(ctx:TyperContext, e:TExpr, t:T, i:String, p:Position):Null<AccessKind> {
+		return switch (t) {
+			case TMono(r): r.type == null ? null : typeFieldByTypeExtension(ctx, e, r.type, i, p);
+			case TLazy(f): typeFieldByTypeExtension(ctx, e, TypeFunctions.lazyType(f), i, p);
+			case TType(td, tl):
+				var r = tryUsingList(ctx, td.usings, e, i, p);
+				r != null ? r : typeFieldByTypeExtension(ctx, e, TypeFunctions.applyParams(td.params, tl, td.type), i, p);
+			// Null is unwrapped before the extension walk.
+			case TAbstract(a, [t1]) if (a.path.pack.length == 0 && a.path.name == "Null"):
+				typeFieldByTypeExtension(ctx, e, t1, i, p);
+			case TAbstract(a, tl):
+				var r = tryUsingList(ctx, a.usings, e, i, p);
+				var fwd = r == null ? forwardedReceiver(ctx, e, a, tl, i) : null;
+				fwd == null ? r : typeFieldByTypeExtension(ctx, fwd, fwd.type, i, p);
+			case _:
+				tryUsingList(ctx, typeUsings(t, i), superAsThis(e), i, p);
+		}
+	}
+
+	// The extensions the module is `using`, then the global ones. A closed structure (a monomorph bound by
+	// an intersection constraint A & B, say) can have some, any other open type has none.
+	static function typeFieldByModuleExtension(ctx:TyperContext, e:TExpr, i:String, p:Position):Null<AccessKind> {
+		var t = TypeFunctions.follow(e.type);
+		switch (t) {
+			case TMono(r) if (!TypeUnification.classifyDownConstraints(r).match(CStructural(_, false))): return null;
 			case _:
 		}
-		throw new NotFound();
+		var r = tryModuleUsings(ctx, superAsThis(e), i, p);
+		if (r != null) return r;
+		return switch (t) {
+			case TAbstract(a, tl):
+				var fwd = forwardedReceiver(ctx, e, a, tl, i);
+				fwd == null ? null : typeFieldByModuleExtension(ctx, fwd, i, p);
+			case _: null;
+		}
+	}
+
+	// What answers for any name: a class that implements Dynamic, a Dynamic value and an abstract's
+	// resolve function.
+	static function typeFieldByFallback(ctx:TyperContext, e:TExpr, i:String, p:Position, pfield:Position, mode:AccessMode, allowResolve:Bool):Null<AccessKind> {
+		switch (TypeFunctions.follow(e.type)) {
+			case TInst(c, tl):
+				// A class declaring `implements Dynamic<T>` reads any unknown field at T; the
+				// declaration is inherited, so the walk continues up superClass.
+				var cur = c, curTl = tl;
+				while (cur != null) {
+					if (cur.dynamicType != null)
+						return AKExpr(TypeFunctions.mk(TField(e, FDynamic(i)), TypeFunctions.applyParams(cur.params, curTl, cur.dynamicType), p));
+					if (cur.superClass == null) break;
+					curTl = [for (st in cur.superClass.params) TypeFunctions.applyParams(cur.params, curTl, st)];
+					cur = cur.superClass.c;
+				}
+				// Naming a static through an instance is its own message, and it is checked on the class the
+				// receiver has, not on the superclass the dynamic walk ended at.
+				if (c.statics.exists(i))
+					throw new TypingError("Cannot access static field " + i + " from a class instance", pfield);
+				return null;
+			case TDynamic(dt):
+				// A field on Dynamic<T> reads at T, plain Dynamic otherwise.
+				return AKExpr(TypeFunctions.mk(TField(e, FDynamic(i)), dt == null ? TypeFunctions.tDynamic : dt, p));
+			case TAbstract(a, params):
+				if (allowResolve && a.impl != null) {
+					var resolveCf = mode.match(MSet(_)) ? a.write : a.read;
+					if (resolveCf != null) {
+						// Force the resolve method's body so an inferred return settles from the body
+						// (return f -> String) before the resolve call unifies it with the expected type.
+						if (resolveCf.expr == null) TypeFields.forceFieldBody(ctx.com, a.impl, resolveCf);
+						// The resolve access is built at the full field position, not the name slice.
+						return AKResolve(FieldAccessTools.makeAbstractStaticExtensionAccess(a, params, a.impl, resolveCf, e, false, p), i);
+					}
+				}
+				var fwd = forwardedReceiver(ctx, e, a, params, i);
+				var r = fwd == null ? null : typeFieldByFallback(ctx, fwd, i, p, pfield, mode, allowResolve);
+				if (r == null && a.impl != null && a.impl.statics.exists(i) && !TypeFunctions.hasClassFieldFlag(a.impl.statics.get(i), CfImpl))
+					throw new TypingError("Invalid call to static function " + i + " through abstract instance", pfield);
+				return r;
+			case _:
+				return null;
+		}
 	}
 
 	// Every FDynamic access is built at `p`, the full field position; the name slice `pfield` serves
@@ -515,256 +701,37 @@ class Fields {
 		// The field's own position is the trailing name-length slice of the access span.
 		var pfield = (e.pos.file == p.file && e.pos.min == p.min && e.pos.max == p.max)
 			? p : new Position(p.file, p.max - i.length, p.max);
-		return switch (TypeFunctions.follow(e.type)) {
-			case TInst(c, tl):
-				try classFieldWithAccess(ctx, mode, e, c, tl, i, pfield) catch (_:NotFound) {
-					var constrained:AccessKind = null;
-					switch (c.kind) {
-						case KTypeParameter(constraints):
-							for (t in constraints) switch (TypeFunctions.follow(t)) {
-								case TAbstract(_, _):
-									try {
-										constrained = typeFieldByType(ctx, TypeFunctions.mkCast(e, t, p), i, p, pfield, mode);
-										break;
-									} catch (_:NotFound) {}
-								case _:
-							}
-						case _:
-					}
-					if (constrained != null) constrained else {
-						var u = tryUsing(ctx, e, i, p);
-						if (u != null) u else {
-							// The TInst fallback. It runs after the using extensions, so a matching extension still
-							// wins. A class declaring `implements Dynamic<T>` reads any unknown field at T; the
-							// declaration is inherited, so the walk continues up superClass.
-							var dynT:Null<T> = null;
-							var cur = c, curTl = tl;
-							while (cur != null) {
-								if (cur.dynamicType != null) {
-									dynT = TypeFunctions.applyParams(cur.params, curTl, cur.dynamicType);
-									break;
-								}
-								if (cur.superClass == null) break;
-								curTl = [for (st in cur.superClass.params) TypeFunctions.applyParams(cur.params, curTl, st)];
-								cur = cur.superClass.c;
-							}
-							if (dynT != null) AKExpr(TypeFunctions.mk(TField(e, FDynamic(i)), dynT, p));
-							// Naming a static through an instance is its own message, and it is checked on the class the
-							// receiver has, not on the superclass the dynamic walk ended at.
-							else if (c.statics.exists(i))
-								throw new TypingError("Cannot access static field " + i + " from a class instance", pfield);
-							else if (ctx.untypedMode) AKExpr(TypeFunctions.mk(TField(e, FDynamic(i)), Typer.spawnMonomorph(ctx, p), p))
-							else notFound(ctx, e, i, p, pfield, mode, withType, resume);
-						}
-					}
-				}
-			case TAnon(a):
-				switch (a.status.get()) {
-					case EnumStatics(en):
-						// An enum constructor access is built at `p`, the full field position,
-						// so it collapses with its own type expression into one source map segment.
-						if (en.constrs.exists(i)) enumConstructor(ctx, en, e, i, p);
-						else {
-							var u = tryUsing(ctx, e, i, p);
-							if (u != null) u else if (ctx.untypedMode) AKExpr(TypeFunctions.mk(TField(e, FDynamic(i)), Typer.spawnMonomorph(ctx, p), p)) else notFound(ctx, e, i, p, pfield, mode, withType, resume);
-						}
-					case _:
-						var f = a.fields.get(i);
-						if (f != null) {
-							// Recorded, not raised: resolution continues and the accessor call then
-							// reports its own missing-this error.
-							if (TypeFunctions.hasClassFieldFlag(f, CfImpl) && !TypeFunctions.hasClassFieldFlag(f, CfEnum))
-								ctx.com.addDiagnostic("Cannot access non-static abstract field statically", pfield);
-							switch (a.status.get()) {
-								case Statics(c):
-									// A field the compiler synthesized under a name of its own (a promoted
-									// static local) cannot
-									// be named in source.
-									if (TypeFunctions.hasClassFieldFlag(f, CfNoLookup))
-										ctx.com.addDiagnostic("This field cannot be accessed explicitly", pfield);
-									fieldAccess(ctx, mode, f, FHStatic(c), e, pfield);
-								case _: fieldAccess(ctx, mode, f, FHAnon, e, pfield);
-							}
-						} else {
-							switch (a.status.get()) {
-								// The implementation class's statics forward under @:forwardStatics.
-								case Statics({kind: KAbstractImpl(ab)}) if (forwardsStaticField(ab, i)):
-									// The underlying type expression is built with p and the lookup re-enters typeField, which
-									// raises on a miss (so the forwarded access keeps the full span, not the name slice, and a
-									// miss is the ORIGINAL receiver's: `Abstract<F> has no field`, at the field).
-									var fwd:Null<AccessKind> = try {
-										var mt = TypeFunctions.moduleTypeOfType(ab.thisType);
-										typeField(ctx, hxc.core.TexprTools.makeTypeExpr(mt, p), i, p, mode, withType, true, true);
-									} catch (_:hxc.core.ExitException) null catch (_:FieldNotFoundError) null;
-									if (fwd != null) fwd
-									else {
-										var u = tryUsing(ctx, e, i, p);
-										if (u != null) u else if (ctx.untypedMode) AKExpr(TypeFunctions.mk(TField(e, FDynamic(i)), Typer.spawnMonomorph(ctx, p), p)) else notFound(ctx, e, i, p, pfield, mode, withType, resume);
-									}
-								case _:
-									var u = tryUsing(ctx, e, i, p);
-									if (u != null) u else if (ctx.untypedMode) AKExpr(TypeFunctions.mk(TField(e, FDynamic(i)), Typer.spawnMonomorph(ctx, p), p))
-									// Reaching for an instance field through the class value (Class<C>) is
-									// a
-									// static-access error, not a missing field.
-									else switch (a.status.get()) {
-										case Statics(c) if (c.fields.exists(i)):
-											// This is REPORTED, and the access falls through to a dynamic
-											// access over a fresh
-											// monomorph. Raising instead would let the failure reach
-											// unifyCallArgs, which appends
-											// "... For function argument 'v'" - a decoration that does not
-											// belong here, because the
-											// monomorph unifies and the call never fails.
-											ctx.com.addDiagnostic("Static access to instance field " + i + " is not allowed", pfield);
-											AKExpr(TypeFunctions.mk(TField(e, FDynamic(i)), Typer.spawnMonomorph(ctx, p), p));
-										case _: notFound(ctx, e, i, p, pfield, mode, withType, resume);
-									}
-							}
-						}
-				}
-			case TMono(r):
-				// A field access on a monomorph adds a structural down-constraint (the receiver becomes an
-				// open anon with this field) unless its constraints already pin a concrete type or
-				// structure.
-				var isSet = mode.match(MSet(_));
-				function mkUnknownField():TClassField {
-					// This one is built at `p`, the whole field-access expression, not at the name:
-					// `untyped
-					// o.toString` records `o.toString`, which is what --json prints for the synthetic field
-					// a
-					// monomorph picks up.
-					var nf = TypeFunctions.mkField(i, TypeFunctions.mkMono(), p, Position.nullPos);
-					nf.kind = Var(new VarKind(AccNormal, isSet ? AccNormal : AccNo));
-					return nf;
-				}
-				function checkConstr(kind:TMonoConstraintKind):AccessKind {
-					return switch (kind) {
-						case CStructural(fields, isOpen):
-							var f = fields.get(i);
-							if (f != null) {
-								// A field first seen by a READ carries AccNo write access; a later WRITE on
-								// an open structure promotes it to a normal write.
-								switch (f.kind) {
-									case Var(vk) if (isOpen && isSet && vk.write.match(AccNo)):
-										f.kind = Var(new VarKind(vk.read, AccNormal));
-									case _:
-								}
-								fieldAccess(ctx, mode, f, FHAnon, e, pfield);
-							}
-						else if (isOpen) {
-								var nf = mkUnknownField();
-								TypeUnification.addDownConstraint(r, MField(nf));
-								fieldAccess(ctx, mode, nf, FHAnon, e, pfield);
-							} else throw new NotFound();
-						case CTypes(tl):
-							// The receiver is cast to the constraint.
-							var res:AccessKind = null;
-							for (tc in tl)
-								try { res = typeFieldByType(ctx, TypeFunctions.mk(TCast(e, null), tc.t, e.pos), i, p, pfield, mode); break; } catch (_:NotFound) {}
-							if (res != null) res else throw new NotFound();
-						case CUnknown:
-							// Only the current function's monomorph list is asked: a monomorph an enclosing function
-							// registered is registered again here, and closes when this function ends.
-							var seen = false;
-							for (i in 0...ctx.monomorphs.length - ctx.monoFunctionStart) if (ctx.monomorphs[i].m == r) { seen = true; break; }
-							if (!seen) ctx.monomorphs.unshift({m: r, p: p});
-							var nf = mkUnknownField();
-							TypeUnification.addDownConstraint(r, MField(nf));
-							TypeUnification.addDownConstraint(r, MOpenStructure);
-							fieldAccess(ctx, mode, nf, FHAnon, e, pfield);
-						case CMixed(kinds):
-							var res:AccessKind = null;
-							for (k in kinds) try { res = checkConstr(k); break; } catch (_:NotFound) {}
-							if (res != null) res else throw new NotFound();
-					};
-				}
-				var constraints = TypeUnification.classifyDownConstraints(r);
-				try checkConstr(constraints) catch (_:NotFound) {
-					// The extensions are looked up for a closed structure only (one bound by an
-					// intersection constraint A & B, say).
-					var u = switch (constraints) { case CStructural(_, false): tryUsing(ctx, e, i, p); case _: null; }
-					if (u != null) u else notFound(ctx, e, i, p, pfield, mode, withType, resume);
-				}
-			case TAbstract(a, params) if (a.impl != null):
-				var staticCf = a.impl.statics.get(i);
-				var cf = staticCf;
-				if (cf != null && !TypeFunctions.hasClassFieldFlag(cf, CfImpl)) cf = null;
-				if (cf == null) {
-					// The type's own using extensions win over @:forward and over the @:op(a.b) resolve fallback:
-					// they are tried before forwarding recurses into the underlying type's extensions, and
-					// AKResolve is the last stage. As at the tryUsing sites, a static extension access is built at
-					// the full field position. This is the `@:using(...)` on the type's own list.
-					var own = tryUsingList(ctx, typeUsings(e.type, i), e, i, p);
-					if (own != null) return own;
-					// @:forward: a member not on the impl is resolved on the underlying type, which the abstract
-					// wraps transparently, without the underlying's resolve fallback: the outer abstract's own
-					// resolve runs first.
-					if (forwardsField(a, i)) {
-						// The guarded traversal raises "Abstract chain detected" on a recursive
-						// underlying chain.
-						var underlying = TypeFunctions.getUnderlyingTypeFirst(a, params);
-						// If the underlying lacks it too, fall through to a `using` extension on the
-						// ORIGINAL abstract receiver: module extensions are tried on the abstract itself
-						// before
-						// forwarding, so an extension whose first argument is the abstract type still
-						// matches.
-						try {
-							// The field lookup gets a receiver CAST to the underlying type; only the cs
-							// target retypes
-							// the node in place. The cast is observable: it makes an inlined abstract
-							// member see a Cast
-							// rather than a plain local, so the receiver binds a temp instead of
-							// substituting.
-							var recv = ctx.com.platform.match(Cs)
-								? TypeFunctions.mk(e.expr, underlying, e.pos)
-								: TypeFunctions.mk(TCast(e, null), underlying, e.pos);
-							// The access keeps its full span, the receiver's and the name's.
-							return typeField(ctx, recv, i, p, mode, withType, false, true);
-						} catch (_:FieldNotFoundError) {}
-					}
-					var u = tryUsing(ctx, e, i, p);
-					if (u != null) return u;
-					if (allowResolve) {
-						var resolveCf = switch (mode) {
-							case MSet(_): a.write;
-							case _: a.read;
-						};
-						if (resolveCf != null) {
-							// Force the resolve method's body so an inferred return settles from the body
-							// (return f -> String) before the resolve call unifies it with the expected
-							// type.
-							if (resolveCf.expr == null) TypeFields.forceFieldBody(ctx.com, a.impl, resolveCf);
-							// The resolve access is built at the full field position, not the name slice.
-							return AKResolve(FieldAccessTools.makeAbstractStaticExtensionAccess(a, params, a.impl, resolveCf, e, false, p), i);
-						}
-						// The underlying's resolve is the final fallback, after the own-resolve attempt.
-						if (forwardsField(a, i)) {
-							var underlying = TypeFunctions.applyParams(a.params, params, a.thisType);
-							try {
-								return typeField(ctx, TypeFunctions.mk(e.expr, underlying, e.pos), i, p, mode, withType, true, true);
-							} catch (_:FieldNotFoundError) {}
-						}
-					}
-					if (staticCf != null && !TypeFunctions.hasClassFieldFlag(staticCf, CfImpl))
-						throw new TypingError("Invalid call to static function " + i + " through abstract instance", pfield);
-					return notFound(ctx, e, i, p, pfield, mode, withType, resume);
-				}
-				abstractMember(ctx, mode, e, a, params, cf, pfield);
-			case TAbstract(_, _):
-				var u = tryUsing(ctx, e, i, p);
-				if (u != null) u else notFound(ctx, e, i, p, pfield, mode, withType, resume);
-			case TDynamic(dt):
-				// A using extension applies to a Dynamic receiver before the dynamic-field fallback.
-				// A field on Dynamic<T> reads at T, plain Dynamic otherwise.
-				var u = tryUsing(ctx, e, i, p);
-				if (u != null) u else AKExpr(TypeFunctions.mk(TField(e, FDynamic(i)), dt == null ? TypeFunctions.tDynamic : dt, p));
+		var r = typeFieldByType(ctx, e, i, p, pfield, mode);
+		// An extension is a function to call or to read, never a place to write to.
+		if (r == null && !mode.match(MSet(_))) {
+			r = typeFieldByTypeExtension(ctx, e, e.type, i, p);
+			if (r == null) r = typeFieldByModuleExtension(ctx, e, i, p);
+		}
+		if (r == null) r = typeFieldByFallback(ctx, e, i, p, pfield, mode, allowResolve);
+		if (r != null) return r;
+		if (!ctx.untypedMode && !resume) switch (TypeFunctions.follow(e.type)) {
+			// Reaching for an instance field through the class value (Class<C>) is a static-access error, not
+			// a missing field. It is REPORTED, and the access falls through to a dynamic access over a fresh
+			// monomorph. Raising instead would let the failure reach unifyCallArgs, which appends "... For
+			// function argument 'v'" - a decoration that does not belong here, because the monomorph unifies
+			// and the call never fails.
+			case TAnon({status: _.get() => Statics(c)}) if (c.fields.exists(i)):
+				ctx.com.addDiagnostic("Static access to instance field " + i + " is not allowed", pfield);
+				return AKExpr(TypeFunctions.mk(TField(e, FDynamic(i)), Typer.spawnMonomorph(ctx, p), p));
 			case _:
-				// A field not found on an enum or other value may come from a `using` static extension
-				// (e.g. the global EnumValueTools on an enum value).
-				var u = tryUsing(ctx, e, i, p);
-				if (u != null) u else if (ctx.untypedMode) AKExpr(TypeFunctions.mk(TField(e, FDynamic(i)), Typer.spawnMonomorph(ctx, p), p)) else notFound(ctx, e, i, p, pfield, mode, withType, resume);
-		};
+		}
+		return notFound(ctx, e, i, p, pfield, mode, withType, resume);
+	}
+
+	// An extension of `super` takes `cast this` (fresh mono inside, the receiver's type outside), so the
+	// call passes `this` with an explicit upcast that survives to the generators (cpp emits
+	// `( (Foo)(this) )`).
+	static function superAsThis(e:TExpr):TExpr {
+		return switch ([TypeFunctions.follow(e.type), e.expr]) {
+			case [TInst(_, _), TConst(TSuper)]:
+				TypeFunctions.mk(TCast(TypeFunctions.mk(TConst(TThis), TypeFunctions.mkMono(), e.pos), null), e.type, e.pos);
+			case _: e;
+		}
 	}
 
 	// A @:multiType abstract on EITHER side goes through the abstract-cast machinery, whose first step
@@ -851,19 +818,11 @@ class Fields {
 		return usingDoesUnify(ctx, e, first, p);
 	}
 
-	// True when the abstract forwards member `name` to its underlying type: @:forward with no
-	// arguments forwards everything, @:forward(a, b, ...) forwards only the listed names.
-	static function forwardsField(a:TAbstract, name:String):Bool {
-		return forwardsMetaField(a, name, ":forward");
-	}
-
+	// True when the abstract forwards the static `name` of its underlying type: @:forwardStatics with no
+	// arguments forwards everything, @:forwardStatics(a, b, ...) forwards only the listed names.
 	static function forwardsStaticField(a:TAbstract, name:String):Bool {
-		return forwardsMetaField(a, name, ":forwardStatics");
-	}
-
-	static function forwardsMetaField(a:TAbstract, name:String, meta:String):Bool {
-		if (!TypeFunctions.hasMeta(meta, a.meta)) return false;
-		var entry = TypeFunctions.getMeta(meta, a.meta);
+		if (!TypeFunctions.hasMeta(":forwardStatics", a.meta)) return false;
+		var entry = TypeFunctions.getMeta(":forwardStatics", a.meta);
 		if (entry.params.length == 0) return true;
 		for (pe in entry.params) switch (pe.expr) {
 			case EConst(CIdent(n)) if (n == name): return true;
@@ -1031,17 +990,7 @@ class Fields {
 	// The static extension receiver is unified and the access built at `p`, the full field position,
 	// not at the name slice, so a `using` call such as `field.access.has(AFinal)` starts with its own
 	// receiver and shares its map segment.
-	static function tryUsing(ctx:TyperContext, e:TExpr, i:String, p:Position):Null<AccessKind> {
-		// A `super` receiver of a class type rewrites to `cast this` (fresh mono inside, the
-		// receiver's type outside), so the extension call passes `this` with an explicit upcast that
-		// survives to the generators (cpp emits `( (Foo)(this) )`).
-		switch ([TypeFunctions.follow(e.type), e.expr]) {
-			case [TInst(_, _), TConst(TSuper)]:
-				e = TypeFunctions.mk(TCast(TypeFunctions.mk(TConst(TThis), TypeFunctions.mkMono(), e.pos), null), e.type, e.pos);
-			case _:
-		}
-		var own = tryUsingList(ctx, typeUsings(e.type, i), e, i, p);
-		if (own != null) return own;
+	static function tryModuleUsings(ctx:TyperContext, e:TExpr, i:String, p:Position):Null<AccessKind> {
 		var m = ctx.com.currentModule;
 		var imports = m == null ? null : ctx.com.moduleImports.get(hxc.context.Context.pathKey(m.path));
 		// The classes the module's usings contributed, the last declared first (each using's own
