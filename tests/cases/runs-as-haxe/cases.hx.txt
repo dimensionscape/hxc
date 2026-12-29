@@ -251,3 +251,19 @@ class P {
 P.hx:4: -1
 P.hx:4: 0
 P.hx:4: 1
+
+# A function read as a value is a closure, also where its class has a get_ function of that name.
+--- abstract-function-with-a-getter-of-its-name
+abstract Bag(Array<Int>) {
+	public function new() this = [1, 2];
+	public function size():String return "fn";
+	public function get_size():Int return this.length;
+}
+class P {
+	static function main() {
+		var f = new Bag().size;
+		trace(Reflect.isFunction(f), f());
+	}
+}
+===
+P.hx:9: true,fn
