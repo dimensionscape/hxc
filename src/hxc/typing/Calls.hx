@@ -757,6 +757,8 @@ class Calls {
 					return AKExpr(TypeFunctions.mk(TCall(eUnprotect, [e]), e.type, e.pos));
 				}
 				return AKExpr(e);
+			// super is no value, so no builtin applies to a field of it: this is a method of the parent.
+			case EField({expr: EConst(CIdent("super"))}, _, _):
 			case EField(e1, "match", _) if (el.length == 1):
 				// `e.match(pattern)` on an enum is sugar for `switch e { case pattern: true; case _: false;
 				// }`.

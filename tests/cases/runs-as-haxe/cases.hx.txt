@@ -277,3 +277,11 @@ class P {
 }
 ===
 P.hx:4: a,b
+
+# super is no value, so `match` after it is the parent's method and not the pattern test.
+--- super-method-named-match
+class A { public function new() {} public function match(x:Int):Bool return x == 1; }
+class B extends A { override function match(x:Int):Bool return !super.match(x); }
+class P { static function main() trace(new B().match(1), new B().match(2)); }
+===
+P.hx:3: false,true
