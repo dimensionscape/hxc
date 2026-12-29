@@ -267,3 +267,13 @@ class P {
 }
 ===
 P.hx:9: true,fn
+
+# A null is matched apart from the constants, so a member that is null needs no case of its own.
+--- enum-abstract-with-a-null-member
+enum abstract E(Null<Int>) { var A = null; var B = 1; }
+class P {
+	static function name(e:E) return switch (e) { case A: "a"; case B: "b"; };
+	static function main() trace(name(A), name(B));
+}
+===
+P.hx:4: a,b

@@ -1895,9 +1895,11 @@ class TexprConverter {
 						TypeFunctions.follow(cf.type);
 						if (!TypeFunctions.hasClassFieldFlag(cf, CfEnum)) continue;
 						if (cf.expr == null) hxc.typing.TypeFields.forceFieldBody(ctx.com, a.impl, cf);
-						// A member without an extractable value (an extern enum abstract) is a static constructor.
+						// A member without an extractable value (an extern enum abstract) is a static constructor. A
+						// null is matched apart from the constructors, so a member that is null is none of them.
 						switch (cf.expr == null ? null : extractConst(cf.expr)) {
-							case null | TNull: add(ConStatic(a.impl, cf));
+							case null: add(ConStatic(a.impl, cf));
+							case TNull:
 							case ct: add(ConConst(ct));
 						}
 					}
