@@ -1460,80 +1460,6 @@ class DtCompile {
 		};
 	}
 
-	static function enumConstructorReturn(ef:TEnumField):T {
-		return switch (TypeFunctions.follow(ef.type)) {
-			case TFun(sig): sig.ret;
-			case t: t;
-		}
-	}
-
-	static function paramCompatible(subject:T, constructor:T):Bool {
-		if (subject == constructor) return true;
-		// A plain (non-GADT) constructor return carries the enum's open type parameter, which
-		// unifies with any subject parameter (unifyConstructor spawns it as a mono); only a
-		// concrete constructor-side parameter filters GADT-style.
-		switch (TypeFunctions.follow(constructor)) {
-			case TMono(_): return true;
-			case TInst(c, _) if (c.kind.match(KTypeParameter(_))): return true;
-			case _:
-		}
-		return switch (TypeFunctions.follow(subject)) {
-			case TMono(_): true;
-			case TInst(c, _):
-				switch (c.kind) {
-					case KTypeParameter(_): true;
-					case _: TypeUnification.typeIseqDefault(subject, constructor);
-				}
-			case _: TypeUnification.typeIseqDefault(subject, constructor);
-		}
-	}
-
-	public static function enumConstructorCompatible(subjectType:T, en:TEnum, ef:TEnumField):Bool {
-		return switch [TypeFunctions.follow(subjectType), TypeFunctions.follow(enumConstructorReturn(ef))] {
-			case [TEnum(se, stl), TEnum(re, rtl)] if (se == en && re == en && stl.length == rtl.length):
-				for (i in 0...stl.length) if (!paramCompatible(stl[i], rtl[i])) return false;
-				true;
-			case [TEnum(se, _), _] if (se == en):
-				true;
-			case _:
-				false;
-		}
-	}
-
-	// True when `t` is one of the enum's own declaration type parameters, i.e. the constructor leaves
-	// that position unconstrained.
-	static function isTypeParamOf(en:TEnum, t:T):Bool {
-		return switch (TypeFunctions.follow(t)) {
-			case TInst(c, _): c.kind.match(KTypeParameter(_));
-			case _: false;
-		}
-	}
-
-	static function refineSubjects(subject:TExpr, con:Con, rest:Array<TExpr>):Array<TExpr> {
-		var subst:Array<{from:T, to:T}> = switch (con.kind) {
-			case ConEnum(en, ef):
-				switch [TypeFunctions.follow(subject.type), TypeFunctions.follow(enumConstructorReturn(ef))] {
-					case [TEnum(se, stl), TEnum(re, rtl)] if (se == en && re == en && stl.length == rtl.length):
-						// Only a GADT constructor genuinely constrains the parameter: BoolLit(b:Bool):E<Bool> returns
-						// E<Bool>, so matching it refines the sibling subject's E<S> to E<Bool>. An ordinary
-						// constructor returns the enum's own generic form (Some : Option<T>), and substituting
-						// towards that rewrites a concrete Option<String> back into Option<T>, leaving the sibling's
-						// extraction typed as a bare type parameter.
-						[for (i in 0...stl.length) if (!isTypeParamOf(en, rtl[i])) {from: stl[i], to: rtl[i]}];
-					case _:
-						[];
-				}
-			case _:
-				[];
-		};
-		if (subst.length == 0) return rest;
-		function mapType(t:T):T {
-			for (s in subst) if (t == s.from) return s.to;
-			return TypeFunctions.map(mapType, t);
-		}
-		return [for (e in rest) TypeFunctions.mk(e.expr, mapType(e.type), e.pos)];
-	}
-
 	static function getColumnSigma(subject:TExpr, cases:Array<MatchCase>):{sigma:Array<{con:Con, unguarded:Bool, argPositions:Array<Position>, casePos:Position}>, nullCases:Array<MatchCase>} {
 		var sigma:Array<{con:Con, unguarded:Bool, argPositions:Array<Position>, casePos:Position}> = [];
 		var unguarded:Array<Con> = [];
@@ -1687,7 +1613,7 @@ class DtCompile {
 				bindings.push({v: v, p: v.pos, e: sse});
 				subExprs.push(TexprTools.makeLocal(v, v.pos));
 			}
-			var newSubjects = subExprs.concat(refineSubjects(subject, s.con, rest));
+			var newSubjects = subExprs.concat(rest);
 			var spec = specialize(subject, s.con, cases);
 			var dt = compile(mctx, newSubjects, spec);
 			dt = bind(mctx, bindings, dt);
@@ -1814,112 +1740,40 @@ enum DtRecursion {
 	DRDeep;
 }
 
+// What decides how a subject is switched on: its value, its constructor index or its length.
+private enum abstract MatchKind(Int) {
+	var SKValue;
+	var SKEnum;
+	var SKLength;
+}
+
+private typedef SwitchCaseDt = {con:Con, unguarded:Bool, dt:Dt};
+
 class TexprConverter {
-	static function arrayLengthExpr(ctx:TyperContext, subject:TExpr):TExpr {
-		return Typer.accGet(ctx, Fields.typeField(ctx, subject, "length", subject.pos, MGet, WithTypeTools.value));
-	}
-
-	// The unmatched constructor names of a finite subject (empty when fully covered), or null when the
-	// subject's constructor universe is not finite. The names feed the non-exhaustiveness error: constants
-	// of an enum abstract render as the declaring static's name; the list is sorted and joined with " | ".
-	static function unmatchedFiniteCoverage(com:hxc.context.Context, subjT:T, cases:Array<{con:Con, unguarded:Bool, dt:Dt}>):Null<Array<String>> {
-		function constKey(ct:TConstant):String {
-			return switch (ct) {
-				case TInt(v): "i:" + v;
-				case TFloat(s): "f:" + s;
-				case TString(s): "s:" + s;
-				case TBool(b): "b:" + b;
-				case TNull: "null";
-				case TThis: "this";
-				case TSuper: "super";
-			}
-		}
-		function fieldConst(cf:TClassField):Null<TConstant> {
-			function loop(e:TExpr):Null<TConstant> {
-				return switch (e.expr) {
-					case TConst(TNull): null;
-					case TConst(ct): ct;
-					case TCast(e1, null) | TMeta(_, e1) | TParenthesis(e1): loop(e1);
-					case _: null;
-				}
-			}
-			return cf.expr == null ? null : loop(cf.expr);
-		}
-		switch (TypeFunctions.follow(subjT)) {
-			case TEnum(en, _):
-				var found = new Map<String, Bool>();
-				for (sc in cases) if (sc.unguarded) switch (sc.con.kind) {
-					case ConEnum(en2, ef) if (en2 == en): found.set(ef.name, true);
-					case _:
-				}
-				var missing:Array<String> = [];
-				for (name in en.constrs.keys()) {
-					var ef = en.constrs.get(name);
-					if (DtCompile.enumConstructorCompatible(subjT, en, ef) && !found.exists(name)) missing.push(name);
-				}
-				return missing;
-			case TAbstract(a, _) if (a.isEnum && a.impl != null):
-				var found = new Map<String, Bool>();
-				var foundConst = new Map<String, Bool>();
-				for (sc in cases) if (sc.unguarded) switch (sc.con.kind) {
-					case ConStatic(c, cf) if (c == a.impl && a.impl.statics.exists(cf.name) && TypeFunctions.hasClassFieldFlag(a.impl.statics.get(cf.name), CfEnum)):
-						found.set(cf.name, true);
-					case ConConst(ct):
-						foundConst.set(constKey(ct), true);
-					case _:
-				}
-				var total = 0;
-				var missing:Array<String> = [];
-				for (cf in a.impl.orderedStatics) {
-					// Every static of the implementation is forced, in declaration order, and not only the
-					// enum values. So the body of an inline method that nothing calls is typed here, and its
-					// variables take their ids here.
-					TypeFunctions.follow(cf.type);
-					if (!TypeFunctions.hasClassFieldFlag(cf, CfEnum)) continue;
-					total++;
-					if (cf.expr == null) hxc.typing.TypeFields.forceFieldBody(com, a.impl, cf);
-					var ct = fieldConst(cf);
-					if (!found.exists(cf.name) && (ct == null || !foundConst.exists(constKey(ct))))
-						// A member without an extractable value (an extern enum abstract) is a static
-						// constructor and prints qualified; a constant maps back to the bare field name.
-						missing.push(ct == null ? hxc.core.Globals.sTypePath(a.path) + "." + cf.name : cf.name);
-				}
-				return total > 0 ? missing : null;
-			case TAbstract(a, _) if (a.path.pack.length == 0 && a.path.name == "Bool"):
-				var hasTrue = false;
-				var hasFalse = false;
-				for (sc in cases) if (sc.unguarded) switch (sc.con.kind) {
-					case ConConst(TBool(true)): hasTrue = true;
-					case ConConst(TBool(false)): hasFalse = true;
-					case _:
-				}
-				var missing:Array<String> = [];
-				if (!hasTrue) missing.push("true");
-				if (!hasFalse) missing.push("false");
-				return missing;
-			// A non-coreType abstract enumerates the constructors of its UNDERLYING type, so `abstract
-			// O(Option<Int>)` covers Some and None; otherwise the list is null and a switch missing a
-			// constructor reports nothing. Bool and the enum abstracts are matched above; Int and Float are
-			// @:coreType and stay Infinite.
-			case TAbstract(a, pl) if (!TypeFunctions.hasMeta(":coreType", a.meta)):
-				return unmatchedFiniteCoverage(com, TypeFunctions.getUnderlyingType(a, pl), cases);
-			case _:
-				return null;
-		}
-	}
-
-	// Subject-local bindings recorded during conversion so a nested counter-example can resolve a bound
-	// temp back to the enum parameter it reads.
-	static var vLookup:Map<Int, TExpr> = new Map();
+	final ctx:TyperContext;
+	final tSwitch:T;
+	final withType:WithType;
+	// The variables bound on the way down, so that a counter-example can resolve a temp back to the enum
+	// argument or field it reads.
+	final vLookup:Map<Int, TExpr> = new Map();
 	// Read once: tested per Bind node.
 	static var dbgMatch:Bool = Sys.getEnv("HXC_DBG_MATCH") != null;
 
+	function new(ctx:TyperContext, tSwitch:T, withType:WithType) {
+		this.ctx = ctx;
+		this.tSwitch = tSwitch;
+		this.withType = withType;
+	}
+
 	public static function toTexpr(ctx:TyperContext, tSwitch:T, withType:WithType, dt:Dt):Null<TExpr> {
-		vLookup = new Map();
 		// Every conversion loads std.Type up front, whether or not a name call needs it, so the module (and
 		// its bodies' place in the queue) arrives here.
 		Typeload.loadInstance(ctx.com, ctx.typeParams, {tpackage: ["std"], tname: "Type", tparams: [], tsub: null}, dt.pos, true);
-		return toTexprRec(ctx, tSwitch, withType, dt, DRToplevel, false);
+		return new TexprConverter(ctx, tSwitch, withType).convert(DRToplevel, TypeFunctions.extractParamTypes(ctx.typeParams), dt);
+	}
+
+	static function arrayLengthExpr(ctx:TyperContext, subject:TExpr):TExpr {
+		return Typer.accGet(ctx, Fields.typeField(ctx, subject, "length", subject.pos, MGet, WithTypeTools.value));
 	}
 
 	static function fieldAccessNameOf(fa:TFieldAccess):String {
@@ -1932,20 +1786,7 @@ class TexprConverter {
 
 	// A nested sub-subject (an enum parameter or field read, possibly through a bound temp) wraps the
 	// counter-example in its constructor context, e.g. Node(Node, _).
-	// The subject's finiteness only (the value/enum/length kind is tracked separately by hxc's pattern
-	// compilation).
-	static function finitenessOf(t:T):Finiteness {
-		return switch (TypeFunctions.follow(t)) {
-			case TAbstract(a, _) if (a.path.pack.length == 0 && a.path.name == "Bool"): FRunTimeFinite;
-			case TAbstract(a, _) if (a.isEnum && a.impl != null): FCompileTimeFinite;
-			case TAbstract(a, pl) if (!TypeFunctions.hasMeta(":coreType", a.meta)):
-				finitenessOf(TypeFunctions.getUnderlyingType(a, pl));
-			case TEnum(_, _): FRunTimeFinite;
-			case _: FInfinite;
-		}
-	}
-
-	static function sSubject(s:String, e:TExpr):String {
+	function sSubject(s:String, e:TExpr):String {
 		function loop(top:Bool, s:String, e:TExpr):String {
 			return switch (e.expr) {
 				case TField(_, FEnum(_, _)): s;
@@ -1964,282 +1805,167 @@ class TexprConverter {
 		return loop(true, s, e);
 	}
 
-	// Decision-tree equality; nodes are hashconsed so identity usually decides
-	static function dtEquals(d1:Dt, d2:Dt):Bool {
-		return d1 == d2 || DtEquality.kindEquals(d1.t, d2.t);
+	static function extractConst(e:TExpr):Null<TConstant> {
+		return switch (e.expr) {
+			case TConst(ct): ct;
+			case TCast(e1, null) | TMeta(_, e1) | TParenthesis(e1): extractConst(e1);
+			case _: null;
+		}
 	}
 
-	// A Dynamic or monomorph subject takes its switch type from the first constructor, so an enum match
-	// behind a Dynamic still counts as run-time finite.
-	static function effectiveSubjectType(subject:TExpr, cases:Array<{con:Con, unguarded:Bool, dt:Dt}>):T {
-		return switch (TypeFunctions.follow(subject.type)) {
-			case TDynamic(_) | TMono(_) if (cases.length > 0):
-				switch (cases[0].con.kind) {
-					case ConEnum(en, _): TEnum(en, TypeFunctions.extractParamTypes(en.params));
-					case ConStatic(c, _): switch (c.kind) {
-						case KAbstractImpl(a): TAbstract(a, TypeFunctions.extractParamTypes(a.params));
-						case _: subject.type;
-					};
-					case _: subject.type;
-				};
+	// The constructor, with the context's type parameters as matching it leaves them, or null when a value
+	// of type `t` can not be made by it: its result type is unified with `t`, in which every open type is a
+	// fresh one, so an enum's Int instance is a value of its Dynamic one.
+	function unifyConstructor(params:TParams, t:T, con:Con):Null<TParams> {
+		return switch (con.kind) {
+			case ConEnum(en, ef):
+				var tEf = switch (TypeFunctions.follow(ef.type)) { case TFun(sig): sig.ret; case _: ef.type; };
+				tEf = TypeFunctions.applyParams(ctx.typeParams, params,
+					TypeFunctions.monomorphs(en.params, TypeFunctions.monomorphs(ef.params, tEf)));
+				var monos:TParams = [for (tp in params) switch (TypeFunctions.follow(tp)) {
+					case TMono(_): TypeFunctions.mkMono();
+					case TInst(c, _) if (c.kind.match(KTypeParameter(_))): TypeFunctions.mkMono();
+					case _: tp;
+				}];
+				function duplicateMonos(t:T):T {
+					return switch (TypeFunctions.follow(t)) {
+						case TMono(_): TypeFunctions.mkMono();
+						case _: TypeFunctions.map(duplicateMonos, t);
+					}
+				}
+				var tE = TypeFunctions.applyParams(ctx.typeParams, monos, duplicateMonos(t));
+				try {
+					TypeUnification.unifyDefault(tEf, tE);
+					monos;
+				} catch (_:UnifyError) null;
+			case _:
+				params;
+		}
+	}
+
+	// The type a subject of an unknown type is switched as, from the first case's constructor.
+	static function inferType(subject:TExpr, cases:Array<SwitchCaseDt>):T {
+		if (cases.length == 0) return subject.type;
+		return switch (cases[0].con.kind) {
+			case ConEnum(en, _): TEnum(en, TypeFunctions.extractParamTypes(en.params));
+			case ConStatic({kind: KAbstractImpl(a)}, _): TAbstract(a, TypeFunctions.extractParamTypes(a.params));
 			case _: subject.type;
-		};
+		}
 	}
 
-	static function toTexprRec(ctx:TyperContext, tSwitch:T, withType:WithType, dt:Dt, rec:DtRecursion, hasDefault:Bool):Null<TExpr> {
+	static function ctorKey(con:Con):String {
+		return switch (con.kind) {
+			case ConConst(TInt(v)): "i:" + v;
+			case ConConst(TFloat(s)): "f:" + s;
+			case ConConst(TString(s)): "s:" + s;
+			case ConEnum(en, ef): "e:" + Globals.sTypePath(en.path) + "." + ef.name;
+			case _: Constructor.toString(con);
+		}
+	}
+
+	// The constructors of the subject's type that no case matches without a guard, how the subject is
+	// switched on, and how many values it can take.
+	function allCtors(subject:TExpr, cases:Array<SwitchCaseDt>):{unmatched:Array<Con>, kind:MatchKind, finiteness:Finiteness} {
+		var ctors = new Map<String, Con>();
+		function add(kind:ConKind) {
+			var con = Constructor.make(kind, Position.nullPos);
+			ctors.set(ctorKey(con), con);
+		}
+		var kind = SKValue;
+		var finiteness = FInfinite;
+		function loop(t:T):Void {
+			switch (TypeFunctions.follow(t)) {
+				case TAbstract(a, _) if (a.path.pack.length == 0 && a.path.name == "Bool"):
+					add(ConConst(TBool(true)));
+					add(ConConst(TBool(false)));
+					finiteness = FRunTimeFinite;
+				case TAbstract(a, _) if (a.isEnum && a.impl != null):
+					for (cf in a.impl.orderedStatics) {
+						// Every static of the implementation is forced, in declaration order, and not only the
+						// enum values. So the body of an inline method that nothing calls is typed here, and its
+						// variables take their ids here.
+						TypeFunctions.follow(cf.type);
+						if (!TypeFunctions.hasClassFieldFlag(cf, CfEnum)) continue;
+						if (cf.expr == null) hxc.typing.TypeFields.forceFieldBody(ctx.com, a.impl, cf);
+						// A member without an extractable value (an extern enum abstract) is a static constructor.
+						switch (cf.expr == null ? null : extractConst(cf.expr)) {
+							case null | TNull: add(ConStatic(a.impl, cf));
+							case ct: add(ConConst(ct));
+						}
+					}
+					finiteness = FCompileTimeFinite;
+				// Any other abstract is switched as what it stands for, so `abstract O(Option<Int>)` covers
+				// Some and None. Int and Float are @:coreType and stay infinite.
+				case TAbstract(a, pl) if (!TypeFunctions.hasMeta(":coreType", a.meta)):
+					loop(TypeFunctions.getUnderlyingType(a, pl));
+				case TInst(c, _) if (c.path.pack.length == 0 && c.path.name == "Array"):
+					kind = SKLength;
+				case TEnum(en, _):
+					for (name in en.constrs.keys()) add(ConEnum(en, en.constrs.get(name)));
+					kind = SKEnum;
+					finiteness = FRunTimeFinite;
+				case _:
+			}
+		}
+		loop(switch (TypeFunctions.follow(subject.type)) {
+			case TDynamic(_) | TMono(_): inferType(subject, cases);
+			case _: subject.type;
+		});
+		for (sc in cases) if (sc.unguarded) ctors.remove(ctorKey(sc.con));
+		return {unmatched: [for (con in ctors) con], kind: kind, finiteness: finiteness};
+	}
+
+	function reportNotExhaustive(subject:TExpr, unmatched:Array<Con>):Null<TExpr> {
+		var names = switch (TypeFunctions.follow(subject.type)) {
+			// A constant of an enum abstract is named as the member that declares it.
+			case TAbstract(a, _) if (a.isEnum && a.impl != null):
+				[for (con in unmatched) switch (con.kind) {
+					case ConConst(ct):
+						var name = Constructor.toString(con);
+						for (cf in a.impl.orderedStatics) if (TypeFunctions.hasClassFieldFlag(cf, CfEnum) && cf.expr != null) {
+							var ct2 = extractConst(cf.expr);
+							if (ct2 != null && Constructor.equal(con, Constructor.make(ConConst(ct2), con.pos))) {
+								name = cf.name;
+								break;
+							}
+						}
+						name;
+					case _: Constructor.toString(con);
+				}];
+			case _: [for (con in unmatched) Constructor.toString(con)];
+		};
+		hxc.core.StringSort.sort(names);
+		throw new TypingError("Unmatched patterns: " + sSubject(names.length == 0 ? "_" : names.join(" | "), subject), subject.pos);
+	}
+
+	function convert(rec:DtRecursion, params:TParams, dt:Dt):Null<TExpr> {
 		if (dt.texpr != null) return dt.texpr;
 		var basic = ctx.com.basic;
 		var e:Null<TExpr> = switch (dt.t) {
 			case Leaf(c):
 				c.expr != null ? c.expr : TypeFunctions.mk(TBlock([]), basic.tvoid, c.pos);
+			// A structure pattern tests nothing itself, so what is under it stands where the switch stood.
+			case Switch(_, [{con: {kind: ConFields(_)}, dt: dt1}], _):
+				convert(rec, params, dt1);
 			case Switch(subject, cases, def):
-				var branchHasDefault = switch (def.t) { case Fail: false; case _: true; };
-				var inheritedDefault = hasDefault || branchHasDefault;
-				if (cases.length == 1) {
-					switch (cases[0].con.kind) {
-						case ConFields(_):
-							// The one case of a structure is no switch: what is below stands where the structure stood.
-							return toTexprRec(ctx, tSwitch, withType, cases[0].dt, rec, inheritedDefault);
-						case _:
-					}
-				}
-				var topLevel = rec.match(DRToplevel);
-				var nextRec = topLevel ? DRAfterSwitch : DRDeep;
-				var effT = effectiveSubjectType(subject, cases);
-				var unmatched = unmatchedFiniteCoverage(ctx.com, effT, cases);
-				var complete = unmatched != null && unmatched.length == 0;
-				// Only a run-time-finite subject (a true enum or Bool) can drop its default branch; an enum
-				// abstract is compile-time finite, so a runtime value can be out of range and a user
-				// default must be kept.
-				var finiteness = finitenessOf(effT);
-				var runtimeFinite = finiteness == FRunTimeFinite;
-				function reportUnmatched():Void {
-					var s = if (unmatched == null || unmatched.length == 0) "_" else {
-						hxc.core.StringSort.sort(unmatched);
-						unmatched.join(" | ");
-					};
-					var errorPos = switch (subject.expr) {
-						case TField(_, FEnum(_, _)): dt.pos;
-						case _: subject.pos;
-					};
-					throw new TypingError("Unmatched patterns: " + sSubject(s, subject), errorPos);
-				}
-				function hasFail(d:Dt):Bool return switch (d.t) {
-					case Fail: true;
-					case Bind(_, d1): hasFail(d1);
-					case Guard(_, _, d2) | GuardNull(_, _, d2): hasFail(d2);
-					case Switch(sub, subCases, dflt):
-						// A complete run-time-finite sub-switch (its cases cover every constructor of a
-						// true enum or Bool) drops its default at texpr time, exactly as
-						// droppedCompleteDefault does below, so the Fail there is dead and does not make
-						// the enclosing constructor a partial match. Otherwise `case C(Prefix): ..; case
-						// C(Postfix): ..;` would read as leaving C(_) unmatched even though {Prefix,
-						// Postfix} exhausts the argument.
-						var subT = effectiveSubjectType(sub, subCases);
-						var subRuntimeFinite = finitenessOf(subT) == FRunTimeFinite;
-						// Coverage is asked only where the answer counts. For an enum abstract it would force
-						// the implementation's statics here, before the conversion reaches that switch.
-						var subComplete = subRuntimeFinite && {
-							var subUnmatched = unmatchedFiniteCoverage(ctx.com, subT, subCases);
-							subUnmatched != null && subUnmatched.length == 0;
-						};
-						subComplete ? false : hasFail(dflt);
-					case Leaf(_): false;
-				};
-				var enumParamRoot = switch (subject.expr) {
-					case TEnumParameter(e1, _, _): switch (e1.expr) { case TField(_, _): false; case _: true; };
-					case _: false;
-				};
-				var constructorBound = switch (subject.expr) {
-					case TLocal(v): switch (vLookup.get(v.id)) { case {expr: TCall(_, _)}: true; case _: false; };
-					case _: false;
-				};
-				var reportPartial = withType.match(NoValue) && !branchHasDefault && !hasDefault
-					&& (enumParamRoot || (topLevel && (constructorBound || cases.length > 1)));
-				if (reportPartial && def.t.match(Fail)) switch (TypeFunctions.follow(subject.type)) {
-					case TEnum(_, _):
-						for (sc in cases) {
-							switch (sc.con.kind) {
-							// Only an UNGUARDED case can be reported deeper. A constructor leaves the unmatched set only
-							// when some case matches it without a guard, so a guarded one is still unmatched here and
-							// reports whole, at the subject, rather than as a partial match inside the case.
-							case ConEnum(_, ef) if (sc.unguarded && Constructor.arity(sc.con) > 0 && hasFail(sc.dt)):
-								throw new TypingError("Unmatched patterns: " + ef.name + "(_)", sc.con.subPos == null ? sc.con.pos : sc.con.subPos);
-							case _:
-							}
-						}
-					case _:
-				}
-				// The default converts and reports first so a missing constructor at this switch is the
-				// counter-example, not a deeper unmatched constant inside a case branch. A case branch that
-				// fails to convert (a guard whose fall-through is unmatched) reports like a missing default. A
-				// run-time-finite subject (enum/Bool) whose cases cover every constructor drops its default at
-				// any nesting level, not only at top level; the toplevel condition governs only the Infinite
-				// no-value exhaustiveness error.
-				var droppedCompleteDefault = complete && runtimeFinite;
-				var defE = droppedCompleteDefault ? null : toTexprRec(ctx, tSwitch, withType, def, nextRec, inheritedDefault);
-				// It is the SUBJECT's finiteness that decides whether an inexhaustive match is an error,
-				// never the shape of what is missing. Bool and enums are RunTimeFinite, an enum abstract is
-				// CompileTimeFinite, a non-core abstract takes its underlying type, and everything else
-				// (Int, String, Array, anons, instances, type parameters) is Infinite. Keying on a missing
-				// NULLARY constructor instead would let a statement `switch(e) { case A: }` whose unmatched
-				// constructors all carry arguments compile clean.
-				var unmatchedEmpty = unmatched == null || unmatched.length == 0;
-				// An Infinite subject in statement position is silent, so any finite one with something
-				// unmatched reports. The finiteness is the SUBJECT's, not whether a NULLARY constructor is
-				// missing. The tree-level guards below still apply: this question is only asked when the branch
-				// produced no expression, which an inherited or branch default prevents.
-				var reportFiniteNoValue = topLevel && finiteness != FInfinite && !branchHasDefault && !unmatchedEmpty;
-				var compileTimeFiniteUnmatched = !unmatchedEmpty && finiteness == FCompileTimeFinite;
-				// Under a display request an inexhaustive match is no expression rather than an error, so the
-				// request still answers from what did type.
-				if (defE == null && !complete && (!withType.match(NoValue) || reportFiniteNoValue || compileTimeFiniteUnmatched)) {
-					// Under a display request it is the default BRANCH that is absent, which the conversion then
-					// reads as "this switch has no default" - the Switch node itself is still produced. Returning
-					// null for the whole node would reach the toplevel, where the error is unconditional, so an
-					// inexhaustive match would still fail the request it is supposed to survive.
-					if (!ctx.com.ignoreError()) reportUnmatched();
-				}
-				// Group: cases that share a decision emit one case with several values, sorted by constructor
-				// order
-				var groups:Array<{cons:Array<Con>, dt:Dt}> = [];
-				for (sc in cases) {
-					var found = null;
-					for (g in groups) if (dtEquals(g.dt, sc.dt)) { found = g; break; }
-					if (found == null) groups.push({cons: [sc.con], dt: sc.dt});
-					else found.cons.unshift(sc.con);
-				}
-				groups.sort(function(g1, g2) return Constructor.compare(g1.cons[0], g2.cons[0]));
-				var caseFailed = false;
-				var swCases:Array<TSwitchCase> = [];
-				for (g in groups) {
-					var ce = toTexprRec(ctx, tSwitch, withType, g.dt, nextRec, inheritedDefault);
-					if (ce != null) {
-						g.cons.sort(Constructor.compare);
-						swCases.push({values: [for (c in g.cons) Constructor.toTexpr(ctx, false, c)], expr: ce});
-					} else caseFailed = true;
-				}
-				if (caseFailed && !(unmatched != null && unmatched.length == 0 && !runtimeFinite)
-					&& !withType.match(NoValue)) {
-					// A case whose branch produced no expression is DROPPED and the switch is built from
-					// the rest, so the same rule applies here.
-					if (!ctx.com.ignoreError()) reportUnmatched();
-				}
-				// An enum switch dispatches on the constructor index.
-				var isNullableSubject = TypeFunctions.isExplicitNull(subject.type);
-				var swSubject = if (cases.length == 0) subject else switch (cases[0].con.kind) {
-					case ConEnum(_, _): TypeFunctions.mk(TEnumIndex(subject), basic.tint, subject.pos);
-					case ConArray(_): arrayLengthExpr(ctx, subject);
-					case _: subject;
-				};
-				// A small switch is reduced before a TSwitch is emitted: a single unconditional finite case
-				// becomes its own body; a single case with a default (or in a no-value context) becomes an
-				// if, fusing a nested if that shares the default with &&; two bool cases become an if on
-				// the subject.
-				//
-				// The single-case arm is skipped on Java. There a one-case switch stays a TSwitch, which
-				// lets
-				// the JVM generator recognize an all-constant-string switch and emit the hashCode-based
-				// JvmMethod.stringSwitch; lowered to an if, it would compare through TexprToJvm.doCompare
-				// and
-				// call Jvm.stringCompare.
-				var single = swCases.length == 1 && swCases[0].values.length == 1;
-				var reduced:Null<TExpr> = null;
-				if (swCases.length == 1 && defE == null && complete && runtimeFinite && !isNullableSubject) {
-					var b = swCases[0].expr;
-					reduced = TypeFunctions.mk(b.expr, tSwitch, b.pos);
-				} else if (single && (defE != null || withType.match(NoValue)) && ctx.com.platform != Java) {
-					var e1 = swCases[0].values[0];
-					var e2 = swCases[0].expr;
-					var eOp = TypeFunctions.mk(TBinop(OpEq, swSubject, e1), basic.tbool, swSubject.pos);
-					reduced = switch (e2.expr) {
-						case TIf(eOp2, e3, edef2) if (defE != null && edef2 != null && edef2 == defE):
-							var eand = TypeFunctions.mk(TBinop(OpBoolAnd, eOp, eOp2), basic.tbool, Position.union(eOp.pos, eOp2.pos));
-							TypeFunctions.mk(TIf(eand, e3, defE), tSwitch, dt.pos);
-						case _:
-							TypeFunctions.mk(TIf(eOp, e2, defE), tSwitch, dt.pos);
-					};
-				} else if (defE == null && swCases.length == 2 && swCases[0].values.length == 1 && swCases[1].values.length == 1) {
-					inline function boolOf(e:TExpr):Null<Bool> return switch (e.expr) { case TConst(TBool(b)): b; case _: null; };
-					var b0 = boolOf(swCases[0].values[0]), b1 = boolOf(swCases[1].values[0]);
-					if (b0 == true && b1 == false)
-						reduced = TypeFunctions.mk(TIf(swSubject, swCases[0].expr, swCases[1].expr), tSwitch, dt.pos);
-					else if (b0 == false && b1 == true)
-						reduced = TypeFunctions.mk(TIf(swSubject, swCases[1].expr, swCases[0].expr), tSwitch, dt.pos);
-				}
-				if (reduced != null) reduced else {
-					// A FINITE COMPLETE switch whose default was dropped marks its subject @:exhaustive so the
-					// init checker credits assignments made in every branch. This covers RunTimeFinite (enums,
-					// Bool) and CompileTimeFinite (a complete enum-abstract switch, whose default the conversion
-					// drops the same way). A merely default-less switch (a String subject falling through) must
-					// not be marked: downstream analysis would treat it as always-terminating and drop the
-					// fall-through code.
-					var compileTimeFinite = complete && finiteness == FCompileTimeFinite;
-					if ((droppedCompleteDefault || compileTimeFinite) && defE == null)
-						swSubject = TypeFunctions.mk(TMeta({name: ":exhaustive", params: [], pos: dt.pos}, swSubject), swSubject.type, swSubject.pos);
-					TypeFunctions.mk(TSwitch(swSubject, swCases, defE), tSwitch, dt.pos);
-				}
+				convertSwitch(rec, params, dt, subject, cases, def);
 			case Guard(e, dt1, dt2):
-				var eThen = toTexprRec(ctx, tSwitch, withType, dt1, rec, hasDefault);
+				var eThen = convert(rec, params, dt1);
 				if (eThen == null) null else {
-					var eElse = toTexprRec(ctx, tSwitch, withType, dt2, rec, hasDefault);
+					var eElse = convert(rec, params, dt2);
 					if (eElse != null) TypeFunctions.mk(TIf(e, eThen, eElse), tSwitch, Position.union(eThen.pos, eElse.pos));
-					else if (withType.match(NoValue) && (rec.match(DRToplevel) || rec.match(DRAfterSwitch)))
+					// A guard directly in the outer switch may fall through where no value is asked for.
+					else if (withType.match(NoValue) && !rec.match(DRDeep))
 						TypeFunctions.mk(TIf(e, eThen, null), basic.tvoid, Position.union(e.pos, eThen.pos));
 					else null;
 				}
 			case GuardNull(e, dt1, dt2):
-				var topLevel = rec.match(DRToplevel);
-				// A GuardNull ABSORBS the run of GuardNull/Guard nodes under its success branch whose failure
-				// tree is the same node (dt index equality, and hxc hashconses, so object identity), folding
-				// their conditions into one left-associated && chain: `case FVar(_, null) if (a && b):` emits
-				// `if (x == null && a && b)` rather than nesting the guard inside the null test. The analyzer
-				// then binds that chain to a bool temp.
-				var conds:Array<TExpr> = [];
-				var dtWalk = dt1;
-				var walking = true;
-				while (walking) switch (dtWalk.t) {
-					case GuardNull(e2, d1, d3) if (d3 == dt2):
-						var eNull2 = TypeFunctions.mk(TConst(TNull), e2.type, e2.pos);
-						conds.push(TypeFunctions.mk(TBinop(OpEq, e2, eNull2), basic.tbool, e2.pos));
-						dtWalk = d1;
-					case Guard(e2, d1, d3) if (d3 == dt2):
-						conds.push(e2);
-						dtWalk = d1;
-					case _:
-						walking = false;
-				}
-				dt1 = dtWalk;
-				var eThen = toTexprRec(ctx, tSwitch, withType, dt1, rec, hasDefault);
-				var eElse = toTexprRec(ctx, tSwitch, withType, dt2, rec, hasDefault);
-				inline function mkCond():TExpr {
-					var eNull = TypeFunctions.mk(TConst(TNull), e.type, e.pos);
-					var cond = TypeFunctions.mk(TBinop(OpEq, e, eNull), basic.tbool, e.pos);
-					for (c in conds)
-						cond = TypeFunctions.mk(TBinop(OpBoolAnd, cond, c), basic.tbool, Position.union(cond.pos, c.pos));
-					return cond;
-				}
-				if (eThen == null) {
-					// The same rule, standing a null in for the branch that did not type.
-					if (topLevel || withType.match(NoValue)) eElse
-					else if (ctx.com.ignoreErrors) TypeFunctions.mk(TConst(TNull), Typer.spawnMonomorph(ctx, e.pos), dt2.pos)
-					else throw new TypingError("Unmatched patterns: null", e.pos);
-				} else if (eElse == null) {
-					if (topLevel || withType.match(NoValue)) {
-						// GuardNull without an else: the TIf is positioned at eThen.pos alone
-						TypeFunctions.mk(TIf(mkCond(), eThen, null), basic.tvoid, eThen.pos);
-					} else if (ctx.com.ignoreErrors) TypeFunctions.mk(TConst(TNull), Typer.spawnMonomorph(ctx, e.pos), dt1.pos)
-					else throw new TypingError("Unmatched patterns: _", e.pos);
-				} else {
-					// GuardNull with both branches: the union of eThen.pos and eElse.pos (the branch
-					// EXPRESSIONS, i.e. the case bodies), not the dt span
-					TypeFunctions.mk(TIf(mkCond(), eThen, eElse), tSwitch, Position.union(eThen.pos, eElse.pos));
-				}
+				convertGuardNull(rec, params, dt, e, dt1, dt2);
 			case Bind(bl, dt2):
 				if (dbgMatch)
 					for (b in bl) Sys.println("[match-bind] " + b.v.name + " kind=" + Std.string(b.v.kind) + " at " + b.p.file + ":" + hxc.ast.Position.lineNumber(b.p));
 				for (b in bl) vLookup.set(b.v.id, b.e);
-				var inner = toTexprRec(ctx, tSwitch, withType, dt2, rec, hasDefault);
+				var inner = convert(rec, params, dt2);
 				if (inner == null) null else {
 					var el = [for (b in bl) TypeFunctions.mk(TVarExpr(b.v, b.e), basic.tvoid, b.p)];
 					el.push(inner);
@@ -2253,6 +1979,134 @@ class TexprConverter {
 		};
 		dt.texpr = e;
 		return e;
+	}
+
+	function convertGuardNull(rec:DtRecursion, params:TParams, dt:Dt, e:TExpr, dt1:Dt, dt2:Dt):Null<TExpr> {
+		var topLevel = rec.match(DRToplevel);
+		inline function isNull(e:TExpr):TExpr
+			return TypeFunctions.mk(TBinop(OpEq, e, TypeFunctions.mk(TConst(TNull), e.type, e.pos)), ctx.com.basic.tbool, e.pos);
+		// A GuardNull ABSORBS the run of GuardNull/Guard nodes under its success branch whose failure
+		// tree is the same node (dt index equality, and hxc hashconses, so object identity), folding
+		// their conditions into one left-associated && chain: `case FVar(_, null) if (a && b):` emits
+		// `if (x == null && a && b)` rather than nesting the guard inside the null test. The analyzer
+		// then binds that chain to a bool temp.
+		var cond = isNull(e);
+		function and(c:TExpr)
+			cond = TypeFunctions.mk(TBinop(OpBoolAnd, cond, c), ctx.com.basic.tbool, Position.union(cond.pos, c.pos));
+		var walking = true;
+		while (walking) switch (dt1.t) {
+			case GuardNull(e2, d1, d3) if (d3 == dt2):
+				and(isNull(e2));
+				dt1 = d1;
+			case Guard(e2, d1, d3) if (d3 == dt2):
+				and(e2);
+				dt1 = d1;
+			case _:
+				walking = false;
+		}
+		var eThen = convert(rec, params, dt1);
+		if (eThen == null) {
+			if (topLevel) return convert(rec, params, dt2);
+			// Under a display request a null stands in for the branch that did not type.
+			if (ctx.com.ignoreError()) return TypeFunctions.mk(TConst(TNull), Typer.spawnMonomorph(ctx, e.pos), dt2.pos);
+			return reportNotExhaustive(e, [Constructor.make(ConConst(TNull), dt.pos)]);
+		}
+		var eElse = convert(rec, params, dt2);
+		if (eElse != null)
+			// The union of the branch EXPRESSIONS' positions, i.e. the case bodies, not the dt span
+			return TypeFunctions.mk(TIf(cond, eThen, eElse), tSwitch, Position.union(eThen.pos, eElse.pos));
+		return topLevel ? TypeFunctions.mk(TIf(cond, eThen, null), tSwitch, eThen.pos) : reportNotExhaustive(e, []);
+	}
+
+	function convertSwitch(rec:DtRecursion, params:TParams, dt:Dt, subject:TExpr, cases:Array<SwitchCaseDt>, def:Dt):Null<TExpr> {
+		var basic = ctx.com.basic;
+		var topLevel = rec.match(DRToplevel);
+		var nextRec = topLevel ? DRAfterSwitch : DRDeep;
+		var all = allCtors(subject, cases);
+		var finiteness = all.finiteness;
+		var unmatched = [for (con in all.unmatched) if (unifyConstructor(params, subject.type, con) != null) con];
+		// A branch without an expression is one that matches nothing: a value has to cover it, and a
+		// statement too, unless it is the outer switch and its subject can take any number of values.
+		function branch(params:TParams, dt:Dt):Null<TExpr> {
+			var e = convert(nextRec, params, dt);
+			if (e != null) return e;
+			if (withType.match(NoValue) && finiteness == FInfinite && topLevel) return null;
+			if (finiteness == FCompileTimeFinite && unmatched.length == 0) return null;
+			// Under a display request an inexhaustive match is no expression rather than an error, so the
+			// request still answers from what did type.
+			if (ctx.com.ignoreError()) return null;
+			return reportNotExhaustive(subject, unmatched);
+		}
+		// Group: cases that share a decision emit one case with several values, sorted by constructor
+		// order. A constructor that can not make the subject's type has no case.
+		var groups:Array<{cons:Array<Con>, dt:Dt, params:TParams}> = [];
+		for (sc in cases) {
+			var conParams = unifyConstructor(params, subject.type, sc.con);
+			if (conParams == null) continue;
+			var found = null;
+			for (g in groups) if (g.dt == sc.dt || DtEquality.kindEquals(g.dt.t, sc.dt.t)) { found = g; break; }
+			if (found == null) groups.push({cons: [sc.con], dt: sc.dt, params: conParams});
+			else {
+				found.cons.unshift(sc.con);
+				found.params = conParams;
+			}
+		}
+		groups.sort(function(g1, g2) return Constructor.compare(g1.cons[0], g2.cons[0]));
+		// The default converts and reports first, so a missing constructor at this switch is the
+		// counter-example, not a deeper unmatched constant inside a case branch. Only a subject that is
+		// finite at run time (an enum or Bool) can drop it: a value of an enum abstract can be out of range.
+		var defE = unmatched.length == 0 && finiteness == FRunTimeFinite ? null : branch(params, def);
+		var swCases:Array<TSwitchCase> = [];
+		for (g in groups) {
+			var ce = branch(g.params, g.dt);
+			if (ce == null) continue;
+			g.cons.sort(Constructor.compare);
+			swCases.push({values: [for (c in g.cons) Constructor.toTexpr(ctx, false, c)], expr: ce});
+		}
+		// An enum switch dispatches on the constructor index, an array pattern on the length.
+		var swSubject = switch (all.kind) {
+			case SKValue: subject;
+			case SKEnum: TypeFunctions.mk(TEnumIndex(subject), basic.tint, subject.pos);
+			case SKLength: arrayLengthExpr(ctx, subject);
+		};
+		// A small switch is reduced before a TSwitch is emitted: a single unconditional finite case
+		// becomes its own body; a single case with a default (or in a no-value context) becomes an
+		// if, fusing a nested if that shares the default with &&; two bool cases become an if on
+		// the subject.
+		//
+		// The single-case arm is skipped on Java. There a one-case switch stays a TSwitch, which lets
+		// the JVM generator recognize an all-constant-string switch and emit the hashCode-based
+		// JvmMethod.stringSwitch; lowered to an if, it would compare through TexprToJvm.doCompare and
+		// call Jvm.stringCompare.
+		if (swCases.length == 1 && defE == null && finiteness == FRunTimeFinite && !TypeFunctions.isExplicitNull(subject.type)) {
+			var b = swCases[0].expr;
+			return TypeFunctions.mk(b.expr, tSwitch, b.pos);
+		}
+		if (swCases.length == 1 && swCases[0].values.length == 1 && (defE != null || withType.match(NoValue)) && ctx.com.platform != Java) {
+			var e2 = swCases[0].expr;
+			var eOp = TypeFunctions.mk(TBinop(OpEq, swSubject, swCases[0].values[0]), basic.tbool, swSubject.pos);
+			return switch (e2.expr) {
+				case TIf(eOp2, e3, edef2) if (defE != null && edef2 == defE):
+					var eand = TypeFunctions.mk(TBinop(OpBoolAnd, eOp, eOp2), basic.tbool, Position.union(eOp.pos, eOp2.pos));
+					TypeFunctions.mk(TIf(eand, e3, defE), tSwitch, dt.pos);
+				case _:
+					TypeFunctions.mk(TIf(eOp, e2, defE), tSwitch, dt.pos);
+			};
+		}
+		if (defE == null) switch [for (c in swCases) for (v in c.values) v.expr] {
+			case [TConst(TBool(true)), TConst(TBool(false))] if (swCases.length == 2):
+				return TypeFunctions.mk(TIf(swSubject, swCases[0].expr, swCases[1].expr), tSwitch, dt.pos);
+			case [TConst(TBool(false)), TConst(TBool(true))] if (swCases.length == 2):
+				return TypeFunctions.mk(TIf(swSubject, swCases[1].expr, swCases[0].expr), tSwitch, dt.pos);
+			case _:
+		}
+		// A finite switch without a default marks its subject @:exhaustive so the init checker credits
+		// assignments made in every branch. A merely default-less switch (a String subject falling
+		// through) must not be marked: downstream analysis would treat it as always-terminating and drop
+		// the fall-through code.
+		if (finiteness != FInfinite && defE == null)
+			swSubject = TypeFunctions.mk(TMeta({name: ":exhaustive", params: [], pos: dt.pos}, swSubject), swSubject.type, swSubject.pos);
+		return TypeFunctions.mk(TSwitch(swSubject, swCases, defE), tSwitch, dt.pos);
 	}
 }
 

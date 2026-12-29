@@ -51,3 +51,35 @@ P.hx:13: 0.5,0.5
 P.hx:15: 20 C
 P.hx:16: [0.5,0.25]
 P.hx:18: [[0.5],[0.01,0.02]]
+
+# A constructor is possible when its result unifies with the subject's type, and Req<Int> unifies with
+# Req<Dynamic>, so the default is still needed.
+--- switch-on-an-enum-of-dynamic-keeps-its-default
+enum Req<T> { Name:Req<String>; Age:Req<Int>; }
+enum G<T> { A:G<Array<Int>>; B<X>(x:X):G<Array<X>>; }
+class P {
+	static function ask(r:Req<Dynamic>):Dynamic return switch (r) { case Name: "bob"; default: 7; };
+	static function g(v:G<Array<Int>>) return switch (v) { case A: "a"; default: "d"; };
+	static function main() {
+		trace(ask(Name), ask(Age));
+		trace(g(A), g(B(1)));
+	}
+}
+===
+P.hx:7: bob,7
+P.hx:8: a,d
+
+--- tuple-values-keep-their-own-types
+enum V<T> { I(i:Int):V<Int>; S(s:String):V<String>; }
+class P {
+	static function f(v:V<Dynamic>, o:haxe.ds.Option<Dynamic>) return switch [v, o] {
+		case [I(_), Some("a")]: "first";
+		case [I(_), Some(x)]: "second " + x;
+		case _: "other";
+	}
+	static function main() {
+		trace(f(I(1), Some("a")), f(I(1), Some("b")), f(I(1), None), f(S("x"), Some("a")));
+	}
+}
+===
+P.hx:9: first,second b,other,other
