@@ -1837,21 +1837,9 @@ class Calls {
 		for (t in tl) loop(t);
 	}
 
-	// A generic local function stores its type params on its TVar (extra); a call gives each a fresh
-	// monomorph so the arguments can bind them.
-	static function monomorphizeLocalParams(ctx:TyperContext, ce:TExpr):TExpr {
-		return switch (ce.expr) {
-			case TLocal(v) if (v.extra != null && v.extra.params.length > 0):
-				var monos:TParams = TypeUnification.spawnConstrainedMonos(function(t) return t, v.extra.params);
-				TypeFunctions.mk(ce.expr, TypeFunctions.applyParams(v.extra.params, monos, ce.type), ce.pos);
-			case _: ce;
-		};
-	}
-
 	// `loop` recurses on the callee's type (a @:callable abstract goes on to its underlying type) and
 	// never touches the callee expression itself.
-	static function callExpr(ctx:TyperContext, ce0:TExpr, el:Array<Expr>, p:Position, forceInline = false, forcePos:Null<Position> = null, ?calleeType:T):TExpr {
-		var ce = calleeType != null ? ce0 : monomorphizeLocalParams(ctx, ce0);
+	static function callExpr(ctx:TyperContext, ce:TExpr, el:Array<Expr>, p:Position, forceInline = false, forcePos:Null<Position> = null, ?calleeType:T):TExpr {
 		return switch (TypeFunctions.follow(calleeType != null ? calleeType : ce.type)) {
 			case TFun(sig):
 				var r = unifyCallArgs(ctx, el, sig.args, sig.ret, p);

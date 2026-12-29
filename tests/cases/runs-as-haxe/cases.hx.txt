@@ -285,3 +285,15 @@ class B extends A { override function match(x:Int):Bool return !super.match(x); 
 class P { static function main() trace(new B().match(1), new B().match(2)); }
 ===
 P.hx:3: false,true
+
+# Each use of a generic local function has type parameters of its own, a use as a value too.
+--- generic-local-function-as-a-value
+class P {
+	static function main() {
+		function id<T>(x:T):T return x;
+		var f:Int->Int = id;
+		trace([1].map(id), ["a"].map(id), f(3), id("b"));
+	}
+}
+===
+P.hx:5: [1],[a],3,b

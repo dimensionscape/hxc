@@ -5200,7 +5200,13 @@ class Typer {
 					}
 				case _:
 			}
-			return AKExpr(TexprTools.makeLocal(v, p));
+			var local = TexprTools.makeLocal(v, p);
+			// A generic local function has its type parameters on the variable: each use of the name gives them
+			// fresh monomorphs, a use as a value too.
+			if (v.extra != null && v.extra.params.length > 0)
+				local.type = TypeFunctions.applyParams(v.extra.params,
+					TypeUnification.spawnConstrainedMonos(function(t) return t, v.extra.params), v.type);
+			return AKExpr(local);
 		}
 		switch (i) {
 			case "null":
