@@ -1028,10 +1028,10 @@ class Calls {
 
 	// Calling a sibling impl method that reassigns `this` from a non inline context spreads the
 	// modification illegally; an allowed context inherits the flag instead.
-	static function checkModifiesThis(ctx:TyperContext, se:StaticExtensionAccess, p:Position):Void {
-		var host = try FieldAccessTools.getHostClassRaise(se.access.host) catch (_:Dynamic) null;
+	static function checkModifiesThis(ctx:TyperContext, fa:FieldAccess, receiver:TExpr, p:Position):Void {
+		var host = try FieldAccessTools.getHostClassRaise(fa.host) catch (_:Dynamic) null;
 		if (host == null) return;
-		checkModifiesThisDirect(ctx, host, se.access.field, se.thisExpr, p);
+		checkModifiesThisDirect(ctx, host, fa.field, receiver, p);
 	}
 
 	public static function checkModifiesThisDirect(ctx:TyperContext, host:TClass, f:TClassField, receiver:TExpr, p:Position):Void {
@@ -1071,66 +1071,19 @@ class Calls {
 			case AKUsingField(se) if (hxc.eval.EvalMacro.isMacroField(se.access.field)):
 				hxc.eval.EvalMacro.run(ctx, se.access, [typedExprToSyntax(ctx, se.thisExpr)].concat(el), withType, p);
 			case AKUsingField(se):
-				// Static-extension / abstract impl call: the receiver is the first argument. A generic
-				// method specializes here like a plain field call does.
-				checkModifiesThis(ctx, se, p);
-				checkAbstractCallWrite(ctx, se.thisExpr, se.access, p);
-				var mono = monomorphizeParamsWith(ctx, se.access.field, callFieldExpr(ctx, se.access), se.access);
-				var ce = mono.expr;
-				switch (TypeFunctions.follow(ce.type)) {
-					case TFun(sig) if (sig.args.length > 0):
-						// The receiver unifies against the first parameter before the syntactic args, so a method
-						// type param binds from the receiver, not from a later lambda argument. An abstract impl
-						// receiver unifies as the applied underlying type, except _new. A @:multiType receiver goes
-						// through the abstract cast and replaces the receiver expression.
-						var recvThis = se.thisExpr;
-						// The field is called with the receiver typed, so the call attempt covers the
-						// receiver and the
-						// arguments alike, and a single candidate's error is swallowed when errors are
-						// ignored.
-						var r = null;
-						try {
-							function isMultiType(t:T):Bool
-								return switch (TypeFunctions.follow(t)) {
-									case TAbstract(a, _): TypeFunctions.hasMeta(":multiType", a.meta);
-									case _: false;
-								}
-							switch (se.access.host) {
-								case FHAbstract(a, atl, _) if (se.access.field.name != "_new"):
-									try {
-										hxc.core.TypeUnification.unifyDefault(TypeFunctions.applyParams(a.params, atl, a.thisType), sig.args[0].t);
-									} catch (ue:hxc.core.TypeUnification.UnifyError) {
-										throw new TypingError(hxc.core.TPrinting.betterErrorMessage(ue.errors), recvThis.pos);
-									}
-								case _ if (isMultiType(recvThis.type) || isMultiType(sig.args[0].t)):
-									// castOrUnifyRaise when a multi-type abstract is involved.
-									recvThis = Typer.castOrUnifyRaise(ctx, sig.args[0].t, recvThis, recvThis.pos);
-								case _:
-									try {
-										hxc.core.TypeUnification.unifyDefault(recvThis.type, sig.args[0].t);
-									} catch (ue:hxc.core.TypeUnification.UnifyError) {
-										throw new TypingError(hxc.core.TPrinting.betterErrorMessage(ue.errors), recvThis.pos);
-									}
-							}
-							r = unifyCallArgs(ctx, el, sig.args.slice(1), sig.ret, p, padsInline(ctx, se.access, forceInline));
-						} catch (e:haxe.Exception) {
-							if (!(Std.isOfType(e, TypingError) || Std.isOfType(e, UnifyError))
-								|| se.access.field.overloads.length > 0 || !ctx.com.ignoreError()) throw e;
-							return failFun(se.access, p);
-						}
-						var faCall = genericFieldAccess(ctx, se.access, se.access.field, mono.monos, ce.type, p, withType);
-						if (faCall != se.access) ce = FieldAccessTools.getFieldExpr(faCall, FCall);
-						var ret = switch (TypeFunctions.follow(ce.type)) { case TFun(sig2): sig2.ret; case _: sig.ret; };
-						var call = makeCall(ctx, ce, [recvThis].concat(r.el), ret, p, forceInline, forcePos);
-						// With transforms off an abstract's XXXImpl.field(this, args) reads back as
-						// this.field(args),
-						// the field typed Dynamic.
-						switch [se.access.host, call.expr] {
-							case [FHAbstract(_, _, _), TCall(fe = {expr: TField(_, name)}, args)] if (!ctx.allowTransform && args.length > 0):
-								TypeFunctions.mk(TCall(TypeFunctions.mk(TField(args[0], name), TypeFunctions.tDynamic, fe.pos), args.slice(1)), call.type, call.pos);
-							case _: call;
-						}
-					case _: throw new TypingError("Static-extension target is not a function", p);
+				// Static-extension / abstract impl call: the receiver is the first argument, already typed, and
+				// the field is chosen among its overloads like that of any other call.
+				var fc = unifyFieldCall(ctx, se.access, el, p, withType, forceInline, forcePos, [se.thisExpr]);
+				var fa = FieldAccessTools.create(se.access.on, fc.cf, se.access.host, se.access.isInline, se.access.pos);
+				checkModifiesThis(ctx, fa, se.thisExpr, p);
+				checkAbstractCallWrite(ctx, se.thisExpr, fa, p);
+				var call = fc.call();
+				// With transforms off an abstract's XXXImpl.field(this, args) reads back as this.field(args),
+				// the field typed Dynamic.
+				switch [fa.host, call.expr] {
+					case [FHAbstract(_, _, _), TCall(fe = {expr: TField(_, name)}, args)] if (!ctx.allowTransform && args.length > 0):
+						TypeFunctions.mk(TCall(TypeFunctions.mk(TField(args[0], name), TypeFunctions.tDynamic, fe.pos), args.slice(1)), call.type, call.pos);
+					case _: call;
 				}
 			case AKNo(_, pp): throw new TypingError("This expression cannot be called", pp);
 			case AKAccessor(_):

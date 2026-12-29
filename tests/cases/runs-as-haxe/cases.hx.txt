@@ -83,3 +83,31 @@ class P {
 }
 ===
 P.hx:9: first,second b,other,other
+
+# A call with a receiver as its first argument has every overload up for choice.
+--- overload-on-an-abstract
+abstract Meter(Float) {
+	public function new(v) this = v;
+	public overload extern inline function add(x:Float):String return "float";
+	public overload extern inline function add(x:Int):String return "int";
+	public overload extern inline function add(x:String):String return "string";
+}
+class P {
+	static function main() trace(new Meter(1).add(2), new Meter(1).add(2.5), new Meter(1).add("a"));
+}
+===
+P.hx:8: int,float,string
+
+--- overload-among-static-extensions
+using P.Tools;
+class Tools {
+	public static overload extern inline function show(s:String, f:Float):String return "float " + f;
+	public static overload extern inline function show(s:String, i:Int):String return "int " + i;
+	public static overload extern inline function show(s:String, i:String):String return "string " + i;
+	public static overload extern inline function show(s:Array<Int>, i:String):String return "array " + i;
+}
+class P {
+	static function main() trace("a".show(1), "a".show(1.5), "a".show("b"), [1].show("b"));
+}
+===
+P.hx:9: int 1,float 1.5,string b,array b
