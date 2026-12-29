@@ -374,3 +374,51 @@ class P {
 ===
 P.hx:10: a,b2,3,4,-1,5
 P.hx:11: one,null,other
+
+# Each `overload` with an operator is an operator of its own, not the first one again.
+--- overloads-with-a-call-operator
+abstract F(Int) {
+	public function new(v) this = v;
+	@:op(a()) public overload extern inline function call(i:Int):String return "int " + i;
+	@:op(a()) public overload extern inline function call(s:String):String return "text " + s;
+	@:op(a()) public overload extern inline function call(l:Array<Int>):String return "list " + l;
+}
+abstract G(Int) {
+	public function new(v) this = v;
+	@:op(a()) public function first(b:Bool):String return "bool " + b;
+	@:op(a()) public overload extern inline function call(i:Int):String return "int " + i;
+	@:op(a()) public overload extern inline function call(s:String):String return "text " + s;
+}
+class P {
+	static function main() {
+		var f = new F(1), g = new G(1);
+		trace(f(1), f("a"), f([1]), f.call(2), f.call("b"));
+		trace(g(true), g(1), g("a"));
+	}
+}
+===
+P.hx:16: int 1,text a,list [1],int 2,text b
+P.hx:17: bool true,int 1,text a
+
+--- overloads-with-other-operators
+abstract F(Int) {
+	public function new(v) this = v;
+	@:op(A + B) public overload extern inline function plus(i:Int):String return "int " + i;
+	@:op(A + B) public overload extern inline function plus(s:String):String return "text " + s;
+	@:op(A + B) public static overload extern inline function sum(a:F, b:Bool):String return "bool " + b;
+	@:op(A + B) public static overload extern inline function sum(a:F, l:Array<Int>):String return "list " + l;
+	@:op(-A) public overload extern inline function minus():String return "negated";
+	@:op(A - B) public overload extern inline function minus(i:Int):String return "less " + i;
+	@:arrayAccess public overload extern inline function at(i:Int):String return "at " + i;
+	@:arrayAccess public overload extern inline function at(s:String):String return "named " + s;
+}
+class P {
+	static function main() {
+		var f = new F(1);
+		trace(f + 1, f + "a", f + true, f + [1]);
+		trace(-f, f - 1, f[1], f["a"]);
+	}
+}
+===
+P.hx:15: int 1,text a,bool true,list [1]
+P.hx:16: negated,less 1,at 1,named a

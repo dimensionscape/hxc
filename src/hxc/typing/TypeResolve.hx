@@ -1727,8 +1727,12 @@ class TypeResolve {
 				seen++;
 			}
 			// A member field promoted to a static under a different name, or one this class never
-			// registered, still falls back to the by-name lookup.
-			if (cf == null) cf = abstractImplField(c, fname);
+			// registered, still falls back to the by-name lookup. An `overload` is found by its place among
+			// the first one's overloads, where the latest declared comes first.
+			if (cf == null) {
+				cf = abstractImplField(c, fname);
+				if (cf != null && occ > 0 && cf.overloads.length >= occ) cf = cf.overloads[cf.overloads.length - occ];
+			}
 			if (cf == null) continue;
 			// The operand type the @:op and @:resolve checks compare against. A field declared without
 			// `static`
@@ -1822,11 +1826,12 @@ class TypeResolve {
 							if (isMacroField) ctx.addDiagnostic("Invalid modifier: macro on operator function", cff.cffPos);
 							a.unops.push({op: op, flag: flag, cf: cf});
 						// `@:op(a)` call overload. The first method
-						// becomes `call`; later ones are prepended as overloads of that field.
+						// becomes `call`; later ones are prepended as overloads of that field, unless they are
+						// `overload`s of it, which are there already.
 						case ECall(_, _):
 							if (a.call == null)
 								a.call = cf;
-							else
+							else if (!a.call.overloads.contains(cf))
 								a.call.overloads.unshift(cf);
 						case EField(_, _, _):
 							// Reported at pos - the whole field - not at the @:op argument, so a duplicate points at the
