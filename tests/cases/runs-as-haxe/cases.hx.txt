@@ -236,3 +236,18 @@ class P {
 ===
 P.hx:4: f
 P.hx:7: 2,2
+
+# The cost of unrolling this loop does not fit an Int: it stays a loop.
+--- loop-over-a-very-long-range
+class P {
+	static function main() {
+		for (i in -1...2147483647) {
+			trace(i);
+			if (i == 1) return;
+		}
+	}
+}
+===
+P.hx:4: -1
+P.hx:4: 0
+P.hx:4: 1

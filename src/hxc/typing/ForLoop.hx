@@ -176,7 +176,8 @@ class ForLoopFaithful {
 		if (weight == null) return false;
 		var maxCost = Std.parseInt(ctx.com.defines.rawDefinedValueSafe("loop_unroll_max_cost", "250"));
 		if (maxCost == null) maxCost = 250;
-		return i * weight <= maxCost;
+		// The cost of a long range does not fit an Int, and the length of the longest one is negative.
+		return i >= 0 && i <= maxCost / weight;
 	}
 
 	// A class iterator with an inline hasNext lowers to var tmp = it; while (tmp.hasNext()) {
