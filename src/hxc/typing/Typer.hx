@@ -5526,8 +5526,7 @@ class Typer {
 
 	// A bare identifier that an import binds to a static or to an enum constructor: the import of that field
 	// (`import M.field`), the wildcard over a type (`import M.*`) or the import of a module with statics of
-	// its own. ModuleLoader.bindImport fills the one table of them. Abstract members (CfImpl, which need
-	// `this`) are not importable unqualified.
+	// its own. ModuleLoader.bindImport fills the one table of them.
 	static function resolveImportedStatic(ctx:TyperContext, i:String, p:Position, mode:AccessMode):Null<AccessKind> {
 		var m = ctx.com.currentModule;
 		if (m == null) return null;
@@ -5546,8 +5545,13 @@ class Typer {
 					if (cf != null) return Fields.fieldAccess(ctx, mode, cf, FHStatic(c), TexprTools.makeTypeExpr(TClassDecl(c), p), p);
 				case TAbstractDecl(a) if (a.impl != null):
 					var cf = a.impl.statics.get(g.field);
-					if (cf != null && !TypeFunctions.hasClassFieldFlag(cf, CfImpl))
+					if (cf != null) {
+						// A value of an enum abstract is a static of it. A function that needs `this` is found too,
+						// and refused.
+						if (TypeFunctions.hasClassFieldFlag(cf, CfImpl) && !TypeFunctions.hasClassFieldFlag(cf, CfEnum))
+							ctx.com.addDiagnostic("Cannot access non-static abstract field statically", p);
 						return Fields.fieldAccess(ctx, mode, cf, FHStatic(a.impl), TexprTools.makeTypeExpr(TClassDecl(a.impl), p), p);
+					}
 				case TEnumDecl(en) if (en.constrs.exists(g.field)):
 					return Fields.enumConstructor(ctx, en, TexprTools.makeTypeExpr(TEnumDecl(en), p), g.field, p);
 				case TTypeDecl(td):

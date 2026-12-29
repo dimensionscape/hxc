@@ -422,3 +422,17 @@ class P {
 ===
 P.hx:15: int 1,text a,bool true,list [1]
 P.hx:16: negated,less 1,at 1,named a
+
+# An enum abstract's values are statics of it, so an import brings them in by name.
+--- import-the-values-of-an-enum-abstract
+import Level.*;
+import Level.High as Top;
+class P {
+	static function main() {
+		trace(Low, High.text(), Top, steps, next(Low));
+		trace(switch (next(High)) { case Low: "low"; case High: "high"; });
+	}
+}
+===
+P.hx:5: 1,level 2,2,3,2
+P.hx:6: low
