@@ -1,0 +1,24 @@
+# Programs that compile without an error and print something: each === block is what Haxe 4.3.7 prints.
+# A wrong choice of the typer shows here as another result, not as a message. The modules in fixture/
+# are what the import cases import.
+
+# The switch on a structure's field stands where the switch on the structure stood, so a guard without
+# an else keeps its case there.
+--- switch-on-a-structure-with-a-guard
+class P {
+	static function main() {
+		var yes = Math.random() < 2;
+		var o = {x: 1};
+		switch (o) { case {x: 1} if (yes): trace("hit"); }
+		switch (o) { case {x: 1} if (!yes): trace("no"); case {x: 2}: trace("two"); }
+		switch (o) { case {x: 1} if (yes): trace("one"); case {x: 2}: trace("two"); }
+		var msg = {type: "close", n: 3};
+		switch (msg) { case {type: "close", n: n} if (n > 2): trace("close " + n); case {type: "open"}: trace("open"); }
+		switch [o] { case [{x: 1}] if (yes): trace("tuple"); }
+	}
+}
+===
+P.hx:5: hit
+P.hx:7: one
+P.hx:9: close 3
+P.hx:10: tuple

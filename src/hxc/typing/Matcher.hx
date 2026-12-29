@@ -1998,7 +1998,8 @@ class TexprConverter {
 				if (cases.length == 1) {
 					switch (cases[0].con.kind) {
 						case ConFields(_):
-							return toTexprRec(ctx, tSwitch, withType, cases[0].dt, rec == DRToplevel ? DRAfterSwitch : rec, inheritedDefault);
+							// The one case of a structure is no switch: what is below stands where the structure stood.
+							return toTexprRec(ctx, tSwitch, withType, cases[0].dt, rec, inheritedDefault);
 						case _:
 					}
 				}
