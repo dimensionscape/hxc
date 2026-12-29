@@ -297,3 +297,20 @@ class P {
 }
 ===
 P.hx:5: [1],[a],3,b
+
+# Of several call operators the one that takes the arguments is called.
+--- several-call-operators
+abstract F(Int) {
+	public function new(v) this = v;
+	@:op(a()) function none():String return "none";
+	@:op(a()) function one(i:Int):String return "int " + i;
+	@:op(a()) function two<T>(i:Int, t:T):T return t;
+}
+class P {
+	static function main() {
+		var f = new F(1);
+		trace(f(), f(2), f(2, "x"), f(2, 3) + 1);
+	}
+}
+===
+P.hx:10: none,int 2,x,4

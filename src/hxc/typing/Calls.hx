@@ -1073,16 +1073,10 @@ class Calls {
 			case AKUsingField(se) if (hxc.eval.EvalMacro.isMacroField(se.access.field)):
 				hxc.eval.EvalMacro.run(ctx, se.access, [typedExprToSyntax(ctx, se.thisExpr)].concat(el), withType, p);
 			case AKUsingField(se):
-				// Static-extension / abstract impl call: the receiver is the first argument, already typed, and
-				// the field is chosen among its overloads like that of any other call.
-				var fc = unifyFieldCall(ctx, se.access, el, p, withType, forceInline, forcePos, [se.thisExpr]);
-				var fa = FieldAccessTools.create(se.access.on, fc.cf, se.access.host, se.access.isInline, se.access.pos);
-				checkModifiesThis(ctx, fa, se.thisExpr, p);
-				checkAbstractCallWrite(ctx, se.thisExpr, fa, p);
-				var call = fc.call();
+				var call = callWithReceiver(ctx, se.access, se.thisExpr, el, withType, p, forceInline, forcePos);
 				// With transforms off an abstract's XXXImpl.field(this, args) reads back as this.field(args),
 				// the field typed Dynamic.
-				switch [fa.host, call.expr] {
+				switch [se.access.host, call.expr] {
 					case [FHAbstract(_, _, _), TCall(fe = {expr: TField(_, name)}, args)] if (!ctx.allowTransform && args.length > 0):
 						TypeFunctions.mk(TCall(TypeFunctions.mk(TField(args[0], name), TypeFunctions.tDynamic, fe.pos), args.slice(1)), call.type, call.pos);
 					case _: call;
@@ -1106,6 +1100,17 @@ class Calls {
 				// An array access on an abstract cannot be called.
 				throw new TypingError("This expression cannot be called", p);
 		};
+	}
+
+	// The call of a static extension or of an abstract's function: the receiver is the first argument, already
+	// typed, and the field is chosen among its overloads like that of any other call.
+	static function callWithReceiver(ctx:TyperContext, access:FieldAccess, receiver:TExpr, el:Array<Expr>, withType:WithType, p:Position,
+			forceInline = false, forcePos:Null<Position> = null):TExpr {
+		var fc = unifyFieldCall(ctx, access, el, p, withType, forceInline, forcePos, [receiver]);
+		var fa = FieldAccessTools.create(access.on, fc.cf, access.host, access.isInline, access.pos);
+		checkModifiesThis(ctx, fa, receiver, p);
+		checkAbstractCallWrite(ctx, receiver, fa, p);
+		return fc.call();
 	}
 
 	// The texpr-to-syntax CONVERTER (getTypedExpr, pattern rebuilding); an expression with no
@@ -1861,23 +1866,12 @@ class Calls {
 				DebugDump.selected("call", p, "dynamic function");
 				makeCall(ctx, ce, args, TypeFunctions.tDynamic, p, forceInline, forcePos);
 			case TAbstract(a, tl) if (a.call != null && a.impl != null):
-				// @:op(a()) call operator: dispatch to the impl call field with the abstract value as its
-				// first
-				// (`this`) argument.
-				// Force the call method's body so an inferred return settles from the body before this call
-				// unifies it with the expected type.
-				if (a.call.expr == null) hxc.typing.TypeFields.forceFieldBody(ctx.com, a.impl, a.call);
-				var sig = switch (TypeFunctions.follow(TypeFunctions.applyParams(a.params, tl, a.call.type))) {
-					case TFun(s) if (s.args.length >= 1): s;
-					case _: null;
-				};
-				if (sig == null) throw new TypingError("Cannot call a non-function value", p);
-				var implExpr = TexprTools.makeStaticThis(a.impl, p);
-				var fieldExpr = FieldAccessTools.getFieldExpr(FieldAccessTools.create(implExpr, a.call, FHStatic(a.impl), false, p), FCall);
-				var r = unifyCallArgs(ctx, el, sig.args.slice(1), sig.ret, p);
+				// @:op(a()): a call of the abstract's call function, or of the one of several that takes the
+				// arguments, with the value as the receiver.
+				var access = FieldAccessTools.create(TexprTools.makeStaticThis(a.impl, ce.pos), a.call, FHAbstract(a, tl, a.impl), false, ce.pos);
 				if (DebugDump.enabled("select", p))
-					DebugDump.selected("call", p, "abstract callable " + a.call.name + " -> " + DebugDump.typeString(sig.ret));
-				makeCall(ctx, fieldExpr, [ce].concat(r.el), sig.ret, p);
+					DebugDump.selected("call", p, "abstract callable " + a.call.name);
+				callWithReceiver(ctx, access, ce, el, WithTypeTools.value, p);
 			case TAbstract(a, tl) if (TypeFunctions.hasMeta(":callable", a.meta)):
 				// @:callable: calling the abstract forwards to its underlying (a function).
 				var underlying = TypeFunctions.applyParams(a.params, tl, a.thisType);
