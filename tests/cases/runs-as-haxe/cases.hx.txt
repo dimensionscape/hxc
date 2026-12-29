@@ -144,3 +144,25 @@ class P {
 }
 ===
 P.hx:11: member,baz
+
+# The body of a @:generic function is substituted as that of a @:generic class is, so a generic class it
+# names is specialized too.
+--- generic-class-in-a-generic-function
+import haxe.Constraints.Constructible;
+@:generic class Maker<T:Constructible<Void->Void>> {
+	public function new() {}
+	public function make():T return new T();
+}
+@:generic class Box<T> { public function new() {} }
+class Thing { public function new() {} }
+class P {
+	@:generic static function build<T:Constructible<Void->Void>>(c:Class<T>):T return new Maker<T>().make();
+	@:generic static function box<T>(v:T) return new Box<T>();
+	static function main() {
+		trace(Std.isOfType(build(Thing), Thing));
+		trace(Type.getClassName(Type.getClass(box(1))), Type.getClassName(Type.getClass(box("s"))));
+	}
+}
+===
+P.hx:12: true
+P.hx:13: Box_Int,Box_String

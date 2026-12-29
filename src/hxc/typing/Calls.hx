@@ -1517,24 +1517,13 @@ class Calls {
 			unifyExistingField(existing);
 			return FieldAccessTools.create(fa.on, existing, fa.host, fa.isInline, fa.pos);
 		}
-		function subst(t:T):T return substituteGenericMethodType(cf.params, params, t);
-		function finalizeField(cf2:TClassField):Void {
+		function finalizeField(cf2:TClassField, ?instanceModule:ModuleDef):Void {
 			TypeFields.forceFieldBody(ctx.com, host, cf);
 			if (cf.expr == null) {
 				ctx.com.addDiagnostic("Recursive @:generic function", callPos);
 				cf2.expr = null;
 			} else {
-				// The specialized body is cloned with genericReapplyCtx set, so cloneExpr ends every node
-				// on
-				// maybeReapplyOverloadCall. Without it a call inside the body keeps the overload it
-				// resolved to on
-				// the unspecialized parameter: in `genericMe<T>`, a call `test(t)` stays bound to
-				// test(Dynamic) even
-				// where T has become String.
-				var savedReapply = Typeload.genericReapplyCtx;
-				Typeload.genericReapplyCtx = ctx;
-				var e = Typeload.cloneExpr(cf.expr, subst, new Map());
-				Typeload.genericReapplyCtx = savedReapply;
+				var e = Typeload.cloneGenericMethodBody(ctx, cf.expr, cf.params, params, instanceModule, callPos);
 				function check(e:TExpr):Void {
 					switch (e.expr) {
 						case TNew(c, _, _) if (c.kind.match(KTypeParameter(_)) && !Typer.isGenericParameter(ctx, c)):
@@ -1575,7 +1564,7 @@ class Calls {
 					cf2 = mkCf2(cf.name);
 					c.statics.set(cf2.name, cf2);
 					c.orderedStatics.unshift(cf2);
-					finalizeField(cf2);
+					finalizeField(cf2, c.module);
 				}
 				return FieldAccessTools.create(TexprTools.makeStaticThis(c, callPos), cf2, FHStatic(c), fa.isInline, fa.pos);
 			}
@@ -1787,10 +1776,6 @@ class Calls {
 			case TMono(r): TypeUnification.close(r);
 			case _:
 		}
-	}
-
-	static function substituteGenericMethodType(cparams:TypeParams, params:TParams, t:T):T {
-		return resolveGenericMonos(TypeFunctions.applyParams(cparams, params, t));
 	}
 
 	static function resolveGenericMonos(t:T):T {

@@ -1507,10 +1507,10 @@ class Typeload {
 		return null;
 	}
 
-	static function makeGenericSubst(ctx:Context, c:TClass, params:TParams, p:Position):Array<GenericSubstEntry> {
+	static function makeGenericSubst(ctx:Context, typeParams:TypeParams, params:TParams, p:Position):Array<GenericSubstEntry> {
 		var out:Array<GenericSubstEntry> = [];
-		for (i in 0...c.params.length) {
-			var from = switch (c.params[i].type) {
+		for (i in 0...typeParams.length) {
+			var from = switch (typeParams[i].type) {
 				case TLazy(f): TypeFunctions.lazyType(f);
 				case t: t;
 			}
@@ -1522,7 +1522,7 @@ class Typeload {
 		return out;
 	}
 
-	static function genericSubstituteType(ctx:Context, c:TClass, gsubst:Array<GenericSubstEntry>, p:Position, t:T):T {
+	static function genericSubstituteType(ctx:Context, gsubst:Array<GenericSubstEntry>, p:Position, t:T):T {
 		// An untouched subtree keeps its PHYSICAL node: a cloned signature's own method type parameters
 		// must stay identical to their type so a call site's applyParams still matches them (it
 		// compares
@@ -1630,7 +1630,7 @@ class Typeload {
 				}
 			}
 		}
-		var subst = function(t:T) return genericSubstituteType(ctx, c, gsubst2, f.pos, t);
+		var subst = function(t:T) return genericSubstituteType(ctx, gsubst2, f.pos, t);
 		// Constraints substitute only after the full substitution list is built.
 		for (tp in newParams) switch (TypeFunctions.follow(tp.type)) {
 			case TInst(pc2, _):
@@ -1703,6 +1703,38 @@ class Typeload {
 		lazyFields.push(cf);
 		cf.overloads = [for (o in f.overloads) cloneField(ctx, c, gsubst, o, lazyFields)];
 		return cf;
+	}
+
+	// The body of a @:generic method for one set of type arguments. It is substituted as the body of a
+	// generic class is, so a generic class that it names with the method's own parameters is specialized
+	// too. `instanceModule` is the module of the class made for the specialization, if there is one.
+	public static function cloneGenericMethodBody(ctx:TyperContext, body:TExpr, typeParams:TypeParams, params:TParams,
+			instanceModule:Null<hxc.core.Type.ModuleDef>, p:Position):TExpr {
+		var gsubst = makeGenericSubst(ctx.com, typeParams, params, p);
+		var savedReapply = genericReapplyCtx;
+		var savedCtx = genericBuildCtx;
+		var savedModule = genericBuildModule;
+		var savedInstanceModule = genericInstanceModule;
+		function restore():Void {
+			genericReapplyCtx = savedReapply;
+			genericBuildCtx = savedCtx;
+			genericBuildModule = savedModule;
+			genericInstanceModule = savedInstanceModule;
+		}
+		// With genericReapplyCtx set every node ends on maybeReapplyOverloadCall. Without it a call inside
+		// the body keeps the overload it resolved to on the unspecialized parameter: in `genericMe<T>`, a
+		// call `test(t)` stays bound to test(Dynamic) even where T has become String.
+		genericReapplyCtx = ctx;
+		genericBuildCtx = ctx.com;
+		if (ctx.com.currentModule != null) genericBuildModule = ctx.com.currentModule;
+		genericInstanceModule = instanceModule;
+		var r = try cloneExpr(body, function(t) return genericSubstituteType(ctx.com, gsubst, p, t), new Map(), gsubst)
+			catch (e:Dynamic) {
+				restore();
+				throw e;
+			}
+		restore();
+		return r;
 	}
 
 	// A process-wide counter, so the first generated name is Hx___short___hx_type_0.
@@ -1826,8 +1858,8 @@ class Typeload {
 		cg.flags = c.flags;
 		cg.usings = c.usings;
 		genericInstances.set(key, cg);
-		var gsubst = makeGenericSubst(ctx, c, params, p);
-		cg.superClass = c.superClass == null ? null : switch (genericSubstituteType(ctx, c, gsubst, p, TInst(c.superClass.c, c.superClass.params))) {
+		var gsubst = makeGenericSubst(ctx, c.params, params, p);
+		cg.superClass = c.superClass == null ? null : switch (genericSubstituteType(ctx, gsubst, p, TInst(c.superClass.c, c.superClass.params))) {
 			case TInst(cs, pl): {c: cs, params: pl};
 			case _: null;
 		};
@@ -1841,7 +1873,7 @@ class Typeload {
 		if (c.constructor != null) cg.constructor = cloneField(ctx, c, gsubst, c.constructor, lazyFields);
 		else if (cg.constructor == null && c.superClass != null)
 			throw new TypingError("Please define a constructor for this class in order to use it as generic", c.pos);
-		cg.interfaces = [for (i in c.interfaces) switch (genericSubstituteType(ctx, c, gsubst, p, TInst(i.c, i.params))) {
+		cg.interfaces = [for (i in c.interfaces) switch (genericSubstituteType(ctx, gsubst, p, TInst(i.c, i.params))) {
 			case TInst(ci, pl): {c: ci, params: pl};
 			case _: throw "generic interface substitution failed";
 		}];
