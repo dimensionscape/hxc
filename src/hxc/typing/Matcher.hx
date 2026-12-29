@@ -1456,14 +1456,13 @@ class DtCompile {
 		};
 	}
 
-	static function getColumnSigma(subject:TExpr, cases:Array<MatchCase>):{sigma:Array<{con:Con, unguarded:Bool, argPositions:Array<Position>, casePos:Position}>, nullCases:Array<MatchCase>} {
-		var sigma:Array<{con:Con, unguarded:Bool, argPositions:Array<Position>, casePos:Position}> = [];
+	static function getColumnSigma(subject:TExpr, cases:Array<MatchCase>):{sigma:Array<{con:Con, unguarded:Bool, argPositions:Array<Position>}>, nullCases:Array<MatchCase>} {
+		var sigma:Array<{con:Con, unguarded:Bool, argPositions:Array<Position>}> = [];
 		var unguarded:Array<Con> = [];
 		var nullCases:Array<MatchCase> = [];
-		function addSigma(con:Con, argPositions:Array<Position>, casePos:Position) {
+		function addSigma(con:Con, argPositions:Array<Position>) {
 			for (s in sigma) if (Constructor.equal(s.con, con)) {
 				s.argPositions = argPositions;
-				s.casePos = casePos;
 				// Replacing a constructor table entry stores a new key; it never mutates the one already there.
 				// `s.con` is the very Con object the PATTERN still holds, so assigning into it would rewrite
 				// the position recorded in every other sub-matrix that shares it. Replace the entry with a
@@ -1474,7 +1473,7 @@ class DtCompile {
 			// Same aliasing: `con` belongs to the pattern, so store a copy rather than writing
 			// subPos into it.
 			sigma.push({con: {kind: con.kind, pos: con.pos, subPos: argPositions.length == 0 ? null : argPositions[0]},
-				unguarded: false, argPositions: argPositions, casePos: casePos});
+				unguarded: false, argPositions: argPositions});
 		}
 		function markUnguarded(con:Con) {
 			for (c in unguarded) if (Constructor.equal(c, con)) return;
@@ -1487,7 +1486,7 @@ class DtCompile {
 						nullCases.push({c: mc.c, bindings: bindings, patterns: mc.patterns.slice(1)});
 					case PatConstructor(con, patterns):
 						if (mc.c.guard == null) markUnguarded(con);
-						addSigma(con, [for (pp in patterns) pp.pos], mc.c.pos);
+						addSigma(con, [for (pp in patterns) pp.pos]);
 					case PatBind(v, pat1):
 						loop([{v: v, p: pat.pos, e: subject}].concat(bindings), pat1);
 					case PatVariable(_) | PatAny:
@@ -1502,42 +1501,6 @@ class DtCompile {
 		for (s in sigma) for (c in unguarded) if (Constructor.equal(c, s.con)) { s.unguarded = true; break; }
 		sigma.sort(function(a, b) return a.con.pos.min - b.con.pos.min);
 		return {sigma: sigma, nullCases: nullCases};
-	}
-
-	// The subject's switch kind alone (the constructor collection happens elsewhere). Bool and an enum
-	// abstract answer for themselves; any other abstract that is not @:coreType switches on what it
-	// stands for, which lets an abstract over Array take an array pattern.
-	static function subjectKind(t:T):String {
-		return switch (TypeFunctions.follow(t)) {
-			case TAbstract(a, _) if (a.path.pack.length == 0 && a.path.name == "Bool"): "value";
-			case TAbstract(a, _) if (a.impl != null && a.isEnum): "value";
-			case TAbstract(a, pl) if (!TypeFunctions.hasMeta(":coreType", a.meta)): subjectKind(TypeFunctions.getUnderlyingType(a, pl));
-			case TInst(c, _) if (c.path.pack.length == 0 && c.path.name == "Array"): "length";
-			case TEnum(_, _): "enum";
-			case _: "value";
-		};
-	}
-
-	static function checkCompatiblePatterns(subject:TExpr, sigma:Array<{con:Con, unguarded:Bool, argPositions:Array<Position>, casePos:Position}>):Void {
-		if (sigma.length == 0) return;
-		// The converter drops a switch whose single case is a structure pattern before asking what kind
-		// its subject is, so switch is never asked. A structure pattern over an abstract standing for an
-		// Array is the case that shows it: the subject reads as "length" while the constructor is
-		// ConFields.
-		if (sigma.length == 1 && sigma[0].con.kind.match(ConFields(_))) return;
-		var kind = switch (TypeFunctions.follow(subject.type)) {
-			// The switch kind is inferred from the first constructor when the subject type is still open;
-			// everything else reads the kind off the type itself.
-			case TDynamic(_) | TMono(_): switch (sigma[0].con.kind) { case ConArray(_): "length"; case ConEnum(_, _): "enum"; case _: "value"; };
-			case t2: subjectKind(t2);
-		};
-		for (s in sigma) switch [kind, s.con.kind] {
-			case ["length", ConArray(_)]:
-			case ["enum", ConEnum(_, _)]:
-			case ["value", ConArray(_)] | ["length", _] | ["enum", _]:
-				throw new TypingError("Incompatible pattern", s.casePos);
-			case _:
-		}
 	}
 
 	public static function compile(mctx:MatcherContext, subjects:Array<TExpr>, cases:Array<MatchCase>):Dt {
@@ -1598,7 +1561,6 @@ class DtCompile {
 		var subject = subjects[0];
 		var rest = subjects.slice(1);
 		var sig = getColumnSigma(subject, cases);
-		checkCompatiblePatterns(subject, sig.sigma);
 		var switchCases:Array<{con:Con, unguarded:Bool, dt:Dt}> = [];
 		for (s in sig.sigma) {
 			var subSubjects = getSubSubjects(mctx, subject, s.con, s.argPositions);
@@ -2024,12 +1986,24 @@ class TexprConverter {
 		return topLevel ? TypeFunctions.mk(TIf(cond, eThen, null), tSwitch, eThen.pos) : reportNotExhaustive(e, []);
 	}
 
+	// Whether a value that is switched on in this way can be of the constructor. A type that says nothing of an
+	// enum or a list, such as Any or a type parameter, is switched on the value itself, which is neither.
+	static function fitsKind(kind:MatchKind, con:ConKind):Bool {
+		return switch [kind, con] {
+			case [SKLength, ConArray(_)] | [SKEnum, ConEnum(_, _)]: true;
+			case [SKValue, ConArray(_)] | [SKValue, ConEnum(_, _)] | [SKLength, _] | [SKEnum, _]: false;
+			case _: true;
+		};
+	}
+
 	function convertSwitch(rec:DtRecursion, params:TParams, dt:Dt, subject:TExpr, cases:Array<SwitchCaseDt>, def:Dt):Null<TExpr> {
 		var basic = ctx.com.basic;
 		var topLevel = rec.match(DRToplevel);
 		var nextRec = topLevel ? DRAfterSwitch : DRDeep;
 		var all = allCtors(subject, cases);
 		var finiteness = all.finiteness;
+		for (sc in cases)
+			if (!fitsKind(all.kind, sc.con.kind)) throw new TypingError("Incompatible pattern", sc.dt.pos);
 		var unmatched = [for (con in all.unmatched) if (unifyConstructor(params, subject.type, con) != null) con];
 		// A branch without an expression is one that matches nothing: a value has to cover it, and a
 		// statement too, unless it is the outer switch and its subject can take any number of values.

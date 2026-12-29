@@ -355,3 +355,22 @@ P.hx:11: field foo
 class P { static function main() trace(T.x); }
 ===
 P.hx:2: 2
+
+# Where the type is that of the enum, or a Dynamic, its constructors are patterns.
+--- enum-patterns-by-the-type-of-the-subject
+enum E { A; B(i:Int); }
+abstract Ab(E) from E {}
+class P {
+	static function dyn(v:Dynamic) return switch (v) { case A: "a"; case B(i): "b" + i; case _: "other"; }
+	static function field(o:{v:Dynamic}) return switch (o) { case {v: B(i)}: i; case _: 0; }
+	static function over(v:Ab) return switch (v) { case A: 0; case B(i): i; }
+	static function orNull(v:Null<E>) return switch (v) { case null: -1; case A: 0; case B(i): i; }
+	static function constant(v:Any) return switch (v) { case 1: "one"; case null: "null"; case _: "other"; }
+	static function main() {
+		trace(dyn(A), dyn(B(2)), field({v: B(3)}), over(B(4)), orNull(null), orNull(B(5)));
+		trace(constant(1), constant(null), constant(A));
+	}
+}
+===
+P.hx:10: a,b2,3,4,-1,5
+P.hx:11: one,null,other
