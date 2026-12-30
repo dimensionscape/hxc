@@ -143,7 +143,7 @@ class Tiers
 			bad += failed.length;
 		}
 		#if js
-		bad += Steps.run(say, bytes);
+		bad += Steps.run(say, bytes, read(haxe.io.Path.directory(args[0]) + "/asks.cppia"));
 		js.Syntax.code("process.exitCode = {0}", bad == 0 ? 0 : 1);
 		#else
 		Sys.exit(bad == 0 ? 0 : 1);

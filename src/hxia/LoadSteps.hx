@@ -39,8 +39,20 @@ class LoadSteps {
 		decoder = Decoder.of(ir);
 	}
 
+	// What a step has thrown, and every later one throws again: a script that was refused stays so
+	var failed:Null<haxe.Exception> = null;
+
 	// Does one step. False once the module is there
 	public function next():Bool {
+		if (failed != null)
+			throw failed;
+		return try step() catch (e:haxe.Exception) {
+			failed = e;
+			throw e;
+		}
+	}
+
+	function step():Bool {
 		if (module != null)
 			return false;
 		if (tree.decls.length < ir.classCount) {

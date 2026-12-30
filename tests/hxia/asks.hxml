@@ -1,0 +1,5 @@
+-cp script
+-main Asks
+--dce std
+--resource script/asks.txt@hxia.manifest
+--cppia build/asks.cppia

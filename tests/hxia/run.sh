@@ -2,8 +2,8 @@
 # Needs haxe and node on the PATH, and build-oracle.sh once before. HXC names another compiler for the script.
 set -eo pipefail
 cd "$(dirname "$0")"
-rm -f build/tiers.js build/gaps.cppia build/sneak.cppia
-"${HXC:-haxe}" sneak.hxml & sneak=$!
+rm -f build/tiers.js build/gaps.cppia build/sneak.cppia build/asks.cppia
+("${HXC:-haxe}" sneak.hxml && "${HXC:-haxe}" asks.hxml) & sneak=$!
 ("${HXC:-haxe}" script.hxml && ./build/oracle/Oracle build/gaps.cppia | tr -d '\r' > build/answers.txt) & script=$!
 haxe tiers.hxml 2>&1 | grep -v Warning || true
 wait $sneak
