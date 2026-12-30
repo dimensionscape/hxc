@@ -459,11 +459,6 @@ class Context {
 	public var getType:Path->Position->?String->ModuleType;
 
 	/**
-	 * Macro parse callback: source string to expression AST.
-	 */
-	public var parse:String->Position->Expr;
-
-	/**
 	 * Macro defineType callback for build-macro type registration; the default raises.
 	 */
 	public var defineType:ModuleType->Void;
@@ -513,9 +508,6 @@ class Context {
 			// Keep the throw in a Void helper so Haxe retains the return required by hxcpp/MSVC (C4716).
 			Context.seamNotAttached("getType seam not attached (call ModuleLoader.attach)", pos);
 			return null;
-		};
-		this.parse = function(s:String, pos:Position):Expr {
-			return hxc.parser.Parser.parseExprString(s, pos.file, this.defines);
 		};
 		this.defineType = function(mt:ModuleType):Void {
 			throw new ContextError("defineType seam not attached", Position.nullPos);

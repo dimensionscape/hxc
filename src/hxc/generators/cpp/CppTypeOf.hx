@@ -269,7 +269,9 @@ class CppTypeOf {
 			if (known != null) return known;
 			var closed = true;
 			for (t in pl) if (TypeFunctions.hasMono(t)) { closed = false; break; }
-			var t:T = try hxc.typing.Typer.resolveMultiTypeConcrete(abs, pl, hxc.ast.Position.nullPos) catch (_:Dynamic) null;
+			if (TypeFunctions.multiTypeResolver == null)
+				throw new hxc.core.TypingError("A @:multiType abstract needs the typer", hxc.ast.Position.nullPos);
+			var t:T = TypeFunctions.multiTypeResolver(abs, pl);
 			if (t == null) t = TypeFunctions.applyParams(abs.params, pl, abs.thisType);
 			if (closed) multiTypeAnswers.push(new MultiTypeAnswer(abs, pl, t));
 			return t;
