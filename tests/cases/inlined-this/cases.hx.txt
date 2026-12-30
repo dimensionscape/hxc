@@ -1,0 +1,203 @@
+# What a macro reads of an abstract's inlined methods: each === block is what Haxe 4.3.7 prints for its
+# case. The casts around an abstract's `this` do nothing at run time, but a tool that prints or hashes
+# typed expressions sees them.
+
+# The closure is called three times, so the `this` it reads is held in a local, this2. A read of it is
+# typed as the abstract, Outer, though the local is declared as the type under it.
+--- this-held-in-a-local-is-read-as-the-abstract + -cppia $out
+class P {
+	static function main() {
+		trace(new Outer("abc").offsetBy(3, -1));
+	}
+}
+
+abstract Inner(String) {
+	public inline function new(s:String) this = s;
+	public inline function unitAt(i:Int):Int return StringTools.fastCodeAt(this, i);
+}
+
+abstract Outer(Inner) {
+	public inline function new(s:String) this = new Inner(s);
+	public inline function unitAt(i:Int):Int return this.unitAt(i);
+	public inline function widthBefore(i:Int):Int return Impl.find(function(j) return unitAt(j), i);
+
+	@:show public inline function offsetBy(index:Int, offset:Int):Int
+		return if (offset >= 0) index else backward(index, -offset);
+
+	inline function backward(index:Int, offset:Int):Int {
+		var count = 0;
+		while (count < offset && 0 < index) {
+			index -= widthBefore(index);
+			++count;
+		}
+		return index;
+	}
+}
+
+class Impl {
+	public static inline function find(accessor:Int->Int, index:Int):Int {
+		var c1 = accessor(index - 1);
+		return (c1 < 0x80 || c1 >= 0xC0) ? 1 : (accessor(index - 2) & 0xE0 == 0xC0) ? 2 : 3;
+	}
+}
+===
+Outer_Impl_.offsetBy: function(this1:P.Inner, index:StdTypes.Int, offset:StdTypes.Int):StdTypes.Int {
+	if ((offset >= 0)) return index else {
+		var @:realPath("index") index1:StdTypes.Int = index;
+		var @:realPath("count") count:StdTypes.Int = 0;
+		while ((count < -offset && 0 < index1)) {
+			var @:realPath("this") this2:P.Inner = cast this1;
+			var @:realPath("c1") c1:StdTypes.Int = cast cast this2.cca(index1 - 1);
+			index1 -= if ((c1 < 128 || c1 >= 192)) 1 else if (((cast cast this2.cca(index1 - 2) & 224) == 192)) 2 else 3;
+			++count;
+		};
+		return index1;
+	};
+	return 0;
+}
+
+--- this-held-in-a-local-through-three-abstracts + -js $out
+class P {
+	static function main() {
+		trace(new C("abc").scan(3));
+	}
+}
+
+abstract A(String) {
+	public inline function new(s:String) this = s;
+	public inline function at(i:Int):Int return StringTools.fastCodeAt(this, i);
+}
+
+abstract B(A) {
+	public inline function new(s:String) this = new A(s);
+	public inline function at(i:Int):Int return this.at(i);
+}
+
+abstract C(B) {
+	public inline function new(s:String) this = new B(s);
+	public inline function at(i:Int):Int return this.at(i);
+	public inline function find(i:Int):Int return Impl.find(function(j) return at(j), i);
+
+	@:show public inline function scan(n:Int):Int {
+		var c = 0;
+		while (c < n) c += find(n);
+		return c;
+	}
+}
+
+class Impl {
+	public static inline function find(f:Int->Int, i:Int):Int return f(i) < 3 ? 1 : f(i - 1);
+}
+===
+C_Impl_.scan: function(this1:P.B, n:StdTypes.Int):StdTypes.Int {
+	var @:realPath("c") c:StdTypes.Int = 0;
+	while ((c < n)) {
+		var @:realPath("this") this2:P.B = this1;
+		c += if ((cast cast cast cast this2.charCodeAt(n) < 3)) 1 else cast cast cast cast this2.charCodeAt(n - 1);
+	};
+	return c;
+}
+
+# A closure called where it stands is inlined there. It does not declare the `this` it reads, which is
+# cast to the type under the abstract all the same.
+--- closure-called-where-it-stands-casts-this + -cppia $out
+class P {
+	static function main() {
+		trace(new OverClass(new Point(1)).now(), new OverClass(new Point(1)).set(2));
+		trace(new OverStructure({a: 1, b: "b"}).now(), new OverFunction(function(i) return i).now());
+		trace(new Generic([1, 2]).now(), new Generic(["a"]).loop(), Mode.On.now());
+	}
+}
+
+class Point {
+	public var x:Int;
+	public function new(x:Int) this.x = x;
+	public function m():Int return x;
+}
+
+abstract OverClass(Point) {
+	public inline function new(p:Point) this = p;
+	@:show public function now():Int return (function() return this.x + this.m())();
+	@:show public function set(i:Int):Int return (function() { this.x = i; this.x += 2; return this.x++; })();
+}
+
+abstract OverStructure({a:Int, b:String}) {
+	public inline function new(o:{a:Int, b:String}) this = o;
+	@:show public function now():String return (function() return this.b + this.a)();
+}
+
+abstract OverFunction(Int->Int) {
+	public inline function new(f:Int->Int) this = f;
+	@:show public function now():Int return (function() return this(1))();
+}
+
+abstract Generic<T>(Array<T>) {
+	public inline function new(a:Array<T>) this = a;
+	@:show public function now():T return (function() return this[0])();
+	@:show public function loop():Int return (function() { var n = 0; for (x in this) n++; return n; })();
+}
+
+enum abstract Mode(Int) {
+	var On = 1;
+	@:show public function now():Int return (function() return this + 1)();
+}
+===
+OverClass_Impl_.now: function(this1:P.Point):StdTypes.Int {
+	var @:realPath("this") this2:StdTypes.Int = cast this1.x;
+	return this2 + cast this1.m();
+}
+OverClass_Impl_.set: function(this1:P.Point, i:StdTypes.Int):StdTypes.Int {
+	cast this1.x = i;
+	cast this1.x += 2;
+	return cast this1.x++;
+}
+OverStructure_Impl_.now: function(this1:{ public var b(default, default) : String; public var a(default, default) : StdTypes.Int; }):String {
+	return cast this1.b + cast this1.a;
+}
+OverFunction_Impl_.now: function(this1:StdTypes.Int -> StdTypes.Int):StdTypes.Int {
+	return cast this1(1);
+}
+Generic_Impl_.now: function(this1:Array<T>):T {
+	return cast cast this1[0];
+}
+Generic_Impl_.loop: function(this1:Array<T>):StdTypes.Int {
+	var @:realPath("n") n:StdTypes.Int = 0;
+	{
+		var @:realPath("_g") @:realPath("`") @:forLoopVariable _g:StdTypes.Int = 0;
+		while ((_g < cast this1.length)) {
+			var @:realPath("x") x:T = cast this1[_g];
+			++_g;
+			++n;
+		};
+	};
+	return n;
+}
+Mode_Impl_.now: function(this1:StdTypes.Int):StdTypes.Int {
+	return cast this1 + 1;
+}
+
+--- closure-called-where-it-stands-casts-this-to-the-map-it-holds + -js $out
+class P {
+	static function main() {
+		var m:Map<String, Int> = ["a" => 1];
+		trace(new OverMap(m).now("a"), new OverMap(m).twice("a"));
+	}
+}
+
+abstract OverMap<V>(Map<String, V>) {
+	public inline function new(m:Map<String, V>) this = m;
+	public inline function get(k:String):V return this.get(k);
+	@:show public function now(k:String):V return (function() return this.get(k))();
+	@:show public function twice(k:String):Bool return Impl.same(function() return get(k));
+}
+
+class Impl {
+	public static inline function same<T>(f:Void->T):Bool return f() == f();
+}
+===
+OverMap_Impl_.now: function(this1:Map<String, V>, k:String):V {
+	return cast this1.h[cast k];
+}
+OverMap_Impl_.twice: function(this1:Map<String, V>, k:String):StdTypes.Bool {
+	return cast cast cast this1.h[cast k] == cast cast cast this1.h[cast k];
+}
