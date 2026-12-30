@@ -32,7 +32,7 @@ class CppRetype {
 	// `fileId` is the shared unique-id counter.
 	public static function retypeExpression(com:Context, realThisPtr:Bool, fileId:{v:Int}, requestType:CppType,
 			functionArgs:Array<TVar>, functionType:T, exprTree:TExpr, forInjection:Bool):CppExpr {
-		return new RetypeSession(com, realThisPtr, fileId, functionArgs, functionType, forInjection).retype(requestType, exprTree);
+		return new RetypeSession(com, realThisPtr, fileId, functionArgs, functionType, exprTree, forInjection).retype(requestType, exprTree);
 	}
 
 	// The cppia writer resolves the constructor prototype the same way TNew retyping does.
@@ -49,10 +49,10 @@ private class RetypeSession {
 	// internals baked in, so the artifact links against any Haxe host's std by name instead of
 	// against hxcpp's shape. Only the map specialization differs here (see the map call sites).
 	final neutral:Bool;
-	// cppia: note each call through a function value's result type (CppExpr.callType), unless
-	// -D no-cppia-call-types. -D cppia-call-types, which turned it on before it was the default, is still
-	// accepted and changes nothing
-	final callTypes:Bool;
+	// cppia: what is known of the functions the expression calls through a local, to note the result type of
+	// each such call (CppExpr.callType), unless -D no-cppia-call-types. -D cppia-call-types, which turned it
+	// on before it was the default, is still accepted and changes nothing
+	final closures:Null<CppiaClosures>;
 	// C++ with libhxcpp's typed-call helpers, at an API level below 500: calls through function values
 	// with primitive types use them, unless -D no-cpp-typed-calls. -D cpp-typed-calls, which turned it on
 	// before it was the default, is still accepted and changes nothing
@@ -72,12 +72,12 @@ private class RetypeSession {
 	var usesThis:Null<CppThis>;
 	final loopStack:Array<{id:Int, used:{v:Bool}}>;
 
-	public function new(com:Context, realThisPtr:Bool, fileId:{v:Int}, functionArgs:Array<TVar>, functionType:T, forInjection:Bool) {
+	public function new(com:Context, realThisPtr:Bool, fileId:{v:Int}, functionArgs:Array<TVar>, functionType:T, exprTree:TExpr, forInjection:Bool) {
 		this.com = com;
 		this.fileId = fileId;
 		this.forCppia = com.defines.rawDefined("cppia");
 		this.neutral = com.defines.rawDefined("hxia");
-		this.callTypes = forCppia && !com.defines.rawDefined("no_cppia_call_types");
+		this.closures = forCppia && !com.defines.rawDefined("no_cppia_call_types") ? new CppiaClosures(exprTree, functionArgs) : null;
 		this.typedCalls = !forCppia && !com.defines.rawDefined("no_cpp_typed_calls") && hasTypedCallHelpers(com);
 		this.declarations = new Map();
 		this.undeclared = new Map();
@@ -116,10 +116,10 @@ private class RetypeSession {
 	public function retype(returnType:CppType, expr:TExpr):CppExpr {
 		var pair = dispatch(returnType, expr);
 		var cppExpr = mk(pair.def, pair.t, expr.pos);
-		if (!callTypes)
+		if (closures == null)
 			return autocast(returnType, cppExpr, pair.def, expr.pos);
 		switch (pair.def) {
-			case CppCall(FuncExpression(_), _): cppExpr.callType = CppTypeOf.cppTypeOf(expr.type);
+			case CppCall(FuncExpression(_), _): cppExpr.callType = closures.callType(expr);
 			case _:
 		}
 		var result = autocast(returnType, cppExpr, pair.def, expr.pos);

@@ -97,10 +97,13 @@ Haxe 4.3.7 writes a call through a function value, `callback(i)` or `fib(n - 1)`
 works on Dynamics. hxc gives such calls the types the compiler already knows.
 
 - **cppia** (on by default, `-D no-cppia-call-types` turns it off): the module gets one more resource,
-  `__cppia_call_types`, the result type of each such call. Every call is written as before. libhxcpp
-  reads it and types the calls, so `f(i) % 1000` or `fib(n - 1) + fib(n - 2)` is Int arithmetic; a
-  runtime that does not know it, stock hxcpp or an older libhxcpp, carries it as data and runs the module
-  as before. `-D cppia-call-types`, which turned it on before it was the default, is still accepted.
+  `__cppia_call_types`, the result type of each such call whose function is known: a function literal, or a
+  local that only ever holds function literals. Every call is written as before. libhxcpp reads it and types
+  the calls, so `fib(n - 1) + fib(n - 2)` in a local function is Int arithmetic; a runtime that does not
+  know it, stock hxcpp or an older libhxcpp, carries it as data and runs the module as before. A callback
+  that comes from elsewhere stays untyped, because its type does not say what it returns: a map's `get`
+  passes for a `String->Int`, and its null has to stay a null. `-D cppia-call-types`, which turned it on
+  before it was the default, is still accepted.
 - **C++ with libhxcpp** (on when the hxcpp in use defines `libhxcpp_typed_calls`, which libhxcpp's
   `-lib hxcpp` does, at an API level below 500; `-D no-cpp-typed-calls` turns it off): a call whose
   arguments are each exactly Int, Float or Bool, at most four, and whose result is wanted as one of those
@@ -109,10 +112,10 @@ works on Dynamics. hxc gives such calls the types the compiler already knows.
   `Dynamic`, so externs and hand-written C++ see what they always saw. Stock hxcpp, and a build without
   `-lib hxcpp`, never get the define and keep Haxe 4.3.7's output. `-D cpp-typed-calls` is still accepted.
 
-With either on, a function value whose real result is not its declared type, which only an unsafe cast
-allows, gives a result that follows the declared type, as generated C++ converts a Dynamic it assigns:
-`f() + 1` is 2, not 2.5, when `f` is typed as returning an Int but returns 1.5. Each opt-out gives Haxe
-4.3.7's output byte for byte, as does a C++ build with stock hxcpp.
+In C++ a function value whose real result is not its declared type gives a result that follows the declared
+type, as generated C++ converts a Dynamic it assigns: `f() + 1` is 2, not 2.5, when `f` is typed as
+returning an Int but returns 1.5, and a null, which an `Int->Int` that is really a map's `get` can give, is
+0. Each opt-out gives Haxe 4.3.7's output byte for byte, as does a C++ build with stock hxcpp.
 
 ### Compilation server
 

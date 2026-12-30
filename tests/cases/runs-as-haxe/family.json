@@ -1,0 +1,14 @@
+{
+	"name": "runs-as-haxe",
+	"oracle": "expected",
+	"kind": "run",
+	"cost": "quick",
+	"module": "P",
+	"args": [
+		"-cp",
+		".",
+		"--main",
+		"$module",
+		"--interp"
+	]
+}

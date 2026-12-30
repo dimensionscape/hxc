@@ -369,6 +369,13 @@ class ModuleLoader {
 	public static function bindImport(ctx:Context, m:ModuleDef, imports:hxc.context.Context.ModuleImports, imp:Import,
 			declPos:Position, impIdx:Int, contextInitAdd:(Void->Void)->Void):Void {
 		var parts = [for (pn in imp.path) pn.name];
+		var at = imports.bound++;
+		function build(c:TClass):Void {
+			try {
+				hxc.typing.TypeResolve.resolveModule(ctx, c.module);
+				hxc.typing.TypeResolve.forceQueuedBuild(c);
+			} catch (e:Dynamic) hxc.core.TypingError.FatalError.pass(e);
+		}
 		// Defer static imports until the owning class builds, preserving declaration-order diagnostics.
 		// Failed import initialization never queues this lookup.
 		function deferStaticImport(split:{modulePath:Path, sub:Null<String>, field:Null<String>, fieldAt:Int}, p:Position):Void {
@@ -378,12 +385,6 @@ class ModuleLoader {
 			contextInitAdd(function() {
 				if (impIdx >= 0 && imports.importFailed(p)) return;
 				var md = try loadImportedModule(ctx, mpath, p) catch (_:Dynamic) return;
-				function build(c:TClass):Void {
-					try {
-						hxc.typing.TypeResolve.resolveModule(ctx, c.module);
-						hxc.typing.TypeResolve.forceQueuedBuild(c);
-					} catch (e:Dynamic) hxc.core.TypingError.FatalError.pass(e);
-				}
 				// Build class or abstract implementations before looking up statics; enums offer constructors.
 				function addStaticInit(mt:ModuleType, s:String):Bool {
 					return switch (TypeFunctions.resolveTypedef(mt)) {
@@ -404,11 +405,14 @@ class ModuleLoader {
 				}
 				var tsub = field != null ? field : sub;
 				if (hxc.filters.ImportCheck.namedType(md, tsub) != null) return;
+				// A static of the module comes before one of its main type.
+				var name = switch (imp.mode) { case IAsName(alias): alias.name; case _: tsub; };
 				if (md.statics != null) {
 					build(md.statics);
 					for (cf in md.statics.orderedStatics) if (cf.name == tsub) {
 						if (!TypeFunctions.hasClassFieldFlag(cf, CfPublic))
 							throw new ContextError("Importing private declarations from a module is not allowed", p);
+						imports.bindGlobal(name, {ownerPath: mpath, ownerSub: null, field: tsub, at: at, ofModule: true, impIdx: impIdx});
 						return;
 					}
 				}
@@ -416,7 +420,10 @@ class ModuleLoader {
 				// ImportCheck.failUsefully.
 				var tmain = hxc.filters.ImportCheck.namedType(md, mpath.name);
 				if (tmain == null) throw new ContextError(hxc.filters.ImportCheck.failUsefully(md, tsub), p);
-				if (addStaticInit(tmain, tsub)) return;
+				if (addStaticInit(tmain, tsub)) {
+					imports.bindGlobal(name, {ownerPath: mpath, ownerSub: null, field: tsub, at: at, impIdx: impIdx});
+					return;
+				}
 				var names = hxc.filters.ImportCheck.foldiNames;
 				var parent:String, kind = "field", candidates:Array<String>;
 				switch (TypeFunctions.resolveTypedef(tmain)) {
@@ -458,14 +465,11 @@ class ModuleLoader {
 								try mt = TypeFunctions.moduleTypeOfType(TypeFunctions.follow(td.type)) catch (_:Dynamic) {}
 							case _:
 						}
-						inline function put(name:String) imports.globals.set(name,
-							{ownerPath: wpath, ownerSub: wsub, field: name, impIdx: wIdx});
+						inline function put(name:String) imports.bindGlobal(name,
+							{ownerPath: wpath, ownerSub: wsub, field: name, at: at, impIdx: wIdx});
 						switch (mt) {
 							case TClassDecl(cl) | TAbstractDecl({impl: cl}) if (cl != null):
-								try {
-									hxc.typing.TypeResolve.resolveModule(ctx, cl.module);
-									hxc.typing.TypeResolve.forceQueuedBuild(cl);
-								} catch (e:Dynamic) hxc.core.TypingError.FatalError.pass(e);
+								build(cl);
 								for (cf in cl.orderedStatics)
 									if (!TypeFunctions.hasMeta(":noImportGlobal", cf.meta)) put(cf.name);
 							case TEnumDecl(en):
@@ -482,19 +486,28 @@ class ModuleLoader {
 				if (split == null) return;
 				deferStaticImport(split, declPos);
 				if (split.field != null) {
-					imports.globals.set(split.field, {ownerPath: split.modulePath, ownerSub: split.sub, field: split.field, impIdx: impIdx});
+					imports.bindGlobal(split.field, {ownerPath: split.modulePath, ownerSub: split.sub, field: split.field, at: at, impIdx: impIdx});
 					return;
 				}
 				var short = split.sub != null ? split.sub : split.modulePath.name;
 				var ni:hxc.context.Context.ImportedName = {modulePath: split.modulePath, sub: split.sub, impIdx: impIdx};
 				imports.names.set(short, ni);
 				imports.order.push(ni);
+				// The import of a whole module binds every public static of the module itself too.
+				if (split.sub == null) contextInitAdd(function() {
+					if (impIdx >= 0 && imports.importFailed(declPos)) return;
+					var md = try loadImportedModule(ctx, split.modulePath, declPos) catch (_:Dynamic) return;
+					if (md.statics == null) return;
+					build(md.statics);
+					for (cf in md.statics.orderedStatics) if (TypeFunctions.hasClassFieldFlag(cf, CfPublic))
+						imports.bindGlobal(cf.name, {ownerPath: split.modulePath, ownerSub: null, field: cf.name, at: at, ofModule: true, impIdx: impIdx});
+				});
 			case IAsName(alias):
 				var split = splitImportPath(parts);
 				if (split == null) return;
 				deferStaticImport(split, declPos);
 				if (split.field != null) {
-					imports.globals.set(alias.name, {ownerPath: split.modulePath, ownerSub: split.sub, field: split.field, impIdx: impIdx});
+					imports.bindGlobal(alias.name, {ownerPath: split.modulePath, ownerSub: split.sub, field: split.field, at: at, impIdx: impIdx});
 					return;
 				}
 				var ni:hxc.context.Context.ImportedName = {modulePath: split.modulePath, sub: split.sub, aliased: true, aliasName: alias.name, aliasPos: alias.pos, impIdx: impIdx};
@@ -2054,6 +2067,18 @@ class ModuleLoader {
 	public static function importedTypeDef(ctx:Context, path:Path, p:Position, ?sub:String):ModuleType {
 		var m = loadImportedModule(ctx, path, p);
 		return findTypeInModule(ctx, m, sub != null ? sub : path.name, p);
+	}
+
+	// The type that owns a static or a constructor an import binds, or null.
+	public static function importedGlobalOwner(ctx:Context, g:hxc.context.Context.ImportedGlobal, p:Position):Null<ModuleType> {
+		try {
+			if (g.ofModule != true) return importedTypeDef(ctx, g.ownerPath, p, g.ownerSub);
+			var statics = loadImportedModule(ctx, g.ownerPath, p).statics;
+			return statics == null ? null : TClassDecl(statics);
+		} catch (e:Dynamic) {
+			hxc.core.TypingError.FatalError.pass(e);
+			return null;
+		}
 	}
 
 	// A load made while a field body types flushes the passes up to PConnectField, so what it loaded builds

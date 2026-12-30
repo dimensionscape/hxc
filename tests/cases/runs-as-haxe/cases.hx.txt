@@ -1,0 +1,438 @@
+# Programs that compile without an error and print something: each === block is what Haxe 4.3.7 prints.
+# A wrong choice of the typer shows here as another result, not as a message. The modules in fixture/
+# are what the import cases import.
+
+# The switch on a structure's field stands where the switch on the structure stood, so a guard without
+# an else keeps its case there.
+--- switch-on-a-structure-with-a-guard
+class P {
+	static function main() {
+		var yes = Math.random() < 2;
+		var o = {x: 1};
+		switch (o) { case {x: 1} if (yes): trace("hit"); }
+		switch (o) { case {x: 1} if (!yes): trace("no"); case {x: 2}: trace("two"); }
+		switch (o) { case {x: 1} if (yes): trace("one"); case {x: 2}: trace("two"); }
+		var msg = {type: "close", n: 3};
+		switch (msg) { case {type: "close", n: n} if (n > 2): trace("close " + n); case {type: "open"}: trace("open"); }
+		switch [o] { case [{x: 1}] if (yes): trace("tuple"); }
+	}
+}
+===
+P.hx:5: hit
+P.hx:7: one
+P.hx:9: close 3
+P.hx:10: tuple
+
+# An array's element converts as any other value given to a known type: an abstract's own cast function
+# comes before plain unification.
+--- array-element-takes-the-abstract-s-own-cast
+abstract Percent(Float) from Float {
+	@:from static function ofInt(i:Int):Percent return i / 100;
+}
+abstract Temp(Float) {
+	public function new(v) this = v;
+	@:to function toDyn():Dynamic return this + " C";
+}
+class P {
+	static function rest(...p:Percent) return p.toArray();
+	static function main() {
+		var one:Percent = 50;
+		var list:Array<Percent> = [50];
+		trace(one, list[0]);
+		var any:Array<Dynamic> = [new Temp(20)];
+		trace(any[0]);
+		trace(rest(50, 25));
+		var nested:Array<Array<Percent>> = [[50], [1, 2]];
+		trace(nested);
+	}
+}
+===
+P.hx:13: 0.5,0.5
+P.hx:15: 20 C
+P.hx:16: [0.5,0.25]
+P.hx:18: [[0.5],[0.01,0.02]]
+
+# A constructor is possible when its result unifies with the subject's type, and Req<Int> unifies with
+# Req<Dynamic>, so the default is still needed.
+--- switch-on-an-enum-of-dynamic-keeps-its-default
+enum Req<T> { Name:Req<String>; Age:Req<Int>; }
+enum G<T> { A:G<Array<Int>>; B<X>(x:X):G<Array<X>>; }
+class P {
+	static function ask(r:Req<Dynamic>):Dynamic return switch (r) { case Name: "bob"; default: 7; };
+	static function g(v:G<Array<Int>>) return switch (v) { case A: "a"; default: "d"; };
+	static function main() {
+		trace(ask(Name), ask(Age));
+		trace(g(A), g(B(1)));
+	}
+}
+===
+P.hx:7: bob,7
+P.hx:8: a,d
+
+--- tuple-values-keep-their-own-types
+enum V<T> { I(i:Int):V<Int>; S(s:String):V<String>; }
+class P {
+	static function f(v:V<Dynamic>, o:haxe.ds.Option<Dynamic>) return switch [v, o] {
+		case [I(_), Some("a")]: "first";
+		case [I(_), Some(x)]: "second " + x;
+		case _: "other";
+	}
+	static function main() {
+		trace(f(I(1), Some("a")), f(I(1), Some("b")), f(I(1), None), f(S("x"), Some("a")));
+	}
+}
+===
+P.hx:9: first,second b,other,other
+
+# A call with a receiver as its first argument has every overload up for choice.
+--- overload-on-an-abstract
+abstract Meter(Float) {
+	public function new(v) this = v;
+	public overload extern inline function add(x:Float):String return "float";
+	public overload extern inline function add(x:Int):String return "int";
+	public overload extern inline function add(x:String):String return "string";
+}
+class P {
+	static function main() trace(new Meter(1).add(2), new Meter(1).add(2.5), new Meter(1).add("a"));
+}
+===
+P.hx:8: int,float,string
+
+--- overload-among-static-extensions
+using P.Tools;
+class Tools {
+	public static overload extern inline function show(s:String, f:Float):String return "float " + f;
+	public static overload extern inline function show(s:String, i:Int):String return "int " + i;
+	public static overload extern inline function show(s:String, i:String):String return "string " + i;
+	public static overload extern inline function show(s:Array<Int>, i:String):String return "array " + i;
+}
+class P {
+	static function main() trace("a".show(1), "a".show(1.5), "a".show("b"), [1].show("b"));
+}
+===
+P.hx:9: int 1,float 1.5,string b,array b
+
+# The lookup of a field goes stage by stage over an abstract and the type it forwards to: members, the
+# types' own @:using, then the module's usings.
+--- using-on-the-abstract-before-the-type-underneath
+using StringTools;
+using P.HtmlTools;
+@:forward abstract Html(String) { public function new(s) this = s; }
+class HtmlTools { public static function trim(h:Html):String return "html"; }
+class P {
+	static function main() {
+		trace(new Html(" x ").trim(), " y ".trim());
+		trace(new Html("abc").length, new Html("abc").startsWith("a"));
+	}
+}
+===
+P.hx:7: html,y
+P.hx:8: 3,true
+
+--- forwarded-member-before-the-abstract-s-using
+class C {
+	public function new() {}
+	public function foo() return "member";
+}
+class Ext {
+	public static function foo(a:A) return "extension";
+	public static function baz(a:A) return "baz";
+}
+@:using(P.Ext) @:forward abstract A(C) { public function new(c) this = c; }
+class P {
+	static function main() trace(new A(new C()).foo(), new A(new C()).baz());
+}
+===
+P.hx:11: member,baz
+
+# The body of a @:generic function is substituted as that of a @:generic class is, so a generic class it
+# names is specialized too.
+--- generic-class-in-a-generic-function
+import haxe.Constraints.Constructible;
+@:generic class Maker<T:Constructible<Void->Void>> {
+	public function new() {}
+	public function make():T return new T();
+}
+@:generic class Box<T> { public function new() {} }
+class Thing { public function new() {} }
+class P {
+	@:generic static function build<T:Constructible<Void->Void>>(c:Class<T>):T return new Maker<T>().make();
+	@:generic static function box<T>(v:T) return new Box<T>();
+	static function main() {
+		trace(Std.isOfType(build(Thing), Thing));
+		trace(Type.getClassName(Type.getClass(box(1))), Type.getClassName(Type.getClass(box("s"))));
+	}
+}
+===
+P.hx:12: true
+P.hx:13: Box_Int,Box_String
+
+# The constructors of a private enum stay in its module.
+--- private-enum-of-an-imported-module
+import Colors;
+import Shapes;
+class Sprite {
+	public function new() {}
+	public static function create() return new Sprite();
+}
+class P {
+	static function main() {
+		trace(Std.isOfType(new Sprite(), Sprite), Sprite.create() != null, Shapes.kind());
+		trace(Red == Color.Red);
+	}
+}
+===
+P.hx:9: true,true,Sprite
+P.hx:10: true
+
+# An alias names the enum all the same, so its constructors are in scope.
+--- enum-imported-under-an-alias
+import Colors.Color as C;
+class P { static function main() trace(Red, C.Blue, Red == C.Red); }
+===
+P.hx:2: Red,Blue,true
+
+# The last import that binds a name wins, whichever kind of import it is.
+--- static-import-after-a-wildcard
+import Math.*;
+import Numbers.min;
+class P { static function main() trace(min(3, 2), max(3, 2)); }
+===
+P.hx:3: mine,3
+
+--- wildcard-after-a-static-import
+import Numbers.min;
+import Math.*;
+class P { static function main() trace(min(3, 2), max(3, 2)); }
+===
+P.hx:3: 2,3
+
+--- module-function-after-a-static-import
+import Numbers.pick;
+import Picks;
+class P { static function main() trace(pick()); }
+===
+P.hx:3: module
+
+--- static-import-after-a-module-function
+import Picks;
+import Numbers.pick;
+class P { static function main() trace(pick()); }
+===
+P.hx:3: class
+
+# A subject of an unknown type is switched as the type of the first case's constant, so a Dynamic with the
+# cases true and false is a Bool and its default is never reached.
+--- switch-on-a-dynamic-takes-the-type-of-its-first-constant
+class P {
+	static function main() {
+		var d:Dynamic = null;
+		switch (d) { case true: trace("t"); case false: trace("f"); case _: trace("other"); }
+		var n = switch (d) { case true: 1; case false: 2; };
+		var s:Dynamic = "b";
+		trace(n, switch (s) { case "a": 1; case _: 2; });
+	}
+}
+===
+P.hx:4: f
+P.hx:7: 2,2
+
+# The cost of unrolling this loop does not fit an Int: it stays a loop.
+--- loop-over-a-very-long-range
+class P {
+	static function main() {
+		for (i in -1...2147483647) {
+			trace(i);
+			if (i == 1) return;
+		}
+	}
+}
+===
+P.hx:4: -1
+P.hx:4: 0
+P.hx:4: 1
+
+# A function read as a value is a closure, also where its class has a get_ function of that name.
+--- abstract-function-with-a-getter-of-its-name
+abstract Bag(Array<Int>) {
+	public function new() this = [1, 2];
+	public function size():String return "fn";
+	public function get_size():Int return this.length;
+}
+class P {
+	static function main() {
+		var f = new Bag().size;
+		trace(Reflect.isFunction(f), f());
+	}
+}
+===
+P.hx:9: true,fn
+
+# A null is matched apart from the constants, so a member that is null needs no case of its own.
+--- enum-abstract-with-a-null-member
+enum abstract E(Null<Int>) { var A = null; var B = 1; }
+class P {
+	static function name(e:E) return switch (e) { case A: "a"; case B: "b"; };
+	static function main() trace(name(A), name(B));
+}
+===
+P.hx:4: a,b
+
+# super is no value, so `match` after it is the parent's method and not the pattern test.
+--- super-method-named-match
+class A { public function new() {} public function match(x:Int):Bool return x == 1; }
+class B extends A { override function match(x:Int):Bool return !super.match(x); }
+class P { static function main() trace(new B().match(1), new B().match(2)); }
+===
+P.hx:3: false,true
+
+# Each use of a generic local function has type parameters of its own, a use as a value too.
+--- generic-local-function-as-a-value
+class P {
+	static function main() {
+		function id<T>(x:T):T return x;
+		var f:Int->Int = id;
+		trace([1].map(id), ["a"].map(id), f(3), id("b"));
+	}
+}
+===
+P.hx:5: [1],[a],3,b
+
+# Of several call operators the one that takes the arguments is called.
+--- several-call-operators
+abstract F(Int) {
+	public function new(v) this = v;
+	@:op(a()) function none():String return "none";
+	@:op(a()) function one(i:Int):String return "int " + i;
+	@:op(a()) function two<T>(i:Int, t:T):T return t;
+}
+class P {
+	static function main() {
+		var f = new F(1);
+		trace(f(), f(2), f(2, "x"), f(2, 3) + 1);
+	}
+}
+===
+P.hx:10: none,int 2,x,4
+
+# A new Map waits for its key type until the end of the typing.
+--- map-argument-typed-by-the-next-argument
+class P {
+	static function f<K, V>(m:Map<K, V>, k:K) trace(k, m.exists(k));
+	static function main() {
+		f(new Map(), "x");
+		f(new Map(), 3);
+	}
+}
+===
+P.hx:2: x,false
+P.hx:2: 3,false
+
+# A field access operator claims any name, but not `iterator`.
+--- for-over-an-abstract-with-a-field-access-operator
+abstract Row(Array<Int>) {
+	public function new(a) this = a;
+	public var length(get, never):Int;
+	function get_length() return this.length;
+	@:arrayAccess function at(i:Int):Int return this[i];
+	@:op(a.b) function read(name:String):String return "field " + name;
+}
+class P {
+	static function main() {
+		for (x in new Row([1, 2])) trace(x);
+		trace(new Row([1]).foo);
+	}
+}
+===
+P.hx:10: 1
+P.hx:10: 2
+P.hx:11: field foo
+
+# A class takes its fields once its last build macro has run: `add` gives x a type that does not exist, and
+# `mend` replaces it.
+--- second-build-macro-mends-a-field
+@:build(Builds.add()) @:build(Builds.mend()) class T {}
+class P { static function main() trace(T.x); }
+===
+P.hx:2: 2
+
+# Where the type is that of the enum, or a Dynamic, its constructors are patterns.
+--- enum-patterns-by-the-type-of-the-subject
+enum E { A; B(i:Int); }
+abstract Ab(E) from E {}
+class P {
+	static function dyn(v:Dynamic) return switch (v) { case A: "a"; case B(i): "b" + i; case _: "other"; }
+	static function field(o:{v:Dynamic}) return switch (o) { case {v: B(i)}: i; case _: 0; }
+	static function over(v:Ab) return switch (v) { case A: 0; case B(i): i; }
+	static function orNull(v:Null<E>) return switch (v) { case null: -1; case A: 0; case B(i): i; }
+	static function constant(v:Any) return switch (v) { case 1: "one"; case null: "null"; case _: "other"; }
+	static function main() {
+		trace(dyn(A), dyn(B(2)), field({v: B(3)}), over(B(4)), orNull(null), orNull(B(5)));
+		trace(constant(1), constant(null), constant(A));
+	}
+}
+===
+P.hx:10: a,b2,3,4,-1,5
+P.hx:11: one,null,other
+
+# Each `overload` with an operator is an operator of its own, not the first one again.
+--- overloads-with-a-call-operator
+abstract F(Int) {
+	public function new(v) this = v;
+	@:op(a()) public overload extern inline function call(i:Int):String return "int " + i;
+	@:op(a()) public overload extern inline function call(s:String):String return "text " + s;
+	@:op(a()) public overload extern inline function call(l:Array<Int>):String return "list " + l;
+}
+abstract G(Int) {
+	public function new(v) this = v;
+	@:op(a()) public function first(b:Bool):String return "bool " + b;
+	@:op(a()) public overload extern inline function call(i:Int):String return "int " + i;
+	@:op(a()) public overload extern inline function call(s:String):String return "text " + s;
+}
+class P {
+	static function main() {
+		var f = new F(1), g = new G(1);
+		trace(f(1), f("a"), f([1]), f.call(2), f.call("b"));
+		trace(g(true), g(1), g("a"));
+	}
+}
+===
+P.hx:16: int 1,text a,list [1],int 2,text b
+P.hx:17: bool true,int 1,text a
+
+--- overloads-with-other-operators
+abstract F(Int) {
+	public function new(v) this = v;
+	@:op(A + B) public overload extern inline function plus(i:Int):String return "int " + i;
+	@:op(A + B) public overload extern inline function plus(s:String):String return "text " + s;
+	@:op(A + B) public static overload extern inline function sum(a:F, b:Bool):String return "bool " + b;
+	@:op(A + B) public static overload extern inline function sum(a:F, l:Array<Int>):String return "list " + l;
+	@:op(-A) public overload extern inline function minus():String return "negated";
+	@:op(A - B) public overload extern inline function minus(i:Int):String return "less " + i;
+	@:arrayAccess public overload extern inline function at(i:Int):String return "at " + i;
+	@:arrayAccess public overload extern inline function at(s:String):String return "named " + s;
+}
+class P {
+	static function main() {
+		var f = new F(1);
+		trace(f + 1, f + "a", f + true, f + [1]);
+		trace(-f, f - 1, f[1], f["a"]);
+	}
+}
+===
+P.hx:15: int 1,text a,bool true,list [1]
+P.hx:16: negated,less 1,at 1,named a
+
+# An enum abstract's values are statics of it, so an import brings them in by name.
+--- import-the-values-of-an-enum-abstract
+import Level.*;
+import Level.High as Top;
+class P {
+	static function main() {
+		trace(Low, High.text(), Top, steps, next(Low));
+		trace(switch (next(High)) { case Low: "low"; case High: "high"; });
+	}
+}
+===
+P.hx:5: 1,level 2,2,3,2
+P.hx:6: low

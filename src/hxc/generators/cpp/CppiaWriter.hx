@@ -121,6 +121,8 @@ class CppiaWriter {
 	// The cppia type name of each CALL's result, in the order the CALLs are written; null with
 	// -D no-cppia-call-types
 	final callTypes:Null<Array<String>>;
+	// What is known of the functions that the typed-AST walker's current expression calls
+	var closures:Null<CppiaClosures> = null;
 
 	public function new(com:Context, filename:String, asciiOut:Bool) {
 		this.com = com;
@@ -137,7 +139,7 @@ class CppiaWriter {
 	// The name a CALL's result type is written as. Only these, which every cppia runtime's type
 	// table resolves, so a module that gains one in its table still loads anywhere; a call whose
 	// result is anything else is Dynamic, as the CALL itself has it.
-	static function callTypeName(t:Null<CppType>):String {
+	public static function callTypeName(t:Null<CppType>):String {
 		return switch (t) {
 			case TCppScalar("int"): "int";
 			case TCppScalar("Float"): "Float";
@@ -701,10 +703,13 @@ class CppiaWriter {
 	}
 
 	public function genExpression(expr:TExpr):Void {
+		var isRoot = closures == null && callTypes != null;
+		if (isRoot) closures = new CppiaClosures(expr, []);
 		beginExpr();
 		writePos(expr);
 		genExpressionOnly(expr);
 		endExpr();
+		if (isRoot) closures = null;
 	}
 
 	// The typed-AST walker (main, __init__, enum meta)
@@ -940,7 +945,7 @@ class CppiaWriter {
 					write(op(IaCreateEnum) + enumText(en) + " " + stringText(field.name) + argN + commentOf(field.name) + "\n");
 				case _:
 					write(op(IaCall) + argN + "\n");
-					noteCall(CppTypeOf.cppTypeOf(expression.type));
+					if (closures != null) noteCall(closures.callType(expression));
 					genExpression(func);
 			}
 			var matchedArgs = switch (func.type) {

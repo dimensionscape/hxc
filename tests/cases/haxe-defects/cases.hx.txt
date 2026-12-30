@@ -92,3 +92,13 @@ class P { static function main() { var q:Q = q2; switch (q) { case q1: trace(1);
 ===
 P.hx:3: characters 68-70 : Warning : (WDeprecated) use other
 P.hx:2: characters 36-39 : Warning : (WDeprecated) use other
+
+# The names a pattern binds are for its guard and its body; an extractor of the same pattern sees none.
+--- extractor-that-reads-a-name-of-its-own-pattern
+class P {
+	static function main() {
+		switch [1, 1] { case [a, _ == a => true]: trace(a); case _: }
+	}
+}
+===
+P.hx:3: characters 33-34 : Unknown identifier : a

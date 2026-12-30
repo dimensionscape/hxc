@@ -908,6 +908,8 @@ class ModuleImports {
 	public var wildcards:Array<Path>;
 	public var usings:Array<Path>;
 	public var globals:StringMap<ImportedGlobal>;
+	// How many imports have bound names so far; the place of the next one among them
+	public var bound:Int = 0;
 	public var rawImports:Array<Import>;
 	// Load using modules eagerly in declaration order, with importPositions indices, so resolution
 	// errors retain their place among imports.
@@ -959,6 +961,13 @@ class ModuleImports {
 			if (e.p.min == p.min && e.p.max == p.max && e.p.file == p.file) { e.failed = true; return; }
 	}
 
+	// The last import that binds a name wins, whatever kind of import it is. A wildcard and the import of a
+	// module bind theirs only once the types they name are built, so the places decide, not the calls.
+	public function bindGlobal(name:String, g:ImportedGlobal):Void {
+		var known = globals.get(name);
+		if (known == null || known.at <= g.at) globals.set(name, g);
+	}
+
 	public function importFailed(p:Position):Bool {
 		for (e in importPositions)
 			if (e.p.min == p.min && e.p.max == p.max && e.p.file == p.file) return e.failed == true;
@@ -998,6 +1007,6 @@ typedef ImportedName = {modulePath:Path, sub:Null<String>, ?aliased:Bool, ?alias
 
 /**
  * Resolved static-field import: owning module, optional subtype and static field or enum
- * constructor.
+ * constructor; whether it is a static of the module itself, and the place of the import that binds it.
  */
-typedef ImportedGlobal = {ownerPath:Path, ownerSub:Null<String>, field:String, ?impIdx:Int};
+typedef ImportedGlobal = {ownerPath:Path, ownerSub:Null<String>, field:String, at:Int, ?ofModule:Bool, ?impIdx:Int};

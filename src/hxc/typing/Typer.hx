@@ -1343,15 +1343,11 @@ class Typer {
 			};
 			var allowDyn = expectedArrayAllowDynamic;
 			var ewt = expectedEt == null ? WithTypeTools.value : WithTypeTools.withType(expectedEt);
-			// An element that does not unify with the expected element type coerces through an implicit
-			// abstract cast.
+			// An element converts like any other value given to a known type: an abstract's own cast
+			// function comes before plain unification.
 			var tl = [for (e in el) {
 				var te = typeExpr(ctx, e, ewt);
-				if (expectedEt != null) {
-					try hxc.core.TypeUnification.unifyDefault(te.type, expectedEt)
-					catch (_:hxc.core.TypeUnification.UnifyError) te = castOrUnify(ctx, expectedEt, te, e.pos);
-				}
-				te;
+				expectedEt == null ? te : castOrUnify(ctx, expectedEt, te, te.pos);
 			}];
 			// Without an expected element type the elements must share one; a mixed literal is an error
 			// unless forced to Array<Dynamic> or in untyped code.
@@ -2953,7 +2949,7 @@ class Typer {
 				hxc.core.StringSort.sort(gnames);
 				for (name in gnames) {
 					var g = imports.globals.get(name);
-					var mt = try hxc.context.ModuleLoader.importedTypeDef(ctx.com, g.ownerPath, Position.nullPos, g.ownerSub) catch (_:Dynamic) null;
+					var mt = hxc.context.ModuleLoader.importedGlobalOwner(ctx.com, g, Position.nullPos);
 					if (mt == null) continue;
 					var s = g.field != null ? g.field : name;
 					// classImport, over the typedef's resolved type.
@@ -3419,7 +3415,7 @@ class Typer {
 				}
 				for (name in imports.globals.keys()) {
 					var g = imports.globals.get(name);
-					var mt = try hxc.context.ModuleLoader.importedTypeDef(ctx.com, g.ownerPath, Position.nullPos, g.ownerSub) catch (_:Dynamic) null;
+					var mt = hxc.context.ModuleLoader.importedGlobalOwner(ctx.com, g, Position.nullPos);
 					var cl = mt == null ? null : staticsOf(mt);
 					if (cl == null) continue;
 					try TypeResolve.resolveModule(ctx.com, cl.module) catch (_:Dynamic) {}
@@ -5204,7 +5200,13 @@ class Typer {
 					}
 				case _:
 			}
-			return AKExpr(TexprTools.makeLocal(v, p));
+			var local = TexprTools.makeLocal(v, p);
+			// A generic local function has its type parameters on the variable: each use of the name gives them
+			// fresh monomorphs, a use as a value too.
+			if (v.extra != null && v.extra.params.length > 0)
+				local.type = TypeFunctions.applyParams(v.extra.params,
+					TypeUnification.spawnConstrainedMonos(function(t) return t, v.extra.params), v.type);
+			return AKExpr(local);
 		}
 		switch (i) {
 			case "null":
@@ -5522,85 +5524,46 @@ class Typer {
 		return haxe.Int64.parseString(s);
 	}
 
-	// A bare identifier provided by an explicit static-field import (`import M.field`) or a static
-	// wildcard import (`import M.*` where M is a type): resolve it as that type's static field or
-	// enum constructor. Abstract members (CfImpl, which need `this`) are not importable unqualified.
+	// A bare identifier that an import binds to a static or to an enum constructor: the import of that field
+	// (`import M.field`), the wildcard over a type (`import M.*`) or the import of a module with statics of
+	// its own. ModuleLoader.bindImport fills the one table of them.
 	static function resolveImportedStatic(ctx:TyperContext, i:String, p:Position, mode:AccessMode):Null<AccessKind> {
 		var m = ctx.com.currentModule;
 		if (m == null) return null;
 		var imports = ctx.com.moduleImports.get(hxc.context.Context.pathKey(m.path));
 		if (imports == null) return null;
-		// A wildcard `import Class.*` skips @:noImportGlobal fields and constructors; an explicit field
-		// import is not filtered.
-		function tryType(mt:ModuleType, lookupName:String, wildcard:Bool = false):Null<AccessKind> {
+		var g = imports.globals.get(i);
+		if (g == null) return null;
+		var mt = hxc.context.ModuleLoader.importedGlobalOwner(ctx.com, g, p);
+		if (mt == null) return null;
+		function resolve(mt:ModuleType):Null<AccessKind> {
 			try TypeResolve.resolveModule(ctx.com, TypeFunctions.tModule(mt)) catch (_:Dynamic) {}
 			switch (mt) {
 				case TClassDecl(c):
 					forceBuild(ctx, c);
-					var cf = c.statics.get(lookupName);
-					if (cf != null && wildcard && TypeFunctions.hasMeta(":noImportGlobal", cf.meta)) cf = null;
+					var cf = c.statics.get(g.field);
 					if (cf != null) return Fields.fieldAccess(ctx, mode, cf, FHStatic(c), TexprTools.makeTypeExpr(TClassDecl(c), p), p);
 				case TAbstractDecl(a) if (a.impl != null):
-					var cf = a.impl.statics.get(lookupName);
-					if (cf != null && wildcard && TypeFunctions.hasMeta(":noImportGlobal", cf.meta)) cf = null;
-					if (cf != null && !TypeFunctions.hasClassFieldFlag(cf, CfImpl))
+					var cf = a.impl.statics.get(g.field);
+					if (cf != null) {
+						// A value of an enum abstract is a static of it. A function that needs `this` is found too,
+						// and refused.
+						if (TypeFunctions.hasClassFieldFlag(cf, CfImpl) && !TypeFunctions.hasClassFieldFlag(cf, CfEnum))
+							ctx.com.addDiagnostic("Cannot access non-static abstract field statically", p);
 						return Fields.fieldAccess(ctx, mode, cf, FHStatic(a.impl), TexprTools.makeTypeExpr(TClassDecl(a.impl), p), p);
-				case TEnumDecl(en) if (en.constrs.exists(lookupName)):
-					if (wildcard && TypeFunctions.hasMeta(":noImportGlobal", en.constrs.get(lookupName).meta)) return null;
-					return Fields.enumConstructor(ctx, en, TexprTools.makeTypeExpr(TEnumDecl(en), p), lookupName, p);
+					}
+				case TEnumDecl(en) if (en.constrs.exists(g.field)):
+					return Fields.enumConstructor(ctx, en, TexprTools.makeTypeExpr(TEnumDecl(en), p), g.field, p);
+				case TTypeDecl(td):
+					var target = try TypeFunctions.moduleTypeOfType(TypeFunctions.follow(td.type)) catch (_:Dynamic) null;
+					if (target != null) return resolve(target);
 				case _:
 			}
 			return null;
 		}
-		var g = imports.globals.get(i);
-		if (g != null) {
-			var mt = try hxc.context.ModuleLoader.importedTypeDef(ctx.com, g.ownerPath, p, g.ownerSub) catch (_:Dynamic) null;
-			if (mt != null) { var r = tryType(mt, g.field != null ? g.field : i); if (r != null) { imports.markImport(g.impIdx); return r; } }
-			// `import M.field` where field is a MODULE-LEVEL static: the module may have no main type at
-			// all; resolve against its statics holder.
-			var mod = try hxc.context.ModuleLoader.loadImportedModule(ctx.com, g.ownerPath, p) catch (_:Dynamic) null;
-			if (mod != null && mod.statics != null) {
-				try TypeResolve.resolveModule(ctx.com, mod) catch (_:Dynamic) {}
-				var sc = mod.statics;
-				var cf = sc.statics.get(g.field != null ? g.field : i);
-				if (cf != null) { imports.markImport(g.impIdx); return Fields.fieldAccess(ctx, mode, cf, FHStatic(sc), TexprTools.makeTypeExpr(TClassDecl(sc), p), p); }
-			}
-		}
-		// `import M.X` with an uppercase trailing X was recorded as a sub-type import; when M has no
-		// sub-type X, it falls back to a static field X of M's main type (an uppercase static).
-		var n = imports.names.get(i);
-		if (n != null && n.sub != null) {
-			var subMt = try hxc.context.ModuleLoader.importedTypeDef(ctx.com, n.modulePath, p, n.sub) catch (_:Dynamic) null;
-			if (subMt == null) {
-				var mainMt = try hxc.context.ModuleLoader.importedTypeDef(ctx.com, n.modulePath, p, null) catch (_:Dynamic) null;
-				if (mainMt != null) { var r = tryType(mainMt, n.sub); if (r != null) { imports.markImport(n.impIdx); return r; } }
-				// An uppercase module-level static (`import M.UpperCase [as X]`) is recorded as a sub-type
-				// import; when no such type exists it is a field of statics.
-				var mod = try hxc.context.ModuleLoader.loadImportedModule(ctx.com, n.modulePath, p) catch (_:Dynamic) null;
-				if (mod != null && mod.statics != null) {
-					try TypeResolve.resolveModule(ctx.com, mod) catch (_:Dynamic) {}
-					var sc = mod.statics;
-					var cf = sc.statics.get(n.sub);
-					if (cf != null) return Fields.fieldAccess(ctx, mode, cf, FHStatic(sc), TexprTools.makeTypeExpr(TClassDecl(sc), p), p);
-				}
-			}
-		}
-		// A plain module import (`import M;`) exposes every PUBLIC module-level static of M as a bare
-		// identifier. An aliased or sub-type import does not, and neither does a using. A later import
-		// OVERWRITES an earlier binding, so scan last import first.
-		var oi = imports.order.length - 1;
-		while (oi >= 0) {
-			var ni = imports.order[oi--];
-			if (ni.sub != null || ni.aliased == true || ni.fromUsing == true) continue;
-			var mod = try hxc.context.ModuleLoader.loadImportedModule(ctx.com, ni.modulePath, p) catch (_:Dynamic) continue;
-			if (mod.statics == null) continue;
-			try TypeResolve.resolveModule(ctx.com, mod) catch (_:Dynamic) {}
-			var sc = mod.statics;
-			var cf = sc.statics.get(i);
-			if (cf != null && TypeFunctions.hasClassFieldFlag(cf, CfPublic))
-				return Fields.fieldAccess(ctx, mode, cf, FHStatic(sc), TexprTools.makeTypeExpr(TClassDecl(sc), p), p);
-		}
-		return null;
+		var r = resolve(mt);
+		if (r != null) imports.markImport(g.impIdx);
+		return r;
 	}
 
 	// A bare identifier naming a module-level field (stored on the synthetic <Module>_Fields_ class).
@@ -5665,37 +5628,25 @@ class Typer {
 		ownTypes.reverse();
 		var own = scan(ownTypes);
 		if (own != null) return own;
-		// A module import brings the constructors/members of that module's enums into scope.
+		// Then the types the imports bring, the last import first: every type of an imported module that is
+		// not private to it, or the one type an import names. An alias names an enum all the same.
 		var imports = ctx.com.moduleImports.get(hxc.context.Context.pathKey(m.path));
-		if (imports != null) {
-			function scanPath(path:hxc.core.Globals.Path):Null<ModuleType> {
-				var md = try hxc.context.ModuleLoader.loadImportedModule(ctx.com, path, Position.nullPos) catch (_:Dynamic) null;
-				if (md != null) try hxc.typing.TypeResolve.resolveModule(ctx.com, md) catch (_:Dynamic) {}
-				return md == null ? null : scan(md.types);
-			}
-			// Reversed declaration order: imports are prepended, so a name exposed by several imports
-			// resolves to the last-declared one.
-			var impIdx = imports.order.length - 1;
-			while (impIdx >= 0) {
-				var imp = imports.order[impIdx--];
-				if (imp.aliased == true) continue;
-				if (imp.sub != null) {
-					// A sub-type import (`import pack.Module.Sub`) exposes constructors/members only when the
-					// imported sub-type is ITSELF an enum or enum-abstract (`import haxe.CallStack.StackItem`
-					// brings FilePos/Method/...); it must not expose a sibling enum in the same module, or a
-					// member like haxe.display.Display.DisplayItemKind.Type would shadow the std Type class when
-					// only the sibling `Package` typedef was imported. Scan just the imported sub-type.
-					var md = try hxc.context.ModuleLoader.loadImportedModule(ctx.com, imp.modulePath, Position.nullPos) catch (_:Dynamic) null;
-					if (md != null) {
-						try hxc.typing.TypeResolve.resolveModule(ctx.com, md) catch (_:Dynamic) {}
-						for (mt in md.types) if (TypeFunctions.tPath(mt).name == imp.sub) {
-							var r = scan([mt]); if (r != null) return r;
-						}
-					}
-				} else {
-					// A whole-module import (`import pack.Module`) brings every enum's constructors into scope.
-					var r = scanPath(imp.modulePath); if (r != null) return r;
-				}
+		if (imports == null) return null;
+		var k = imports.order.length - 1;
+		while (k >= 0) {
+			var ni = imports.order[k--];
+			var md = try hxc.context.ModuleLoader.loadImportedModule(ctx.com, ni.modulePath, Position.nullPos) catch (_:Dynamic) null;
+			if (md == null) continue;
+			try hxc.typing.TypeResolve.resolveModule(ctx.com, md) catch (_:Dynamic) {}
+			// An import that names one type exposes no other: a member like
+			// haxe.display.Display.DisplayItemKind.Type would shadow the std Type class when only the
+			// sibling `Package` typedef was imported.
+			var one = ni.sub != null ? ni.sub : ni.aliased == true ? ni.modulePath.name : null;
+			var r = scan([for (mt in md.types)
+				if (!TypeFunctions.tPrivate(mt) && (one == null || TypeFunctions.tPath(mt).name == one)) mt]);
+			if (r != null) {
+				imports.markImport(ni.impIdx);
+				return r;
 			}
 		}
 		return null;
@@ -6283,56 +6234,49 @@ class Typer {
 					Calls.accessorCallResult(fa, Calls.buildCall(ctx, AKUsingField({thisExpr: se.thisExpr, access: getterFa}), [], WithTypeTools.value, fa.pos));
 				}
 			case AKUsingField(se):
-				// Reading an abstract/static-extension field: a property calls its impl getter with the
-				// receiver; otherwise read the impl field directly.
+				// A function of an abstract or a static extension, read as a value: a closure with the receiver
+				// applied. A property comes as AKUsingAccessor.
 				var fa = se.access;
-				var implC = FieldAccessTools.getHostClassRaise(fa.host);
-				var getterCf = implC.statics.get("get_" + fa.field.name);
-				if (getterCf != null) {
-					var getterFa = FieldAccessTools.create(TexprTools.makeStaticThis(implC, fa.pos), getterCf, fa.host, false, fa.pos);
-					Calls.buildCall(ctx, AKUsingField({thisExpr: se.thisExpr, access: getterFa}), [], WithTypeTools.value, fa.pos);
-				} else {
-					var fieldExpr = FieldAccessTools.getFieldExpr(fa, FGet);
-					switch (TypeFunctions.follow(fieldExpr.type)) {
-						case TFun(sig) if (sig.args.length > 0):
-							// AKUsingField: the closure binds the receiver through an OUTER one-arg wrapper
-							// `function(_e) return function(args) ...` applied to the receiver; expression
-							// reduction later inlines the immediate call, so a receiver read inside the
-							// inner closure stays the bound `_e` local (the capture forces the temp).
-							var p = fa.pos;
-							var receiverType = switch (TypeFunctions.follow(se.thisExpr.type)) {
-								case TAbstract(a, tl) if (TypeFunctions.hasClassFieldFlag(fa.field, CfImpl)):
-									TypeFunctions.applyParams(a.params, tl, a.thisType);
-								case _:
-									se.thisExpr.type;
-							};
-							try TypeUnification.unifyDefault(receiverType, sig.args[0].t) catch (_:Dynamic) {};
-							var rest = sig.args.slice(1);
-							var ret = sig.ret;
-							var tcallb = TFun({args: rest, ret: ret});
-							var twrap = TFun({args: [{name: "_e", opt: false, t: se.thisExpr.type}], ret: tcallb});
-							var args:Array<TFuncArg> = [];
-							var locals:Array<TExpr> = [];
-							for (a in rest) {
-								var vt = a.opt ? ctx.com.basic.tnull(a.t) : a.t;
-								// An unnamed function-type argument gets a bare generated local (renamed
-								// _g), a named one keeps its name.
-								var name = a.name == "" ? "`" : a.name;
-								var v = TypeFunctions.allocVar(VGenerated, name, vt, p);
-								args.push({v: v, c: a.opt ? TypeFunctions.mk(TConst(TNull), vt, p) : null});
-								locals.push(TypeFunctions.mk(TLocal(v), vt, p));
-							}
-							var ve = TypeFunctions.allocVar(VGenerated, "_e", se.thisExpr.type, se.thisExpr.pos);
-							var call = Calls.makeCall(ctx, fieldExpr,
-								[TypeFunctions.mk(TLocal(ve), ve.type, p)].concat(locals), ret, p);
-							var body = isVoid(TypeFunctions.follow(ret)) ? call : TypeFunctions.mk(TReturn(call), TypeFunctions.tDynamic, p);
-							var ecallb = TypeFunctions.mk(TFunction(new TFunc(args, ret, body)), tcallb, p);
-							var ewrap = TypeFunctions.mk(TFunction(new TFunc([{v: ve, c: null}], tcallb,
-								TypeFunctions.mk(TReturn(ecallb), TypeFunctions.tDynamic, p))), twrap, p);
-							Calls.makeCall(ctx, ewrap, [se.thisExpr], tcallb, p);
-						case _:
-							FieldAccessTools.getFieldExpr(fa, FRead);
-					}
+				var fieldExpr = FieldAccessTools.getFieldExpr(fa, FGet);
+				switch (TypeFunctions.follow(fieldExpr.type)) {
+					case TFun(sig) if (sig.args.length > 0):
+						// AKUsingField: the closure binds the receiver through an OUTER one-arg wrapper
+						// `function(_e) return function(args) ...` applied to the receiver; expression
+						// reduction later inlines the immediate call, so a receiver read inside the
+						// inner closure stays the bound `_e` local (the capture forces the temp).
+						var p = fa.pos;
+						var receiverType = switch (TypeFunctions.follow(se.thisExpr.type)) {
+							case TAbstract(a, tl) if (TypeFunctions.hasClassFieldFlag(fa.field, CfImpl)):
+								TypeFunctions.applyParams(a.params, tl, a.thisType);
+							case _:
+								se.thisExpr.type;
+						};
+						try TypeUnification.unifyDefault(receiverType, sig.args[0].t) catch (_:Dynamic) {};
+						var rest = sig.args.slice(1);
+						var ret = sig.ret;
+						var tcallb = TFun({args: rest, ret: ret});
+						var twrap = TFun({args: [{name: "_e", opt: false, t: se.thisExpr.type}], ret: tcallb});
+						var args:Array<TFuncArg> = [];
+						var locals:Array<TExpr> = [];
+						for (a in rest) {
+							var vt = a.opt ? ctx.com.basic.tnull(a.t) : a.t;
+							// An unnamed function-type argument gets a bare generated local (renamed
+							// _g), a named one keeps its name.
+							var name = a.name == "" ? "`" : a.name;
+							var v = TypeFunctions.allocVar(VGenerated, name, vt, p);
+							args.push({v: v, c: a.opt ? TypeFunctions.mk(TConst(TNull), vt, p) : null});
+							locals.push(TypeFunctions.mk(TLocal(v), vt, p));
+						}
+						var ve = TypeFunctions.allocVar(VGenerated, "_e", se.thisExpr.type, se.thisExpr.pos);
+						var call = Calls.makeCall(ctx, fieldExpr,
+							[TypeFunctions.mk(TLocal(ve), ve.type, p)].concat(locals), ret, p);
+						var body = isVoid(TypeFunctions.follow(ret)) ? call : TypeFunctions.mk(TReturn(call), TypeFunctions.tDynamic, p);
+						var ecallb = TypeFunctions.mk(TFunction(new TFunc(args, ret, body)), tcallb, p);
+						var ewrap = TypeFunctions.mk(TFunction(new TFunc([{v: ve, c: null}], tcallb,
+							TypeFunctions.mk(TReturn(ecallb), TypeFunctions.tDynamic, p))), twrap, p);
+						Calls.makeCall(ctx, ewrap, [se.thisExpr], tcallb, p);
+					case _:
+						FieldAccessTools.getFieldExpr(fa, FRead);
 				}
 			case AKAccess(_, _, _, _, _): throw new TypingError("Abstract array access is not yet ported", Position.nullPos);
 			case AKResolve(se, name): resolveCall(ctx, se, name, se.access.pos);
@@ -7607,23 +7551,11 @@ class Typer {
 						}
 					case _:
 				}
-				// An explicitly requested specialization whose selector is still an unresolved mono is
-				// rejected. Keep an untyped `new Map()` available for later inference, but report the
-				// diagnostic when the expected Map type supplied the open parameter (the generic empty-map
-				// case).
-				var selector = usedAtl.length > 0 ? TypeFunctions.followWithAbstracts(usedAtl[0]) : TypeFunctions.tDynamic;
-				var expectedOpen = switch (withType) {
-					case WithType(_, FunctionArgument(_)): true;
-					case _: false;
-				};
-				function checkKnown():Void if (expectedOpen && TypeFunctions.hasMono(selector)) {
-					var at = TypeFunctions.applyParams(a.params, usedAtl, a.thisType);
-					throw new TypingError("Type parameters of multi type abstracts must be known (for " + hxc.core.TPrinting.sTypeStr(at) + ")", p);
-				}
 				// Every multiType construction is typed as TNew of the impl; a later filter rewrites it to
-				// the @:to cast's static call. Resolving eagerly here would make typing-time inlines (an
-				// abstract member called on the fresh construction) see a concrete-typed receiver instead
-				// of the abstract.
+				// the @:to cast's static call, and reports a type parameter that is still open then. Until
+				// then anything can bind it: `f(new Map(), "x")` learns the key from the second argument.
+				// Resolving eagerly here would also make typing-time inlines (an abstract member called on
+				// the fresh construction) see a concrete-typed receiver instead of the abstract.
 				if (a.impl != null) {
 					var sig = switch (a.impl.statics.get("_new")) {
 						case null:
@@ -7637,10 +7569,8 @@ class Typer {
 							}
 					}
 					var r = constructorCall(function() return Calls.unifyCallArgs(ctx, el, sig.args, sig.ret, p));
-					checkKnown();
 					return TypeFunctions.mk(TNew(a.impl, usedAtl, r.el), TAbstract(a, usedAtl), p);
 				}
-				checkKnown();
 				var selection = resolveMultiType(ctx, a, usedAtl, p);
 				// The cast call takes the receiver plus the full constructor argument list: TNew is typed
 				// against _new (padding omitted optionals with nulls) and the abstract-cast filter appends

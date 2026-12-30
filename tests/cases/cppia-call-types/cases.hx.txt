@@ -1,0 +1,119 @@
+# The cppia text that -debug writes, with the resource __cppia_call_types: the type of the result of each
+# CALL, in the order they are written. Apart from the resource and its name it is the text Haxe 4.3.7
+# writes. The fixture's export_classes.info makes haxe.Log and its like host classes, as in cppia-shape.
+
+# Only `known` holds nothing but function literals, so its call alone is noted as Int (type 7). The type of
+# the others says Int too, but `lookup`, which gives a null, passes for a String->Int: they stay Dynamic
+# (type 2). `call` itself is called with CALLSTATIC, which is not listed.
+--- only-calls-of-known-functions-are-typed
+class P {
+	static function lookup(key:String):Null<Int> return null;
+	static function call(f:String->Int):Bool return f("a") == 0;
+	static function main() {
+		var known = function(n:Int):Int return n + 1;
+		var changed = function(key:String):Int return 1;
+		var nothing = known(1) + changed("a");
+		changed = lookup;
+		if (call(lookup) || changed("a") == 0) throw nothing;
+	}
+}
+===
+CPPIA
+15
+0 
+6 lookup
+3 key
+4 P.hx
+4 call
+1 f
+1 a
+4 main
+5 known
+1 n
+7 changed
+7 nothing
+8 nothing1
+1 ?
+18 __cppia_call_types
+8
+0 
+1 P
+7 Dynamic
+6 String
+4 null
+4 bool
+4 void
+3 int
+1
+CLASS 1 0 0 
+3
+FUNCTION 1 0 1  2 1 2 0 3  
+3	2	FUN 2 1
+		2 5775 0 3 0
+3	2		BLOCK  1
+3	2			RETVAL 4 
+3	2				NULL 
+FUNCTION 1 0 4  5 1 5 0 2  
+3	3	FUN 5 1
+		5 5776 0 2 0
+3	3		BLOCK  1
+3	3			RETVAL 5 
+3	3				== 
+3	3					CALL 1 
+3	3						VAR 5776
+3	3						s 6 
+3	3					i 0 
+FUNCTION 1 0 7  6 0 
+3	4	FUN 6 0
+3	4		BLOCK  6
+3	5			TVARS 1
+					VARDECLI 8 5778 0 2  2 
+3	5				FUN 7 1
+					9 5777 0 7 0
+3	5					BLOCK  1
+3	5						RETVAL 7 
+3	5							+ 
+3	5								VAR 5777
+3	5								i 1 
+3	6			TVARS 1
+					VARDECLI 10 5780 0 2  2 
+3	6				FUN 7 1
+					2 5779 0 3 0
+3	6					BLOCK  1
+3	6						RETVAL 7 
+3	6							i 1 
+3	7			TVARS 1
+					VARDECLI 11 8838 0 7  7 
+3	7				CASTINT 
+3	7					CALL 1 
+3	7						VAR 5778
+3	7						i 1 
+3	7			TVARS 1
+					VARDECLI 12 5781 0 7  7 
+3	7				+ 
+3	7					VAR 8838
+3	7					CALL 1 
+3	7						VAR 5780
+3	7						s 6 
+3	8			SET 
+3	8				VAR 5780
+3	8				FSTATIC 1  1 
+3	9			IF 
+3	9				|| 
+3	9					CALLSTATIC 1  4 1 
+3	9						FSTATIC 1  1 
+3	9					== 
+3	9						CALL 1 
+3	9							VAR 5780
+3	9							s 6 
+3	9						i 0 
+3	9				BLOCK  1
+3	9					THROW 
+3	9						VAR 5781
+
+MAIN 
+13	1	CALLSTATIC 1  7 0 
+
+RESOURCES 1
+RESO 14 11
+1 4 2 7 2 2

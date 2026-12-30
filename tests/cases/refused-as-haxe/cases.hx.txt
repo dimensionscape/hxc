@@ -1,0 +1,107 @@
+# Programs that Haxe 4.3.7 refuses: each === block is the message it gives. The file of a case is P.hx.
+
+# A value of a type that says nothing of an enum is switched on as it is, and an enum's constructor is no
+# pattern for it. Only a Dynamic takes the enum of its first case.
+--- switch-on-any
+enum E { A; B(i:Int); }
+class P {
+	static function main() switch (("x" : Any)) { case A: trace("a"); case _: }
+}
+===
+P.hx:3: characters 48-66 : Incompatible pattern
+
+--- switch-on-any-after-a-constant
+enum E { A; B(i:Int); }
+class P {
+	static function main() switch (("x" : Any)) { case "x": case B(i) if (i > 0): trace(i); case _: }
+}
+===
+P.hx:3: characters 58-97 : Incompatible pattern
+
+--- switch-on-an-enum-value
+enum E { A; B(i:Int); }
+class P {
+	static function f(v:EnumValue) return switch (v) { case B(i): i; case _: 0; }
+}
+===
+P.hx:3: characters 53-65 : Incompatible pattern
+
+--- switch-on-an-either-type
+enum E { A; B(i:Int); }
+class P {
+	static function f(v:haxe.extern.EitherType<E, Int>) return switch (v) { case B(i): i; case _: 0; }
+}
+===
+P.hx:3: characters 74-86 : Incompatible pattern
+
+--- switch-on-a-type-parameter
+enum E { A; B(i:Int); }
+class P {
+	static function f<T>(v:T) return switch (v) { case B(i): i; case _: 0; }
+}
+===
+P.hx:3: characters 48-60 : Incompatible pattern
+
+--- switch-on-a-type-parameter-bound-to-an-enum
+import haxe.ds.Option;
+class P {
+	static function f<T:Option<Int>>(v:T) return switch (v) { case Some(i): i; case _: 0; }
+}
+===
+P.hx:3: characters 60-75 : Incompatible pattern
+
+--- switch-on-a-type-parameter-or-null
+enum E { A; B(i:Int); }
+class P {
+	static function f<T>(v:Null<T>) return switch (v) { case B(i): i; case _: 0; }
+}
+===
+P.hx:3: characters 54-66 : Incompatible pattern
+
+--- switch-on-a-pair-with-a-type-parameter
+enum Kind<T> { Number:Kind<Int>; Maybe:Kind<haxe.ds.Option<Int>>; }
+class P {
+	static function f<T>(k:Kind<T>, v:T) return switch [k, v] { case [Maybe, Some(i)]: i; case _: 0; }
+}
+===
+P.hx:3: characters 62-86 : Incompatible pattern
+
+--- switch-on-a-field-of-type-any
+enum E { A; B(i:Int); }
+class P {
+	static function f(o:{v:Any, n:Int}) return switch (o) { case {v: B(i), n: 1}: i; case {n: 2}: 2; case _: 0; }
+}
+===
+P.hx:3: characters 58-81 : Incompatible pattern
+
+--- switch-on-an-element-of-type-any
+enum E { A; B(i:Int); }
+class P {
+	static function f(l:Array<Any>) return switch (l) { case [B(i)]: i; case _: 0; }
+}
+===
+P.hx:3: characters 54-68 : Incompatible pattern
+
+--- switch-on-an-enum-argument-of-type-any
+enum E { A; B(i:Int); }
+class P {
+	static function f(o:haxe.ds.Option<Any>) return switch (o) { case Some(B(i)): i; case _: 0; }
+}
+===
+P.hx:3: characters 63-81 : Incompatible pattern
+
+--- switch-on-what-a-map-of-any-gives
+enum E { A; B(i:Int); }
+class P {
+	static function f(m:haxe.ds.StringMap<Any>) return switch (m.get("k")) { case B(i): i; case _: 0; }
+}
+===
+P.hx:3: characters 75-87 : Incompatible pattern
+
+--- switch-on-a-dynamic-that-begins-with-a-constant
+enum E { A; B(i:Int); }
+class P {
+	static function f(v:Dynamic) return switch (v) { case 1: 1; case B(i): i; case _: 0; }
+}
+===
+P.hx:3: characters 62-74 : Incompatible pattern
