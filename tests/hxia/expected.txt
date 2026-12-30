@@ -106,3 +106,4 @@ ownErrorAny	bad true
 stepped	10 9 10 9 10 1 0 1073741824 3 2 5 4 -2147483648 2147483647 2147483647 -2147483648 1.5 0.5 1.5 0
 beforeSuper	7 1.5 false null 0; 3 2.5 false early 0; 0 0 true null 0; 0 0 false null 4; 7 1.5; 0 0
 memory	-1 -2 -3 -1 112 17 -5 -1 -1 -1 -6 -1 -1 -1 -3 65533 4464 -5 -6 4.5 -0.30000000000000004 255 -5 -0.30000000000000004
+classNames	true false false false false false false

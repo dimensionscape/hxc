@@ -170,9 +170,13 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 	// has once for all
 	static final PER_TYPE = ["lime.app.Promise", "openfl.display.ShaderInput", "openfl.display.ShaderParameter"];
 
+	static final isPath = ~/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+
 	// The statics of an abstract are in an object Haxe registers nowhere. It is a variable of the
 	// page's program, which eval, called by its own name, still sees.
 	static function abstractClass(name:String):Dynamic {
+		if (!isPath.match(name))
+			return null;
 		// "haxe._Int64.Int64_Impl_" is written as the abstract itself, haxe_Int64
 		var path = name.substr(0, name.length - 6).split(".");
 		if (path.length > 1 && StringTools.startsWith(path[path.length - 2], "_"))
