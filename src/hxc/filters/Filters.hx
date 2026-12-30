@@ -733,8 +733,8 @@ class Filters {
 			// monomorph. A type parameter is not a monomorph, so `Map<String, V>` inside a generic class
 			// resolves to StringMap<V> like any closed key; treating it as open would leave the call on IMap
 			// and block the inline forward in Map.clear/toString.
-			return try Typer.resolveMultiTypeConcrete(a, pl, p)
-				catch (_:Dynamic) TypeFunctions.applyParams(a.params, pl, a.thisType);
+			var concrete = TypeFunctions.tryMultiType(a, pl);
+			return concrete != null ? concrete : TypeFunctions.applyParams(a.params, pl, a.thisType);
 		}
 		function maybeCast(e:TExpr, t:T, p:Position):TExpr {
 			return TypeUnification.typeIseqDefault(e.type, t) ? e : TypeFunctions.mk(TCast(e, null), t, p);
@@ -1005,6 +1005,7 @@ class Filters {
 
 	public static function run(tctx:TyperContext):Void {
 		var com = tctx.com;
+		TypeFunctions.keepMultiTypeAnswers();
 		registerDescendants(com);
 		// A cached type (reused from the server cache, already restored to its post-RenameVars snapshot)
 		// skips the whole filter pipeline; only the destructive stages below re-run on it. An uncached
