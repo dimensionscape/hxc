@@ -37,7 +37,7 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 		var global:Dynamic = js.Lib.global;
 		// The page's own counter behind $bind, so a method bound by either side is one closure
 		js.Syntax.code("{0}.$haxeUID |= 0", global);
-		takeLists();
+		prepare();
 		// C++ has a class with a name for each of these, js a nameless object
 		for (t in (["Int" => Int, "Float" => Float, "Bool" => Bool, "Dynamic" => Dynamic, "Class" => Class, "Enum" => Enum] : Map<String, Dynamic>).keyValueIterator())
 			t.value.__name__ = t.key;
@@ -75,35 +75,32 @@ class DirectWorld implements DirectHost implements hxia.ScriptWorld {
 		return c != null && c.prototype != null && js.Syntax.code("({0} in {1})", name, c.prototype);
 	}
 
-	static var listsTaken = false;
+	static var prepared = false;
 
-	// A function of the page that takes any number of arguments is given them one by one in js, and by a script as
-	// one list, as in C++. The page has no call of its own that gives one of them a single list
-	static function takeLists():Void {
-		if (listsTaken)
+	// What is done once for all scripts of the page
+	static function prepare():Void {
+		if (prepared)
 			return;
-		listsTaken = true;
+		prepared = true;
 		CppReflect.keepOrder();
 		hxia.interp.Values.functionText = hxia.lower.CppReflect.textOf;
 		var text:Dynamic = js.Syntax.field(js.Boot, "__string_rec");
 		js.Syntax.code("{0}.__string_rec = function(v, s) { return typeof v === \"function\" && !v.__name__ && !v.__ename__ ? {1}(v) : {2}(v, s); }", js.Boot,
 			hxia.lower.CppReflect.textOf, text);
-		for (line in haxe.Resource.getString("hxia.rest").split("\n")) {
-			var parts = line.split(";"), c:Dynamic = parts.length < 4 ? null : pageClass(parts[0]);
-			if (c == null)
-				continue;
-			var on:Dynamic = parts[1] == "!" ? c : c.prototype;
-			if (js.Syntax.field(on, parts[2]) != null)
-				takeList(on, parts[2], Std.parseInt(parts[3]));
-		}
+		hxia.HostCore.markRest(pageClass);
 	}
 
-	static function takeList(on:Dynamic, name:String, before:Int):Void {
-		var f:Dynamic = js.Syntax.field(on, name);
-		js.Syntax.code("{0}[{1}] = function(...given) { return {2}.apply(this, given.length === {3} + 1 && Array.isArray(given[{3}]) ? given.slice(0, {3}).concat(given[{3}]) : given); }",
-			on, name, f, before);
-		js.Syntax.code("{0}[{1}].__count__ = {2} + 1", on, name, before);
-	}
+	public function restOf(type:String, name:String, isStatic:Bool):Int
+		return signatures.restOf(type, name, isStatic);
+
+	public function isRestName(name:String):Bool
+		return signatures.isRestName(name);
+
+	public final listed:Dynamic = hxia.HostCore.listed;
+
+	// Marks a function of a script's class in the place of one of the page's that takes any number of arguments
+	public function isRest(f:Dynamic, before:Int):Void
+		hxia.HostCore.isRest(f, before);
 
 	// A class by its name, as Type.resolveClass finds it for a script
 	public static function named(name:String):Dynamic {

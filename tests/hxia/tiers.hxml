@@ -6,6 +6,8 @@ HostBase
 HostShape
 HostTool
 HostUtil
+HostMany
+HostTakes
 --macro hxia.macro.Signatures.embed()
 -dce no
 --js build/tiers.js

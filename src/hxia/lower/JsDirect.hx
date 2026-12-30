@@ -14,6 +14,10 @@ interface DirectHost extends HostKinds {
 	function hostEnum(name:String):Dynamic;
 	// Whether a host class has a member of that name. Yes where that is not known
 	function has(type:String, name:String):Bool;
+	// How many arguments a function of a host class takes before those it takes in any number, or -1 (HostSignatures)
+	function restOf(type:String, name:String, isStatic:Bool):Int;
+	// Whether any host function of that kind has the name
+	function isRestName(name:String):Bool;
 	// Whether an object of a host class holds a var of that name
 	function hasVar(type:String, name:String):Bool;
 }
@@ -412,9 +416,12 @@ class JsDirect {
 						fn = new Fn(KVoid);
 						var body = block(f.body);
 						topLevel.push("function " + staticFuns.get(name + "." + n) + "(){\n" + hoisted() + body + "}\n");
-					} else if (f.ints[0] != 1)
-						out.add("$p" + dot(n) + " = " + func(f.body, "function") + ";\n");
-					else if (f.ints[1] == 1)
+					} else if (f.ints[0] != 1) {
+						var rest = restAt(name, n);
+						out.add("$p" + dot(n) + " = " + func(f.body, "function", "", false, rest) + ";\n");
+						if (rest >= 0)
+							out.add("$host.isRest($p" + dot(n) + ", " + rest + ");\n");
+					} else if (f.ints[1] == 1)
 						staticVar(id, n, staticVars.get(name + "." + n), func(f.body, "function"));
 					else {
 						var s = staticFuns.get(name + "." + n);
@@ -471,13 +478,13 @@ class JsDirect {
 	// ---- functions and statements
 
 	// FUN ints: [type, argc, then per arg: nameId, id, captured, type, marker], kids: defaults, body
-	function func(n:OpNode, head:String, first:String = "", arrow:Bool = false):String {
+	function func(n:OpNode, head:String, first:String = "", arrow:Bool = false, rest:Int = -1):String {
 		fn = new Fn(typer.typeKind(n.ints[0]), fn);
 		var args = [], defaults = new StringBuf();
 		var at = 2, kid = 0;
 		for (_ in 0...n.ints[1]) {
 			var a = "L" + n.ints[at + 1];
-			args.push(a);
+			args.push(args.length == rest ? "..." + a : a);
 			var k = typer.typeKind(n.ints[at + 3]);
 			if (n.ints[at + 4] == 1)
 				defaults.add("if (" + a + " == null) " + a + " = " + as(n.kids[kid++], k) + ";\n");
@@ -838,10 +845,42 @@ class JsDirect {
 			+ (to.kind == KInt ? "(" + t + " " + by + " 1 | 0)" : t + " " + by + " 1") + ", " + t + ")";
 	}
 
-	function args(kids:Array<OpNode>, from:Int, ?kinds:Array<Kind>):String {
+	// How many arguments a method takes before those it takes in any number, or -1. A script's class writes one in the
+	// place of the page's as the page does, since both call it
+	function restAt(type:String, name:String):Int {
+		if (!host.isRestName(name))
+			return -1;
+		var c = typer.classes.get(type);
+		while (c != null) {
+			// One of its own takes its list as any other argument
+			if (name == "new" && Lambda.exists(c.decl.fields, f -> f.kind == "function" && strings[f.ints[2]] == "new"))
+				return -1;
+			for (k in 0...c.decl.ints[2]) {
+				var at = restAt(types[c.decl.ints[3 + k]], name);
+				if (at >= 0)
+					return at;
+			}
+			if (c.superName == null)
+				return -1;
+			type = c.superName;
+			c = typer.classes.get(type);
+		}
+		return host.restOf(type, name, false);
+	}
+
+	// `rest` is where the list stands that the function takes one by one
+	function args(kids:Array<OpNode>, from:Int, ?kinds:Array<Kind>, rest:Int = -1):String {
 		var l = [];
 		for (i in from...kids.length) {
 			var k = kids[i];
+			if (i - from == rest) {
+				if (k.op == "ADEF")
+					for (item in k.kids)
+						l.push(as(item, Kind.ofItem(typer.typeName(k.ints[0]))));
+				else
+					l.push("..." + expr(k));
+				continue;
+			}
 			l.push(kinds != null && i - from < kinds.length && kinds[i - from] != KObj ? as(k, kinds[i - from]) : expr(k));
 		}
 		return l.join(", ");
@@ -932,6 +971,8 @@ class JsDirect {
 			case "FSTATIC":
 				var t = types[n.ints[0]], m = strings[n.ints[1]];
 				var ref = staticRef(t, m);
+				if (!classIds.exists(t) && host.restOf(t, m, true) >= 0)
+					return "$listed(" + ref + ")";
 				return n.kind == KInt && !typer.classes.exists(t) ? "(" + ref + " | 0)" : ref;
 			case "FTHISINST", "FTHISNAME": return member("this", typer.typeName(n.ints[0]), strings[n.ints[1]], n);
 			case "FLINK", "FNAME": return member(kid(0), typer.typeName(n.ints[0]), strings[n.ints[1]], n);
@@ -949,10 +990,10 @@ class JsDirect {
 				var t = types[n.ints[0]], m = strings[n.ints[1]];
 				if (!classIds.exists(t))
 					onHost(t, m);
-				return classRef(t) + ".prototype" + dot(m) + ".call(this" + comma(args(n.kids, 0, typer.argKinds(t, m))) + ")";
+				return classRef(t) + ".prototype" + dot(m) + ".call(this" + comma(args(n.kids, 0, typer.argKinds(t, m), restAt(t, m))) + ")";
 			case "CALLSUPERNEW":
 				var t = types[n.ints[0]];
-				return classRef(t) + ".call(this" + comma(args(n.kids, 0, typer.argKinds(t, "new"))) + ")";
+				return classRef(t) + ".call(this" + comma(args(n.kids, 0, typer.argKinds(t, "new"), restAt(t, "new"))) + ")";
 			case "CALLGLOBAL": return callGlobal(n);
 			case _:
 				throw new LowerError("op '" + n.op + "' is not translated");
@@ -1069,7 +1110,7 @@ class JsDirect {
 			return "[]";
 		if (t == "String")
 			return expr(n.kids[0]);
-		return "new " + classRef(t) + "(" + args(n.kids, 0, typer.argKinds(t, "new")) + ")";
+		return "new " + classRef(t) + "(" + args(n.kids, 0, typer.argKinds(t, "new"), restAt(t, "new")) + ")";
 	}
 
 	function enumRef(type:String, name:String):String {
@@ -1134,10 +1175,14 @@ class JsDirect {
 			case _: return expr(f) + "(" + args(n.kids, 1) + ")";
 		};
 		var type = typer.typeName(f.ints[0]), name = strings[f.ints[1]];
-		if ((NATIVE.indexOf(name) >= 0 || OF_JS.indexOf(name) >= 0) && isUnknown(type))
+		if (byName(name) && isUnknown(type))
 			return "$dyn(" + on + ", " + quote(name) + ", [" + args(n.kids, 1) + "])";
-		return on + dot(name) + "(" + args(n.kids, 1) + ")";
+		return on + dot(name) + "(" + args(n.kids, 1, restAt(type, name)) + ")";
 	}
+
+	// Whether a call on a value that nobody knows the type of has to look at the value
+	function byName(name:String):Bool
+		return NATIVE.indexOf(name) >= 0 || OF_JS.indexOf(name) >= 0 || host.isRestName(name);
 
 	function callStatic(n:OpNode):String {
 		var type = types[n.ints[0]], name = strings[n.ints[1]];
@@ -1198,7 +1243,7 @@ class JsDirect {
 					+ [for (i in 0...n.kids.length) takesInt(name, i) ? expr(n.kids[i]) : "$host.int64(" + expr(n.kids[i]) + ")"].join(", ") + ")", n);
 			case _:
 		}
-		return hostResult(staticRef(type, name) + "(" + args(n.kids, 0) + ")", n);
+		return hostResult(staticRef(type, name) + "(" + args(n.kids, 0, classIds.exists(type) ? -1 : host.restOf(type, name, true)) + ")", n);
 	}
 
 	static inline final INT64 = "haxe._Int64.Int64_Impl_";
@@ -1222,7 +1267,7 @@ class JsDirect {
 			return onArray(on, name, kids, Kind.ofItem(type));
 		var kinds = typer.argKinds(type, name);
 		if (kinds != null)
-			return on + dot(name) + "(" + args(kids, 0, kinds) + ")";
+			return on + dot(name) + "(" + args(kids, 0, kinds, restAt(type, name)) + ")";
 		if (StringTools.endsWith(type, "Map"))
 			switch (name) {
 				case "setInt", "setFloat", "setBool", "setString", "setInt64", "setObject":
@@ -1239,11 +1284,11 @@ class JsDirect {
 			return "$str(" + on + ")";
 		if (host.hostClass(type) == null || type == "Dynamic") {
 			// Nothing says what it is: a string or an array answers to Haxe's names, not to js's own
-			if (NATIVE.indexOf(name) >= 0 || OF_JS.indexOf(name) >= 0)
+			if (byName(name))
 				return "$dyn(" + on + ", " + quote(name) + ", [" + args(kids, 0) + "])";
 		} else
 			onHost(type, name);
-		return hostResult(on + dot(name) + "(" + args(kids, 0) + ")", n);
+		return hostResult(on + dot(name) + "(" + args(kids, 0, restAt(type, name)) + ")", n);
 	}
 
 	// Haxe methods of String and Array whose js namesake is missing or answers a null argument otherwise
@@ -1316,7 +1361,7 @@ function $def(c, n, v){ Object.defineProperty(c, n, {value: v, writable: true, e
 function $props(o, p){ o.__properties__ = Object.assign({}, o.__properties__, p); }
 function $isInt(v){ return typeof v === \"number\" && (v | 0) === v; }
 function $isEnum(v, t){ return v != null && v.__enum__ === t; }
-const $R = $host.hostClass(\"Reflect\"), $bind = $R.bind, $native = $R.native, $field = $R.field, $class = $host.hostClass(\"Type\").getClass;
+const $R = $host.hostClass(\"Reflect\"), $bind = $R.bind, $native = $R.native, $field = $R.field, $listed = $host.listed, $class = $host.hostClass(\"Type\").getClass;
 function $bound(o, v, n){ return typeof o === \"string\" || Array.isArray(o) ? $native(o, n) : $own.call(o, n) ? v : $bind(o, v); }
 function $member(o, v, n){ return typeof v !== \"function\" ? v : $bound(o, v, n); }
 function $name(o){ return typeof o === \"function\" ? $field(o, \"name\") : $member(o, o.name, \"name\"); }

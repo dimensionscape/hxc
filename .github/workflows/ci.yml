@@ -191,14 +191,14 @@ jobs:
         shell: bash
         run: |
           bash tests/hxia/run.sh
-          git diff --exit-code tests/hxia/expected.txt
+          git diff --exit-code tests/hxia/expected.txt tests/hxia/expected-lists.txt
           bash tests/hxia/build-cpp.sh
 
       - name: A script compiled by hxc
         shell: bash
         run: |
           HXC="${{ steps.t.outputs.hxc }}" bash tests/hxia/run.sh
-          git diff --exit-code tests/hxia/expected.txt
+          git diff --exit-code tests/hxia/expected.txt tests/hxia/expected-lists.txt
           cd tests/hxia && ./build/cpp/Tiers build/gaps.cppia expected.txt
 
   haxe-suites:

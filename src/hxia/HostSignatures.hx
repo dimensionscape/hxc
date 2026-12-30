@@ -27,6 +27,13 @@ class HostSignatures implements HostKinds {
 		if (text != null)
 			for (l in text.split("\n"))
 				lines.set(l.substr(0, l.indexOf(";")), l);
+		eachRest((type, mark, name, before) -> {
+			var of = rest.get(type);
+			if (of == null)
+				rest.set(type, of = new Map());
+			of.set(mark + name, before);
+			restNames.set(name, true);
+		});
 	}
 
 	public function field(type:String, name:String):Kind
@@ -49,6 +56,43 @@ class HostSignatures implements HostKinds {
 			if (up != "" && has(up, name))
 				return true;
 		return false;
+	}
+
+	// The functions that take any number of arguments, by class and name, a static's name with a "!", and how many
+	// each takes before those
+	final rest:Map<String, Map<String, Int>> = new Map();
+	final restNames:Map<String, Bool> = new Map();
+
+	// The page's functions of that kind: class, "!" for a static or "", name, and how many come before
+	public static function eachRest(work:(String, String, String, Int) -> Void):Void {
+		var text = haxe.Resource.getString("hxia.rest");
+		if (text != null)
+			for (line in text.split("\n")) {
+				var parts = line.split(";");
+				if (parts.length == 4)
+					work(parts[0], parts[1], parts[2], Std.parseInt(parts[3]));
+			}
+	}
+
+	// Whether any function of that kind has the name
+	public function isRestName(name:String):Bool
+		return restNames.exists(name);
+
+	// How many arguments a function of the host's takes before those it takes in any number, or -1 for another function.
+	// C++ passes these on as one list, js one by one
+	public function restOf(type:String, name:String, isStatic:Bool):Int {
+		var of = rest.get(type), at = of == null ? null : of.get(isStatic ? "!" + name : name);
+		if (at != null)
+			return at;
+		var c = isStatic || !restNames.exists(name) ? null : shape(type);
+		if (c != null)
+			for (up in c.sup.split(","))
+				if (up != "") {
+					var at = restOf(up, name, false);
+					if (at >= 0)
+						return at;
+				}
+		return -1;
 	}
 
 	// The vars an object of a class of the host holds by that class itself

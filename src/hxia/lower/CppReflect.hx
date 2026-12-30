@@ -71,7 +71,7 @@ class CppReflect {
 			case "string":
 				return field == "length" ? o.length : TEXT.indexOf(field) >= 0 ? native(o, field) : null;
 			case "function":
-				return hasField(o, field) ? Syntax.field(o, staticName(field)) : null;
+				return hasField(o, field) ? hxia.HostCore.listed(Syntax.field(o, staticName(field))) : null;
 			case _:
 				return null;
 		}
@@ -156,7 +156,7 @@ class CppReflect {
 		}
 		if (func == null)
 			throw "Null Function Pointer";
-		return Syntax.code("{0}.apply({1}, {2})", func, o, args);
+		return Syntax.code("{0}.apply({1}, {2})", func, o, hxia.HostCore.spread(func, args));
 	}
 
 	public static function fields(o:Dynamic):Array<String> {
@@ -237,6 +237,11 @@ class CppReflect {
 	// A method and the object it was read from. The page's own $bind keeps them in the same place, so a method
 	// bound by either side is one closure
 	public static function bind(o:Dynamic, method:Dynamic):Dynamic {
+		if (method.__rest__ != null) {
+			var f = bind(o, hxia.HostCore.listed(method));
+			f.method = method;
+			return f;
+		}
 		if (method.__id__ == null)
 			method.__id__ = Syntax.code("$global.$haxeUID++");
 		var kept:Dynamic = o.hx__closures__;
@@ -258,6 +263,8 @@ class CppReflect {
 	// A function as text: one of the page's is its name, as in C++, and one of a script's `function`. By this a
 	// language's runtime tells whose it is
 	public static function textOf(f:Dynamic):String {
+		if (f.__of__ != null)
+			f = f.__of__;
 		if (f._hx_name != null)
 			return "#function(" + f._hx_name + ")";
 		if (f.__count__ == -1)
@@ -334,7 +341,7 @@ class CppType {
 		// js would make an object of these, which is no text and no list
 		if (c == String)
 			return args[0];
-		return c == Array ? [] : Type.createInstance(c, args);
+		return c == Array ? [] : Type.createInstance(c, hxia.HostCore.spread(c, args));
 	}
 
 	public static function createEmptyInstance(c:Dynamic):Dynamic
@@ -395,6 +402,10 @@ class CppFunctionArgs {
 	public static function count(f:Dynamic):Int {
 		if (Syntax.typeof(f) != "function" || f.__name__ != null)
 			return -1;
+		if (f.__of__ != null)
+			f = f.__of__;
+		if (f.__rest__ != null)
+			return f.__rest__ + 1;
 		if (f.__count__ != null)
 			return f.__count__;
 		var method:Dynamic = f.method;

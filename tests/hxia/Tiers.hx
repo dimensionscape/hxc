@@ -1,5 +1,5 @@
 // Runs one .cppia on hxia's tiers and compares each case with libhxcpp's answer (expected.txt).
-//   node build/tiers.js <file.cppia> <expected.txt> [tier,tier]
+//   node build/tiers.js <file.cppia> <expected.txt> [tier,tier] [main class]
 // Built for another target it has the interpreter alone: build/cpp/Tiers <file.cppia> <expected.txt>
 class Tiers
 {
@@ -84,7 +84,7 @@ class Tiers
 		var text = read(args[1]).toString();
 		var lines = StringTools.replace(text, "\r", "").split("\n").filter(l -> l != "");
 		var tiers = args[2] != null ? args[2].split(",") : #if js ["direct", "T1", "T3"] #else ["T3"] #end;
-		var bad = 0;
+		var main = args[3] != null ? args[3] : "Gaps", bad = 0;
 		if (lines.length == 0)
 		{
 			say("no answers in " + args[1]);
@@ -120,7 +120,7 @@ class Tiers
 				}
 				#end
 				var name = l.substr(0, at), want = expected(tier, name, l.substr(at + 1));
-				var got = try "" + mod.invoke("Gaps." + name) catch (e:haxe.Exception) "error: " + e.message;
+				var got = try "" + mod.invoke(main + "." + name) catch (e:haxe.Exception) "error: " + e.message;
 				if (tier != "direct")
 				{
 					// hxia names the type a cast was to; hxcpp does not
@@ -143,7 +143,8 @@ class Tiers
 			bad += failed.length;
 		}
 		#if js
-		bad += Steps.run(say, bytes, read(haxe.io.Path.directory(args[0]) + "/asks.cppia"));
+		if (main == "Gaps")
+			bad += Steps.run(say, bytes, read(haxe.io.Path.directory(args[0]) + "/asks.cppia"));
 		js.Syntax.code("process.exitCode = {0}", bad == 0 ? 0 : 1);
 		#else
 		Sys.exit(bad == 0 ? 0 : 1);

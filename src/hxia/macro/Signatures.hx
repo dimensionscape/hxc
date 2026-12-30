@@ -28,7 +28,9 @@ class Signatures {
 							note(f, by, c.isInterface || Context.defined("hxia-every-name"), "");
 						for (f in c.statics.get())
 							note(f, by, c.isInterface || Context.defined("hxia-every-name"), "!");
-						if (!c.isInterface && !c.isExtern) {
+						if (!c.isExtern) {
+							if (c.constructor != null)
+								noteRest(c, c.constructor.get(), "", rest);
 							for (f in c.fields.get())
 								noteRest(c, f, "", rest);
 							for (f in c.statics.get())
