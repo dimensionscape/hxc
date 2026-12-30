@@ -1012,7 +1012,12 @@ private class RetypeSession {
 
 	// The autocast tail: coerce the retyped node to the requested C++ type.
 	function autocast(returnType:CppType, cppExpr:CppExpr, retypedExpr:CppExprDef, pos:Position):CppExpr {
-		if (returnType.match(TCppVoid)) return mk(retypedExpr, TCppVoid, pos);
+		if (returnType.match(TCppVoid)) {
+			// A block's last expression is asked for as Void, also where cppia takes it for the block's value, as in
+			// (a ? (b ? [1, 2] : list) : list).length. An array literal is written with its type, and no host loads
+			// one of Void, which is what Haxe 4.3.7 writes.
+			return mk(retypedExpr, forCppia && retypedExpr.match(CppArrayDecl(_)) ? cppExpr.ctype : TCppVoid, pos);
+		}
 		if (returnType.match(TCppVarArg)) {
 			return switch (CppTypeOf.cppVariantTypeOf(cppExpr.ctype)) {
 				case TCppVoidStar | TCppScalar(_): cppExpr;
