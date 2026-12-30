@@ -22,6 +22,11 @@ hxc tracks Haxe **4.3.7**. Where a target is supported, the goal is identical ou
 output. The exceptions are on by default and can be turned off: [typed closure calls](#typed-closure-calls)
 in cppia, and in C++ built with libhxcpp.
 
+hxc also differs where Haxe's own C++ does not compile. With `-D scriptable`, Haxe writes script glue for every
+method. hxc leaves it out for a method that has a raw pointer, a reference or a C++ struct in its signature that
+the glue can not convert, such as `cpp.RawPointer<Int>` or an extern marked `@:structAccess`. The program then
+builds, but a script can not override that method, and can call it only if Haxe's reflection can.
+
 | Area | State |
 | --- | --- |
 | Parser, typer, abstracts, `@:multiType`, static extensions, the Haxe 4 type system | Supported |

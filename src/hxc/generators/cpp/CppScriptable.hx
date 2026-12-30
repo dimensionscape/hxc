@@ -2,6 +2,7 @@ package hxc.generators.cpp;
 
 import hxc.core.Type;
 import hxc.core.TypeFunctions;
+import hxc.generators.cpp.CppType;
 
 // The cppia host-side scriptable helpers. A `-D scriptable` build emits, per
 // class, a `<class>__scriptable` dispatch subclass plus CPPIA_CALL trampolines so a compiled host can run
@@ -47,6 +48,83 @@ class CppScriptable {
 			case "Bool": "bool";
 			case x: x;
 		};
+	}
+
+	// Whether the script glue for a method of this signature compiles. Haxe 4.3.7 writes it whether it does
+	// or not. A static's wrapper converts each argument from a Dynamic and the result to one; a member also
+	// has an override that calls the script, which converts them the other way.
+	public static function glueCompiles(clazz:TClass, field:TClassField, isStatic:Bool):Bool {
+		return switch (TypeFunctions.follow(field.type)) {
+			case TFun(sig):
+				var ret = CppTypeOf.cppTypeOf(sig.ret);
+				!Lambda.exists(sig.args, function(a) return !fromDynamic(CppTypeOf.cppTypeOf(a.t)))
+					&& (isStatic ? toDynamic(ret) : fromDynamic(ret) && (TypeFunctions.hasClassFlag(clazz, CInterface) || fromNull(ret)));
+			case _: true;
+		};
+	}
+
+	// Whether the class lists the method for scripts, with a wrapper and an override.
+	public static function hasGlue(clazz:TClass, field:TClassField):Bool {
+		return glueCompiles(clazz, field, false) && hasSlot(clazz, field);
+	}
+
+	// Whether the method has a slot in a script's vtable. cppia numbers the slots by the methods that the
+	// tables of a class and its supers list, each where it is first declared.
+	public static function hasSlot(clazz:TClass, field:TClassField):Bool {
+		var sup = clazz.superClass;
+		while (sup != null) {
+			var f = sup.c.fields.get(field.name);
+			if (f != null) field = f;
+			sup = sup.c.superClass;
+		}
+		return glueCompiles(clazz, field, false);
+	}
+
+	static function fromDynamic(t:CppType):Bool {
+		return switch (t) {
+			// A Dynamic converts to its ::hx::Object *, and so to void *.
+			case TCppRawPointer(_, to) | TCppStar(to, _): typeText(to) == "void" || typeText(to) == "hx::Object";
+			// MSVC takes the Dynamic or the String itself for a reference to one.
+			case TCppReference(to): typeText(to) == "Dynamic" || typeText(to) == "String";
+			case _: !isNativeValue(t);
+		};
+	}
+
+	static function toDynamic(t:CppType):Bool {
+		return switch (t) {
+			case TCppReference(to): !isNativeValue(to);
+			case _: !isNativeValue(t);
+		};
+	}
+
+	static function fromNull(t:CppType):Bool {
+		return switch (t) {
+			case TCppReference(_): false;
+			case TCppInst(_, _): !isStdString(t);
+			case _: true;
+		};
+	}
+
+	// A C++ struct held by value. An extern without @:structAccess can stand for anything, a void * or a
+	// Haxe object too, so its glue is left as Haxe writes it.
+	static function isNativeValue(t:CppType):Bool {
+		return switch (t) {
+			case TCppAutoCast: true;
+			case TCppInst(c, _) if (CppTypeOf.isExternClass(c)): TypeFunctions.hasMeta(":structAccess", c.meta) && !isStdString(t);
+			case TCppInst(c, _): CppTypeOf.isNativeGenClass(c);
+			case _: false;
+		};
+	}
+
+	// cpp.StdString and cpp.StdStringRef are structs, but do convert to and from a Dynamic.
+	static function isStdString(t:CppType):Bool {
+		return StringTools.startsWith(typeText(t), "hx::StdString");
+	}
+
+	// Without the leading "::", which a @:native name loses when it is written.
+	static function typeText(t:CppType):String {
+		var text = StringTools.trim(CppTypeText.tcppToString(t));
+		return StringTools.startsWith(text, "::") ? text.substr(2) : text;
 	}
 
 	// A whole-generation map from an interface
