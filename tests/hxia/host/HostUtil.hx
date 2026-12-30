@@ -38,6 +38,23 @@ class HostUtil
 		return area(f(Box(2, 5))) + " " + f(Dot);
 	}
 
+	public static function sum(...of:Int):Int
+	{
+		var sum = 0;
+		for (i in of) sum += i;
+		return sum;
+	}
+
+	public static function listed(...all:Dynamic):String
+	{
+		return all.length + Std.string(all.toArray());
+	}
+
+	public static function takes(t:HostTakes):String
+	{
+		return t.take(1, "a", "b") + " " + t.take(2) + " " + t.take(3, null);
+	}
+
 	public static function work(t:HostTool):String
 	{
 		return t.use(2) + " " + (t.weight() * 2);

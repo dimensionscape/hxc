@@ -49,9 +49,10 @@ function $add(a, b){
 			return (e : haxe.ValueException).value;
 		if (js.Syntax.instanceof(e, js.lib.Error.TypeError) && !Std.isOfType(e, haxe.Exception)) {
 			var text:String = e.message;
-			if (text.indexOf("of null") >= 0 || text.indexOf("of undefined") >= 0 || text.indexOf("not a function") >= 0) {
+			var isCall = text.indexOf("not a function") >= 0;
+			if (isCall || text.indexOf("of null") >= 0 || text.indexOf("of undefined") >= 0) {
 				onNull(e);
-				return "Null Object Reference";
+				return isCall ? "Null Function" : "Null Object Reference";
 			}
 		}
 		return e;

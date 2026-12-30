@@ -1,0 +1,6 @@
+-cp script
+-cp host
+-main Lists
+--dce no
+-D dll_import=build/export_classes.info
+--cppia build/lists.cppia

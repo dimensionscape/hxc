@@ -43,6 +43,50 @@ class HostCore {
 		return registry.construct(type, args);
 	}
 
+	#if js
+	static var marked = false;
+
+	// Notes on each function of the page that takes any number of arguments how many it takes before those. A script
+	// gives them as one list, as C++ does, and the page one by one
+	public static function markRest(classOf:String->Dynamic):Void {
+		if (marked)
+			return;
+		marked = true;
+		HostSignatures.eachRest((type, mark, name, before) -> {
+			var c:Dynamic = classOf(type);
+			var on:Dynamic = c == null || mark == "!" ? c : c.prototype;
+			var f:Dynamic = on == null || name == "new" ? c : js.Syntax.field(on, name);
+			if (js.Syntax.typeof(f) == "function")
+				isRest(f, before);
+		});
+	}
+
+	public static function isRest(f:Dynamic, before:Int):Void {
+		js.Syntax.code("Object.defineProperty({0}, '__rest__', {value: {1}, configurable: true})", f, before);
+	}
+
+	// The arguments of a script's call as js gives them to the function
+	public static function spread(f:Dynamic, args:Array<Dynamic>):Array<Dynamic> {
+		if (f == null)
+			return args;
+		// A method bound to its object
+		var before:Null<Int> = f.__rest__ != null ? f.__rest__ : f.method != null ? f.method.__rest__ : null;
+		return before != null && args.length == before + 1 && js.Syntax.code("Array.isArray({0})", args[before]) ? args.slice(0, before).concat(args[before]) : args;
+	}
+
+	// Such a function as a value for a script, which calls it with a list. The page may be given it too
+	public static function listed(f:Dynamic):Dynamic {
+		if (f == null || f.__rest__ == null)
+			return f;
+		if (f.__listed__ == null) {
+			var made:Dynamic = js.Syntax.code("function(...given) { return {0}.apply(this, {1}({0}, given)); }", f, spread);
+			made.__of__ = f;
+			js.Syntax.code("Object.defineProperty({0}, '__listed__', {value: {1}, configurable: true})", f, made);
+		}
+		return f.__listed__;
+	}
+	#end
+
 	// Whether an enum's constructor takes nothing, and so is a value rather than a function
 	public static function isConstant(e:Enum<Dynamic>, ctor:String):Bool {
 		for (v in Type.allEnums(e))

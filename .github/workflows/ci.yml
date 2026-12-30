@@ -24,9 +24,10 @@ permissions:
 
 env:
   CONFORMANCE_COMMIT: 1e2f0d5e5e5f56c37f95cb277779494a57cda438
-  # libhxcpp 6.1.0, whose cppia gives the answers that hxia is held to. hxc itself is built with another
-  # commit, which the build-hxc action names.
-  HXIA_HXCPP_COMMIT: 2953cdf5309c67153736b23c34f41c48aa80fbc6
+  # libhxcpp 6.2.1, whose cppia gives the answers that hxia is held to. Before 6.2.0 Reflect.fields listed an
+  # object's fields in the order of a hash table. hxc itself is built with another commit, which the
+  # build-hxc action names.
+  HXIA_HXCPP_COMMIT: d896473c838ff6469ec1c79477b0ad991348d7f3
 
 jobs:
   build:
@@ -190,14 +191,14 @@ jobs:
         shell: bash
         run: |
           bash tests/hxia/run.sh
-          git diff --exit-code tests/hxia/expected.txt
+          git diff --exit-code tests/hxia/expected.txt tests/hxia/expected-lists.txt
           bash tests/hxia/build-cpp.sh
 
       - name: A script compiled by hxc
         shell: bash
         run: |
           HXC="${{ steps.t.outputs.hxc }}" bash tests/hxia/run.sh
-          git diff --exit-code tests/hxia/expected.txt
+          git diff --exit-code tests/hxia/expected.txt tests/hxia/expected-lists.txt
           cd tests/hxia && ./build/cpp/Tiers build/gaps.cppia expected.txt
 
   haxe-suites:

@@ -639,6 +639,12 @@ class Interp implements hxia.ScriptWorld {
 				return compileAs(n.kids[0], KInt);
 			case "CASTBOOL":
 				return compileAs(n.kids[0], KBool);
+			case "CALLGLOBAL":
+				var name = strings[n.ints[0]];
+				if (!hxia.Globals.has(name, n.kids.length))
+					throw new InterpError("the global function '" + name + "' is not one a script can call here");
+				var argcs = [for (i in 0...n.kids.length) i == 0 ? compile(n.kids[i]) : compileAs(n.kids[i], hxia.Globals.argKind(name, i))];
+				return function(f) return hxia.Globals.call(name, [for (c in argcs) c(f)]);
 			case _:
 				throw new InterpError("unimplemented op '" + n.op + "'");
 		}

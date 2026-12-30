@@ -203,6 +203,7 @@ class Typer {
 			case "FLINK", "FNAME", "FTHISINST", "FTHISNAME", "FSTATIC": fieldKind(typeName(n.ints[0]), strings[n.ints[1]]);
 			case "CALLSTATIC", "CALLMEMBER", "CALLTHIS", "CALLSUPER":
 				strings[n.ints[1]] == "__Index" ? KInt : resultKind(typeName(n.ints[0]), strings[n.ints[1]]);
+			case "CALLGLOBAL": hxia.Globals.kind(strings[n.ints[0]]);
 			case "IFELSE":
 				kid(1) == kid(2) ? kid(1) : kid(1).isNumber && kid(2).isNumber ? KFloat : KObj;
 			case "BLOCK": n.kids.length == 0 ? KVoid : n.kids[n.kids.length - 1].kind;

@@ -6,6 +6,8 @@ HostBase
 HostShape
 HostTool
 HostUtil
+HostMany
+HostTakes
 haxe.Json
 haxe.io.BytesBuffer
 haxe.ds.ObjectMap
