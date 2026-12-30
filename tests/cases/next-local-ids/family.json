@@ -1,0 +1,15 @@
+{
+	"name": "next-local-ids",
+	"oracle": "expected",
+	"kind": "emit-diff",
+	"cost": "quick",
+	"module": "P",
+	"args": [
+		"-cp",
+		".",
+		"-D",
+		"no-cppia-call-types",
+		"-debug",
+		"--each"
+	]
+}
