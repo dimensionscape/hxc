@@ -31,6 +31,8 @@ class LoadSteps {
 	public function new(runtime:Runtime, bytes:haxe.io.Bytes, ?id:String) {
 		if (runtime.disposed)
 			throw new hxia.Errors.LoadError("runtime disposed");
+		if (!runtime.host.isDirect)
+			throw new hxia.Errors.LoadError("LoadSteps is for the application's own script, by a host built with direct()");
 		this.runtime = runtime;
 		name = id;
 		ir = Loader.parse(bytes);
