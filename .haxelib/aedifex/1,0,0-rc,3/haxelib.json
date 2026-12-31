@@ -1,0 +1,20 @@
+{
+	"name": "aedifex",
+	"license": "GPL",
+	"tags": [
+		"haxe",
+		"build",
+		"tool",
+		"cli",
+		"automation"
+	],
+	"classPath": "src",
+	"description": "Haxe build tool with typed Aedifex.hx project roots, library metadata sync, task automation, and extension support.",
+	"contributors": [
+		"Dimensionscape"
+	],
+	"releasenote": "Third release candidate with target setup readiness, runner-first packaging, curated documentation, stronger API hinting, and a refined VS Code workflow.",
+	"version": "1.0.0-rc.3",
+	"url": "https://github.com/dimensionscapeorg/aedifex",
+	"dependencies": {}
+}
