@@ -763,9 +763,31 @@ class TypeFunctions {
 	// the typer; ModuleLoader.attach assigns it. A null result falls through to thisType.
 	public static var multiTypeResolver:Null<(TAbstract, TParams)->Null<T>> = null;
 
+	// The filters and the generators ask for the same @:multiType instance many times, and each answer runs
+	// findTo's unifications again, where on hxcpp a failed @:to candidate is a thrown and rethrown Unify_error.
+	// While these are kept, from keepMultiTypeAnswers on, an answer for parameters free of monomorphs is given
+	// again: findTo unifies structurally, so parameters fastEq to kept ones resolve the same way. The typer
+	// keeps none, since there an abstract may be half built.
+	static var multiTypeAnswers:Null<Array<MultiTypeAnswer>> = null;
+
+	public static function keepMultiTypeAnswers():Void multiTypeAnswers = [];
+
+	public static function dropMultiTypeAnswers():Void multiTypeAnswers = null;
+
 	public static function tryMultiType(a:TAbstract, pl:TParams):Null<T> {
 		if (multiTypeResolver == null || !hasMeta(":multiType", a.meta)) return null;
-		return multiTypeResolver(a, pl);
+		var kept = multiTypeAnswers;
+		if (kept == null) return multiTypeResolver(a, pl);
+		for (k in kept) {
+			if (k.abs != a || k.pl.length != pl.length) continue;
+			var same = true;
+			for (i in 0...pl.length) if (!TypeUnification.fastEq(pl[i], k.pl[i])) { same = false; break; }
+			if (same) return k.t;
+		}
+		for (t in pl) if (hasMono(t)) return multiTypeResolver(a, pl);
+		var t = multiTypeResolver(a, pl);
+		kept.push(new MultiTypeAnswer(a, pl, t));
+		return t;
 	}
 
 	// Whether two types unify, leaving no bindings behind. The generators ask it to pick among a
@@ -1335,5 +1357,17 @@ class TypeFunctions {
 			fromField: [], to: [], toField: [], array: [], read: null,
 			write: null, call: null, isEnum: false
 		};
+	}
+}
+
+private class MultiTypeAnswer {
+	public var abs:TAbstract;
+	public var pl:TParams;
+	public var t:Null<T>;
+
+	public function new(abs:TAbstract, pl:TParams, t:Null<T>) {
+		this.abs = abs;
+		this.pl = pl;
+		this.t = t;
 	}
 }

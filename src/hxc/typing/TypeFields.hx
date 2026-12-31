@@ -1272,6 +1272,7 @@ class TypeFields {
 		var d = switch (entry.decl) { case EClass(dd): dd; case _: return null; };
 		var isAbsImpl = switch (c.kind) { case KAbstractImpl(_): true; case _: false; };
 		var nameSeen:Null<haxe.ds.StringMap<Int>> = null;
+		var found:Null<ClassField> = null;
 		for (f in d.dData) {
 			var fStatic = false;
 			for (a in f.cffAccess) if (a.access == AStatic) fStatic = true;
@@ -1282,7 +1283,9 @@ class TypeFields {
 			// Occurrences only pick an overload or drop a second constructor: a name whose field has no
 			// overloads is that field at every occurrence.
 			if (base.overloads.length == 0 && f.cffName.name != "new") {
-				if (base == cf) return f;
+				// One scan answers for every such field of the class, by the first declaration of its name
+				if (base == cf) { if (found == null) found = f; }
+				else if (!ctx.fieldDeclCache.exists(base)) ctx.fieldDeclCache.set(base, {d: f});
 				continue;
 			}
 			if (nameSeen == null) nameSeen = new haxe.ds.StringMap<Int>();
@@ -1295,7 +1298,7 @@ class TypeFields {
 			var target = if (occ > 0 && base.overloads.length >= occ) base.overloads[base.overloads.length - occ] else base;
 			if (target == cf) return f;
 		}
-		return null;
+		return found;
 	}
 
 	// The typer pass, as far as instance building needs it: being past PBuildClass is true while a body is

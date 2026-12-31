@@ -16,6 +16,7 @@ class ModuleLoader {
 		// Resolve a @:multiType abstract's concrete specialization through the typer first.
 		hxc.core.TypeFunctions.multiTypeResolver = function(a, pl)
 			return try hxc.typing.Typer.resolveMultiTypeConcrete(a, pl, Position.nullPos) catch (_:Dynamic) null;
+		hxc.core.TypeFunctions.dropMultiTypeAnswers();
 		hxc.core.TypeFunctions.typesUnify = function(a, b)
 			return try hxc.core.TypeUnification.withMonoRollback(function() {
 				hxc.core.TypeUnification.unifyDefault(a, b);
